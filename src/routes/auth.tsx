@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
 import { currentUser, signIn, ApiError } from "@/lib/api";
-import { formatPhone, loginPinReady } from "@/lib/mobile-ux";
+import { formatPhone, loginPinReady, normalizePhone } from "@/lib/mobile-ux";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
 import nellaLogo from "@/assets/nella-nav-logo.png";
@@ -47,8 +47,12 @@ function AuthPage() {
     setError("");
     setBusy(true);
     try {
-      const local = phone.replace(/\D/g, "");
-      await signIn(`0${local}`, value);
+      const normalized = normalizePhone(phone);
+      if (!normalized) {
+        setError("Enter the phone number on your Nella account, e.g. 0807 443 0088.");
+        return;
+      }
+      await signIn(normalized, value);
       navigate({ to: "/chat", replace: true });
     } catch (err) {
       setPin("");
@@ -64,8 +68,9 @@ function AuthPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!/^[789][01]\d{8}$/.test(phone.replace(/\D/g, ""))) {
-      setError("Enter the 10-digit phone number on your Nella account.");
+    // 0807 443 0088, 8074430088 and +234 807 443 0088 are the same line.
+    if (!normalizePhone(phone)) {
+      setError("Enter the phone number on your Nella account, e.g. 0807 443 0088.");
       return;
     }
     if (!/^\d{4}$/.test(pin)) {
@@ -125,7 +130,7 @@ function AuthPage() {
                   inputMode="tel"
                   autoComplete="tel-national"
                   required
-                  placeholder="801 234 5678"
+                  placeholder="0807 443 0088"
                   value={phone}
                   onChange={(e) => {
                     setPhone(formatPhone(e.target.value));
