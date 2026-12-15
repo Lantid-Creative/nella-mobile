@@ -182,7 +182,7 @@ Everything under **Policy → App content** has to be green before Production:
 | Content rating              | Fill the questionnaire: no violence, sex, language, drugs, gambling, or user interaction → expect **Everyone** |
 | Target audience             | 18 and over                                                                                                    |
 | News app                    | No                                                                                                             |
-| Data safety                 | **Data collected and shared** — see the table below; encrypted in transit; no tracking                         |
+| Data safety                 | **Data collected and shared** — see the table below; encrypted in transit; no tracking. Data deletion link: `https://usenella.com/account-deletion` (must name the app and Lantid Creative LTD) |
 | Government app              | No                                                                                                             |
 | Financial features          | **Money transfer + digital wallet**, operated with a licensed partner (VFD Microfinance Bank)                    |
 | Health                      | No                                                                                                             |
