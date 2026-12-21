@@ -1,0 +1,6 @@
+Nella 1.0.1 — safer payments and a new app lock.
+
+• If your connection drops while a payment is being sent, Nella now checks what happened instead of letting you pay twice.
+• Optional app lock: open Nella with your phone's biometrics or screen lock (Security & PIN).
+• Your sign-in is kept in your phone's secure storage, and balances are hidden from screenshots and the recent-apps screen.
+• Data plans are matched exactly, and fixed-price plans always show their real price.
