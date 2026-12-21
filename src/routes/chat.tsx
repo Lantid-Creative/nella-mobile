@@ -5,36 +5,20 @@ import {
   ArrowUp,
   ArrowDown,
   Bell,
-  Sun,
-  Moon,
-  CalendarClock,
   Camera,
   ChevronRight,
-  CircleHelp,
-  History,
   ImagePlus,
-  LogOut,
   Mic,
   Plus,
   ReceiptText,
   RotateCcw,
   Shield,
   Smartphone,
-  UsersRound,
   X,
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import {
-  loadChat,
-  naira,
-  nationalPhone,
-  type Card,
-  saveChat,
-  type ApprovalCard,
-  type ChatMedia,
-  type ChatMsg,
-} from "@/lib/chat-store";
+import { naira, type ApprovalCard, type ChatMedia, type ChatMsg } from "@/lib/chat-store";
 import { offlineReply } from "@/lib/replies";
 import {
   ApiError,
@@ -63,9 +47,8 @@ import { VoiceNoteControl } from "@/components/voice-note-control";
 import { useVoiceNote } from "@/hooks/use-voice-note";
 import { draftFromPreview } from "@/lib/preview-workspace";
 import { PaymentApproval } from "@/components/payment-approval";
-import { NellaServices, PaymentPreviewCard } from "@/components/nella-services";
-import { panelForMessage, paymentPreview, type AppPanel } from "@/lib/app-provisions";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { NellaServices } from "@/components/nella-services";
+import { panelForMessage, type AppPanel } from "@/lib/app-provisions";
 import {
   usePendingReply,
   isNearConversationBottom,
@@ -94,7 +77,9 @@ import {
 } from "@/lib/payment-reconcile";
 import nellaLogo from "@/assets/nella-nav-logo.png";
 import nellaLogoDark from "@/assets/nella-footer-logo.png";
-import { useTheme } from "@/lib/theme";
+import { ProfileSheet } from "@/components/chat/profile-sheet";
+import { MessageContent } from "@/components/chat/message-content";
+import { useChatTranscript } from "@/hooks/use-chat-transcript";
 
 export const Route = createFileRoute("/chat")({
   head: () => ({
@@ -118,7 +103,6 @@ export const Route = createFileRoute("/chat")({
   component: ChatPage,
 });
 
-const NARRATIONS = ["Rent", "Food", "Family", "Business"];
 const uid = () => crypto.randomUUID();
 
 type PendingApproval = {
@@ -165,7 +149,6 @@ const QUICK_ACTIONS: QuickAction[] = [
 function ChatPage() {
   const navigate = useNavigate();
   const [user, setUser] = useState<PublicUser | null>(null);
-  const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [text, setText] = useState("");
   const [replyingTo, setReplyingTo] = useState<ChatMsg | null>(null);
   const [choiceQuery, setChoiceQuery] = useState("");
@@ -176,7 +159,6 @@ function ChatPage() {
   const [swipeTip, setSwipeTip] = useState(false);
   const reply = usePendingReply();
   const typing = reply.pending;
-  const theme = useTheme();
   const {
     panel,
     change: changePanel,
@@ -198,8 +180,6 @@ function ChatPage() {
   const reportOutcomeRef = useRef<(outcome: PaymentOutcome, reference: string) => void>(() => {});
   const [chatChoices, setChatChoices] = useState<string[]>([]);
   const [profileFull, setProfileFull] = useState(false);
-  const dragStart = useRef<number | null>(null);
-  const draggedProfile = useRef(false);
   useEffect(() => {
     if (!menu && panel === null) setProfileFull(false);
   }, [menu, panel]);
@@ -235,7 +215,11 @@ function ChatPage() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
-  const msgsRef = useRef<ChatMsg[]>([]);
+  const { msgs, msgsRef, load, commit, nellaSays, patch, say, sayPrivately } = useChatTranscript(
+    user?.phone,
+    reply,
+    () => setNotice(STORAGE_NOTICE),
+  );
   const objectUrlsRef = useRef<string[]>([]);
   useChatViewport(scrollRef, followsBottom);
   useEffect(() => {
@@ -273,14 +257,12 @@ function ChatPage() {
         return;
       }
       setUser(u);
-      const m = loadChat(u.phone);
-      msgsRef.current = m;
-      setMsgs(m);
+      load(u.phone);
     });
     return () => {
       cancelled = true;
     };
-  }, [navigate]);
+  }, [navigate, load]);
 
   // On launch and every return to the foreground: refresh the account (name,
   // tier, KYC) and settle any payment whose answer was lost.
@@ -371,26 +353,6 @@ function ChatPage() {
       window.removeEventListener("popstate", back);
     };
   }, []);
-
-  const commit = (next: ChatMsg[]) => {
-    msgsRef.current = next;
-    setMsgs(next);
-    if (user && !saveChat(user.phone, next)) setNotice(STORAGE_NOTICE);
-  };
-  const nellaSays = (parts: Omit<ChatMsg, "id" | "at" | "role">[], delay = 800) => {
-    reply.schedule(() => {
-      commit([
-        ...msgsRef.current,
-        ...parts.map((p) => ({ ...p, id: uid(), role: "nella" as const, at: Date.now() })),
-      ]);
-    }, delay);
-  };
-  const patch = (id: string, fn: (m: ChatMsg) => ChatMsg) =>
-    commit(msgsRef.current.map((m) => (m.id === id ? fn(m) : m)));
-
-  const say = (text: string, card?: Card) => nellaSays([card ? { text, card } : { text }]);
-  /** Money answers: shown now, never written to the device. */
-  const sayPrivately = (text: string) => nellaSays([{ text, ephemeral: true }]);
 
   const showBalance = async () => {
     try {
@@ -994,207 +956,36 @@ function ChatPage() {
         >
           <span className="text-sm font-bold text-primary">{first.slice(0, 1)}</span>
         </Button>
-        <Dialog open={menu} onOpenChange={setMenu}>
-          <DialogContent
-            showCloseButton={false}
-            className={`nella-profile ${profileFull ? "nella-profile-expanded" : ""} bottom-0 left-0 top-auto flex max-h-[calc(var(--app-height,100dvh)-1rem)] flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-2xl p-0 transition-[height] duration-300 motion-reduce:transition-none sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl`}
-          >
-            <Button
-              variant="ghost"
-              size="none"
-              aria-label={profileFull ? "Show less" : "Show more"}
-              aria-expanded={profileFull}
-              className="flex h-11 w-full shrink-0 cursor-grab touch-none items-center justify-center rounded-none bg-background sm:hidden"
-              onClick={() => {
-                if (!draggedProfile.current) setProfileFull((f) => !f);
-                draggedProfile.current = false;
-              }}
-              onPointerDown={(event) => {
-                dragStart.current = event.clientY;
-                draggedProfile.current = false;
-                event.currentTarget.setPointerCapture(event.pointerId);
-              }}
-              onPointerMove={(event) => {
-                if (dragStart.current !== null && Math.abs(event.clientY - dragStart.current) > 8)
-                  draggedProfile.current = true;
-              }}
-              onPointerCancel={() => {
-                dragStart.current = null;
-                draggedProfile.current = true;
-              }}
-              onPointerUp={(event) => {
-                const start = dragStart.current;
-                dragStart.current = null;
-                if (start === null) return;
-                const dy = event.clientY - start;
-                if (dy < -30) setProfileFull(true);
-                else if (dy > 40) {
-                  if (profileFull) setProfileFull(false);
-                  else setMenu(false);
-                }
-              }}
-            >
-              <span className="h-1.5 w-10 rounded-full bg-muted-foreground/40" />
-            </Button>
-            <div
-              onScroll={(event) => {
-                if (!profileFull && event.currentTarget.scrollTop > 24) setProfileFull(true);
-              }}
-              className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-6"
-            >
-              <DialogTitle>Your profile</DialogTitle>
-              <DialogDescription>Your Nella account and app settings.</DialogDescription>
-              <div className="flex items-start justify-between">
-                <div>
-                  <p className="break-all font-bold">{user.fullName ?? "Nella account"}</p>
-                  <p className="text-xs text-muted-foreground">+234 {nationalPhone(user.phone)}</p>
-                </div>
-              </div>
-              <div className="my-3 h-px bg-border" />
-              <div className="mb-2 flex min-h-11 items-center justify-between">
-                <span className="text-sm font-semibold">Appearance</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="h-11 w-11 rounded-full"
-                  aria-label={theme.dark ? "Switch to light mode" : "Switch to dark mode"}
-                  onClick={() => theme.setChoice(theme.dark ? "light" : "dark")}
-                >
-                  {theme.dark ? <Sun /> : <Moon />}
-                </Button>
-              </div>
-              <ProfileAction
-                icon={Wallet}
-                label="Account & funding"
-                onClick={() => openFromProfile("account")}
-              />
-              <ProfileAction
-                icon={Shield}
-                label="Complete account setup"
-                onClick={() => openFromProfile("onboarding")}
-              />
-              <ProfileAction
-                icon={History}
-                label="Activity & receipts"
-                onClick={() => openFromProfile("activity")}
-              />
-              <ProfileAction
-                icon={UsersRound}
-                label="Beneficiaries"
-                onClick={() => openFromProfile("beneficiaries")}
-              />
-              <ProfileAction
-                icon={Shield}
-                label="Security & PIN"
-                onClick={() => openFromProfile("security")}
-              />
-              <ProfileAction
-                icon={CircleHelp}
-                label="Help & support"
-                onClick={() => openFromProfile("support")}
-              />
-              <ProfileAction
-                icon={ReceiptText}
-                label="Spending & statements"
-                onClick={() => openFromProfile("insights")}
-              />
-              <details className="border-t border-border">
-                <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold">
-                  More from Nella
-                </summary>
-                <ProfileAction
-                  icon={UsersRound}
-                  label="Business payments"
-                  onClick={() => openFromProfile("business")}
-                />
-                <ProfileAction
-                  icon={UsersRound}
-                  label="Referrals & ambassadors"
-                  onClick={() => openFromProfile("referrals")}
-                />
-              </details>
-              {confirmClear ? (
-                <div className="mt-2 rounded-xl bg-muted p-3">
-                  <p className="text-sm font-semibold">Clear this chat?</p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    This removes the conversation saved on this phone.
-                  </p>
-                  <div className="mt-2 flex gap-2">
-                    <Button
-                      variant="plain"
-                      size="none"
-                      onClick={() => setConfirmClear(false)}
-                      className="flex-1 rounded-lg border border-border py-2 text-xs font-semibold"
-                    >
-                      Keep chat
-                    </Button>
-                    <Button
-                      variant="plain"
-                      size="none"
-                      onClick={() => {
-                        reply.cancel();
-                        setPayment(null);
-                        setChatChoices([]);
-                        commit([]);
-                        setReplyingTo(null);
-                        setConfirmClear(false);
-                        setMenu(false);
-                      }}
-                      className="flex-1 rounded-lg bg-destructive py-2 text-xs font-semibold text-destructive-foreground"
-                    >
-                      Clear chat
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <ProfileAction
-                  icon={RotateCcw}
-                  label="Clear chat"
-                  onClick={() => setConfirmClear(true)}
-                />
-              )}
-              {!confirmLogout ? (
-                <ProfileAction
-                  icon={LogOut}
-                  label="Log out"
-                  onClick={() => setConfirmLogout(true)}
-                />
-              ) : (
-                <div className="mt-2 rounded-xl bg-muted p-3">
-                  <p className="text-sm font-semibold">Log out of Nella?</p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    This clears the chat on this phone. Log back in with your phone number and PIN.
-                  </p>
-                  <div className="mt-2 flex gap-2">
-                    <Button
-                      variant="outline"
-                      className="h-11 flex-1"
-                      onClick={() => setConfirmLogout(false)}
-                    >
-                      Stay
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      className="h-11 flex-1"
-                      disabled={loggingOut}
-                      onClick={() => {
-                        reply.cancel();
-                        setLoggingOut(true);
-                        void logout().finally(() => {
-                          setLoggingOut(false);
-                          navigate({ to: "/auth", replace: true });
-                        });
-                      }}
-                    >
-                      Log out
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </DialogContent>
-        </Dialog>
+        <ProfileSheet
+          menu={menu}
+          setMenu={setMenu}
+          profileFull={profileFull}
+          setProfileFull={setProfileFull}
+          user={user}
+          onOpen={openFromProfile}
+          confirmClear={confirmClear}
+          setConfirmClear={setConfirmClear}
+          onClearChat={() => {
+            reply.cancel();
+            setPayment(null);
+            setChatChoices([]);
+            commit([]);
+            setReplyingTo(null);
+            setConfirmClear(false);
+            setMenu(false);
+          }}
+          confirmLogout={confirmLogout}
+          setConfirmLogout={setConfirmLogout}
+          loggingOut={loggingOut}
+          onLogout={() => {
+            reply.cancel();
+            setLoggingOut(true);
+            void logout().finally(() => {
+              setLoggingOut(false);
+              navigate({ to: "/auth", replace: true });
+            });
+          }}
+        />
       </header>
 
       <main
@@ -1346,213 +1137,35 @@ function ChatPage() {
                           }))
                         }
                       >
-                        <div className="space-y-2">
-                          {m.replyTo && (
-                            <Button
-                              variant="plain"
-                              size="none"
-                              onClick={() =>
-                                document
-                                  .getElementById(`msg-${m.replyTo?.id}`)
-                                  ?.scrollIntoView({ behavior: "smooth", block: "center" })
-                              }
-                              className={`block h-auto w-full whitespace-normal rounded-xl border-l-4 border-primary bg-muted px-3 py-2 text-left text-xs text-muted-foreground`}
-                            >
-                              <span className="block font-semibold text-foreground">
-                                {m.replyTo.role === "user" ? "You" : "Nella"}
-                              </span>
-                              <span className="line-clamp-2 break-words">{m.replyTo.text}</span>
-                            </Button>
-                          )}
-                          {m.media?.kind === "image" && (
-                            <div className="glass overflow-hidden rounded-[20px] border border-border p-2">
-                              {m.media.previewUrl ? (
-                                <img
-                                  src={m.media.previewUrl}
-                                  alt="Payment photo"
-                                  className="max-h-56 max-w-full rounded-xl object-contain"
-                                />
-                              ) : (
-                                <p className="px-2 py-4 text-sm text-muted-foreground">
-                                  This photo is no longer available on this device.
-                                </p>
-                              )}
-                              <p className="px-1 pt-1 text-[11px] text-muted-foreground">
-                                Photo attached
-                              </p>
-                            </div>
-                          )}
-                          {m.media?.kind === "audio" && (
-                            <div className="glass rounded-[20px] border border-border p-3">
-                              {m.media.previewUrl ? (
-                                <audio
-                                  controls
-                                  src={m.media.previewUrl}
-                                  className="max-w-full"
-                                  aria-label="Voice note"
-                                />
-                              ) : (
-                                <p className="text-sm text-muted-foreground">
-                                  This voice note is no longer available on this device.
-                                </p>
-                              )}
-                              <p className="pt-1 text-[11px] text-muted-foreground">Voice note</p>
-                            </div>
-                          )}
-                          {m.text && (
-                            <div
-                              className={`whitespace-pre-wrap break-words text-[15px] leading-relaxed ${m.role === "user" ? "rounded-[20px] rounded-br-[4px] bg-primary px-4 py-3 text-primary-foreground" : "px-1 py-1 text-foreground"}`}
-                            >
-                              {m.text}
-                            </div>
-                          )}
-                          {m.card?.kind === "balance" && (
-                            <div className="rounded-[28px] bg-primary p-5 text-primary-foreground shadow-glow">
-                              <p className="text-xs opacity-80">Nella wallet balance</p>
-                              <p className="mt-1 break-all text-2xl font-extrabold tabular-nums">
-                                {m.card.amount}
-                              </p>
-                              {user.accountNumber && (
-                                <p className="mt-2 text-[11px] opacity-80">
-                                  {user.bankName} · {user.accountNumber}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                          {m.card?.kind === "preview" && (
-                            <PaymentPreviewCard
-                              receipt={m.card.preview}
-                              onEdit={
-                                payment?.field === "review" && m.id === latestPreviewId && !typing
-                                  ? (field) => {
-                                      setApproval(null);
-                                      send(`Change ${field === "destination" ? "number" : field}`);
-                                    }
-                                  : undefined
-                              }
-                            />
-                          )}
-                          {m.card?.kind === "narration" &&
-                            !m.card.done &&
-                            (() => {
-                              const c = m.card;
-                              return (
-                                <div className="flex flex-wrap gap-2">
-                                  {NARRATIONS.map((n) => (
-                                    <Button
-                                      variant="plain"
-                                      size="none"
-                                      key={n}
-                                      onClick={() => pickNarration(m.id, c.pending, n)}
-                                      className="glass rounded-full border border-border px-4 py-2 text-sm font-semibold hover:bg-accent"
-                                    >
-                                      {n}
-                                    </Button>
-                                  ))}
-                                  <Button
-                                    variant="plain"
-                                    size="none"
-                                    onClick={() => pickNarration(m.id, c.pending, null)}
-                                    className="rounded-full px-4 py-2 text-sm text-muted-foreground hover:bg-accent"
-                                  >
-                                    Skip
-                                  </Button>
-                                </div>
-                              );
-                            })()}
-                          {m.card?.kind === "approval" && (
-                            <div className="glass rounded-[28px] border border-border p-5">
-                              <p className="mb-3 rounded-lg bg-muted px-3 py-2 text-[11px] font-semibold leading-relaxed text-foreground">
-                                Check these details, then continue to the live quote and your PIN.
-                                Nothing has been sent.
-                              </p>
-                              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                {m.card.service === "transfer"
-                                  ? "Send money"
-                                  : m.card.service === "airtime"
-                                    ? "Buy airtime"
-                                    : "Buy data"}
-                              </p>
-                              <p className="mt-1 break-all text-2xl font-extrabold tabular-nums text-foreground">
-                                {naira(m.card.amount)}
-                              </p>
-                              <dl className="mt-4 space-y-2 text-sm">
-                                <Row
-                                  k={
-                                    m.card.service === "transfer"
-                                      ? "Account number"
-                                      : "Phone number"
-                                  }
-                                  v={m.card.account}
-                                />
-                                <Row
-                                  k={m.card.service === "transfer" ? "Bank" : "Network"}
-                                  v={m.card.bank}
-                                />
-                                {m.card.narration && <Row k="For" v={m.card.narration} />}
-                              </dl>
-                              {m.card.status === "pending" ? (
-                                <div className="mt-4 grid grid-cols-2 gap-2">
-                                  <Button
-                                    variant="plain"
-                                    size="none"
-                                    onClick={() =>
-                                      patch(m.id, (x) => ({
-                                        ...x,
-                                        card: { ...(x.card as ApprovalCard), status: "cancelled" },
-                                      }))
-                                    }
-                                    className="min-h-11 rounded-xl border border-border py-2.5 text-sm font-semibold hover:bg-accent"
-                                  >
-                                    Cancel
-                                  </Button>
-                                  <Button
-                                    variant="plain"
-                                    size="none"
-                                    type="button"
-                                    onClick={() => {
-                                      const card = m.card;
-                                      if (card?.kind !== "approval") return;
-                                      reuse({
-                                        service: card.service,
-                                        provider: card.bank,
-                                        destination: card.account,
-                                        plan: "",
-                                        amount: String(card.amount),
-                                        narration: card.narration ?? "",
-                                      });
-                                    }}
-                                    className="min-h-11 rounded-xl bg-primary py-2.5 text-sm font-bold text-primary-foreground"
-                                  >
-                                    Review &amp; pay
-                                  </Button>
-                                </div>
-                              ) : (
-                                <p className="mt-4 text-sm font-medium text-foreground">
-                                  {m.card.status === "approved"
-                                    ? "Status unavailable · check your account before retrying"
-                                    : "Cancelled"}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                          {m.card?.kind === "receipt" && (
-                            <div className="rounded-[28px] bg-card p-5 text-card-foreground">
-                              <div className="flex items-center gap-2 text-sm font-bold">
-                                <ReceiptText className="h-4 w-4 text-primary" />
-                                {m.card.title}
-                              </div>
-                              <p className="mt-2 break-all text-2xl font-extrabold tabular-nums">
-                                {naira(m.card.amount)}
-                              </p>
-                              <dl className="mt-3 space-y-2 text-sm">
-                                {m.card.rows.map(([key, value]) => (
-                                  <Row key={key} k={key} v={value} />
-                                ))}
-                              </dl>
-                            </div>
-                          )}
-                        </div>
+                        <MessageContent
+                          m={m}
+                          account={user}
+                          onEditPreview={
+                            payment?.field === "review" && m.id === latestPreviewId && !typing
+                              ? (field) => {
+                                  setApproval(null);
+                                  send(`Change ${field === "destination" ? "number" : field}`);
+                                }
+                              : undefined
+                          }
+                          onPickNarration={pickNarration}
+                          onCancelApproval={(id) =>
+                            patch(id, (x) => ({
+                              ...x,
+                              card: { ...(x.card as ApprovalCard), status: "cancelled" },
+                            }))
+                          }
+                          onReviewApproval={(card) =>
+                            reuse({
+                              service: card.service,
+                              provider: card.bank,
+                              destination: card.account,
+                              plan: "",
+                              amount: String(card.amount),
+                              narration: card.narration ?? "",
+                            })
+                          }
+                        />
                       </MessageGestures>
                       {g.lastInGroup && (
                         <p
@@ -2083,15 +1696,6 @@ function ChatPage() {
   );
 }
 
-function Row({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="flex justify-between gap-4">
-      <dt className="text-muted-foreground">{k}</dt>
-      <dd className="min-w-0 break-all text-right font-semibold text-foreground">{v}</dd>
-    </div>
-  );
-}
-
 function QuickActionTile({
   action,
   onClick,
@@ -2116,27 +1720,6 @@ function QuickActionTile({
         <Icon className="h-5 w-5" />
       </span>
       <span className="min-w-0 text-sm font-semibold">{action.label}</span>
-    </Button>
-  );
-}
-
-function ProfileAction({
-  icon: Icon,
-  label,
-  onClick,
-}: {
-  icon: LucideIcon;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      variant="plain"
-      size="none"
-      onClick={onClick}
-      className="flex min-h-11 w-full items-center justify-start gap-3 rounded-lg px-2 py-2 text-left text-sm text-foreground hover:bg-accent"
-    >
-      <Icon className="h-4 w-4 text-muted-foreground" /> {label}
     </Button>
   );
 }
