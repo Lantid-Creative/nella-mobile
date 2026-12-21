@@ -263,6 +263,14 @@ gh variable list
 
 ## 4. Release from the terminal
 
+> **Server first.** From 1.0.1 the app sends `X-Nella-Device` on every signed-in
+> call and relies on the server answering a re-sent execute with
+> `code: "already_processed"`. Deploy the backend that lists `x-nella-device`
+> in the mobile CORS `access-control-allow-headers` (and implements
+> `already_processed`) **before** uploading this build — otherwise the
+> browser preflight rejects every signed-in request and the app reports
+> "You're offline".
+
 ```sh
 # Compile both apps without touching either store. No accounts needed — run
 # this first, it proves the toolchain and the signing key are wired up.
@@ -439,6 +447,7 @@ that no longer exists.
 | iOS: `No profiles for 'creative.lantid.nella' were found` | `APPLE_TEAM_ID` is wrong or the App ID is not registered.                                                                                                                                                                               |
 | iOS: authentication error                                 | The `.p8` in `APP_STORE_CONNECT_KEY_CONTENT` must be the raw file contents, and the key needs App Manager.                                                                                                                              |
 | Android: `Version code N has already been used`           | Bump `versionCode` in `android/version.properties`, commit, rebuild. (`-PversionCode=…` or the workflow's `android_version_code` input override it for one run.)                                                                         |
+| Every signed-in screen says "You're offline" on a device  | The server's mobile CORS does not allow the `x-nella-device` header yet — deploy the backend first (§4).                                                                                                                                 |
 | Android: `versionCode must be greater than 3`             | `android/version.properties` was not bumped above Play's live release.                                                                                                                                                                  |
 | Android: `Package not found`                              | The app record does not exist yet, or the service account was not granted access to it.                                                                                                                                                 |
 | Play rejects the listing                                  | The content rating or data safety declaration is still empty.                                                                                                                                                                           |
