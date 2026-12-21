@@ -27,10 +27,10 @@
 	<!-- The app ships no cryptography beyond the platform's own TLS. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>NSCameraUsageDescription</key>
-	<string>Nella uses the camera so you can snap a bill or payment and pay it in chat. Photos are only used for the request you start — they are never uploaded or stored.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Nella uses the microphone so you can hold to record a voice note. Recordings stay on your device until you choose to send them.</string>
+	<!-- App lock: Face ID is only used to open Nella on this phone. No camera or
+	     microphone strings: photo payments and voice notes are switched off. -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>Nella uses Face ID to unlock the app on this iPhone when you turn on app lock. Payments still need your Nella PIN.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
