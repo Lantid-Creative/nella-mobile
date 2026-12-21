@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { currentUser } from "@/lib/api";
+import { currentUser, initSession } from "@/lib/api";
 import { NellaMascot } from "@/components/nella-mascot";
 import { LockKeyhole } from "lucide-react";
 import nellaFooterLogo from "@/assets/nella-footer-logo.png";
@@ -31,12 +31,20 @@ function SplashScreen() {
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
+    // The session comes out of the Keychain / Keystore asynchronously.
+    let t: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
     const go = () => {
       setLeaving(true);
       setTimeout(() => navigate({ to: currentUser() ? "/chat" : "/auth", replace: true }), 260);
     };
-    const t = setTimeout(go, currentUser() ? 1200 : 1900);
-    return () => clearTimeout(t);
+    void initSession().then(() => {
+      if (!cancelled) t = setTimeout(go, currentUser() ? 1200 : 1900);
+    });
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
   }, [navigate]);
 
   return (
@@ -45,7 +53,12 @@ function SplashScreen() {
       onClick={() => {
         if (!leaving) {
           setLeaving(true);
-          setTimeout(() => navigate({ to: currentUser() ? "/chat" : "/auth", replace: true }), 260);
+          void initSession().then(() =>
+            setTimeout(
+              () => navigate({ to: currentUser() ? "/chat" : "/auth", replace: true }),
+              260,
+            ),
+          );
         }
       }}
       className={`splash-surface splash-enter relative flex min-h-dvh select-none flex-col items-center justify-center overflow-hidden px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] text-center ${leaving ? "splash-leave" : ""}`}

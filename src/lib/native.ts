@@ -75,3 +75,32 @@ export async function nativeHaptic(ms = 8): Promise<void> {
     }
   }
 }
+
+/**
+ * App lifecycle: `onChange(true)` when Nella comes back to the foreground,
+ * `onChange(false)` when it leaves. Native uses the App plugin's
+ * appStateChange (reliable on both platforms); the browser falls back to
+ * visibilitychange. Returns an unsubscribe function.
+ */
+export function onAppStateChange(onChange: (active: boolean) => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  if (!isNativeShell()) {
+    const visibility = () => onChange(!document.hidden);
+    document.addEventListener("visibilitychange", visibility);
+    return () => document.removeEventListener("visibilitychange", visibility);
+  }
+  let removed = false;
+  let remove: (() => void) | null = null;
+  void import("@capacitor/app").then(async ({ App }) => {
+    const handle = await App.addListener("appStateChange", ({ isActive }) => onChange(isActive));
+    if (removed) void handle.remove();
+    else remove = () => void handle.remove();
+  });
+  return () => {
+    removed = true;
+    remove?.();
+  };
+}
+
+/** Fired on window by the root when the app returns to the foreground. */
+export const APP_RESUME_EVENT = "nella-resume";

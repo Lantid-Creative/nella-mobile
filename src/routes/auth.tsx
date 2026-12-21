@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
-import { currentUser, signIn, ApiError } from "@/lib/api";
+import { currentUser, initSession, signIn, takeSignedOutReason, ApiError } from "@/lib/api";
 import { formatPhone, loginPinReady, normalizePhone } from "@/lib/mobile-ux";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
@@ -39,7 +39,20 @@ function AuthPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (currentUser()) navigate({ to: "/chat", replace: true });
+    let cancelled = false;
+    void initSession().then(() => {
+      if (cancelled) return;
+      if (currentUser()) {
+        navigate({ to: "/chat", replace: true });
+        return;
+      }
+      // Sent here because the session ran out: say so once.
+      const reason = takeSignedOutReason();
+      if (reason) setError(reason);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [navigate]);
 
   const login = async (value: string) => {
