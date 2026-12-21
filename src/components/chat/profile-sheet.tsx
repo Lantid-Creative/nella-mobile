@@ -3,7 +3,9 @@ import {
   Bell,
   CircleHelp,
   History,
+  Languages,
   LogOut,
+  Mail,
   Moon,
   ReceiptText,
   RotateCcw,
@@ -20,6 +22,7 @@ import type { PublicUser } from "@/lib/api";
 import type { AppPanel } from "@/lib/app-provisions";
 import { nationalPhone } from "@/lib/chat-store";
 import { useTheme } from "@/lib/theme";
+import type { SettingsSection } from "@/components/settings/settings-sheet";
 
 /** The profile sheet behind the header avatar: account views, theme, clear chat, log out. */
 export function ProfileSheet({
@@ -36,6 +39,7 @@ export function ProfileSheet({
   setConfirmLogout,
   loggingOut,
   onLogout,
+  onSettings,
 }: {
   menu: boolean;
   setMenu: (open: boolean) => void;
@@ -50,6 +54,8 @@ export function ProfileSheet({
   setConfirmLogout: (confirm: boolean) => void;
   loggingOut: boolean;
   onLogout: () => void;
+  /** Open a settings section (security, alerts, language, email). */
+  onSettings: (section: SettingsSection) => void;
 }) {
   const theme = useTheme();
   const dragStart = useRef<number | null>(null);
@@ -166,12 +172,22 @@ export function ProfileSheet({
             label="Beneficiaries"
             onClick={() => onOpen("beneficiaries")}
           />
-          <ProfileAction icon={Shield} label="Security & PIN" onClick={() => onOpen("security")} />
+          <ProfileAction
+            icon={Shield}
+            label="Security, PIN & biometrics"
+            onClick={() => onSettings("security")}
+          />
           <ProfileAction
             icon={Bell}
             label="Alerts & notifications"
-            onClick={() => onOpen("notifications")}
+            onClick={() => onSettings("notifications")}
           />
+          <ProfileAction
+            icon={Languages}
+            label="Language · English or Pidgin"
+            onClick={() => onSettings("language")}
+          />
+          <ProfileAction icon={Mail} label="Email" onClick={() => onSettings("email")} />
           <ProfileAction
             icon={CircleHelp}
             label="Help & support"

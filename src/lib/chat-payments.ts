@@ -1,7 +1,12 @@
 import { offlineReply } from "./replies";
-import { parsePaymentRequest } from "./payment-request";
+import { findBank, parsePaymentRequest } from "./payment-request";
+import { normalisePhone } from "./chat-store";
+import type { ConverseIntent } from "./cards";
 import {
+  NELLA_PROVIDER,
+  isNellaTransfer,
   paymentPreview,
+  scheduleError,
   validatePaymentDraft,
   type MoneyService,
   type PaymentDraft,
@@ -56,15 +61,30 @@ export function paymentService(text: string): MoneyService | "services" | null {
   if (/\b(pay|money services)\b/i.test(text)) return "services";
   return null;
 }
+/** The choice that turns a transfer into a free Nella-to-Nella one, by phone number. */
+export const NELLA_CHOICE = "Nella (phone number)";
+
+/** A Nigerian mobile number anywhere in a message: "08012345678", "+234 801 234 5678". */
+const PHONE_IN_TEXT = /(?:\+?234\s?|\b0)[789][01]\d(?:[\s-]?\d){7}\b/;
+
+/** "0XXXXXXXXXX" for a phone number written any common way, else null. */
+export function phoneIn(raw: string): { text: string; phone: string } | null {
+  const match = raw.match(PHONE_IN_TEXT)?.[0];
+  if (!match) return null;
+  const local = normalisePhone(match);
+  return local ? { text: match, phone: `0${local}` } : null;
+}
+
 const questions = (draft: PaymentDraft): Record<PaymentField, string> => ({
   provider:
     draft.service === "transfer"
-      ? "Which bank is the recipient using?"
+      ? "Which bank is the recipient using? Pick Nella to send free to a phone number."
       : draft.service === "electricity" || draft.service === "cable"
         ? "Who is your bill provider?"
         : "Which network?",
-  destination:
-    draft.service === "transfer"
+  destination: isNellaTransfer(draft)
+    ? "What’s their phone number on Nella?"
+    : draft.service === "transfer"
       ? "What’s the recipient’s 10-digit account number?"
       : draft.service === "electricity"
         ? "What’s the meter number?"
@@ -98,7 +118,10 @@ const cablePlans = [
   "StarTimes Classic",
 ];
 function choices(state: PaymentConversation): string[] {
-  if (state.field === "provider") return providers[state.draft.service];
+  if (state.field === "provider")
+    return state.draft.service === "transfer"
+      ? [NELLA_CHOICE, ...TRANSFER_BANKS]
+      : providers[state.draft.service];
   if (state.field === "plan") {
     if (state.draft.service === "electricity") return ["Prepaid", "Postpaid"];
     if (state.draft.service === "data") return dataPlans;
@@ -160,6 +183,20 @@ export function startPayment(
       destination: parsed.account,
     });
   if (!seed) {
+    // "send 2k to 08012345678": a phone number and no account number is a
+    // free Nella-to-Nella transfer. The phone is taken out before the amount
+    // is read, so it can never be mistaken for money.
+    const phone = service === "transfer" ? phoneIn(raw) : null;
+    if (phone && !/\b\d{10}\b/.test(raw.replace(phone.text, " "))) {
+      const details = parsePaymentRequest(service, raw.replace(phone.text, " "), customerPhone);
+      Object.assign(draft, {
+        provider: NELLA_PROVIDER,
+        destination: phone.phone,
+        amount: details.amount ?? "",
+        narration: "",
+      });
+      return next(draft, sender);
+    }
     const details = parsePaymentRequest(service, raw, customerPhone);
     Object.assign(draft, details);
     // A legacy parser may mistake a data-plan size for money, or take the
@@ -257,6 +294,11 @@ export function answerPayment(
     }
   }
   let error = "";
+  if (state.field === "provider" && draft.service === "transfer" && /^nella\b/i.test(text)) {
+    draft.provider = NELLA_PROVIDER;
+    if (draft.destination && !/^0[789][01]\d{8}$/.test(draft.destination)) draft.destination = "";
+    return next(draft, sender, state.editing === true);
+  }
   if (state.field === "amount") {
     const match = text
       .replace(/,/g, "")
@@ -271,13 +313,16 @@ export function answerPayment(
     }
   } else if (state.field === "destination") {
     const number = text.replace(/[\s-]/g, "");
-    const valid =
-      draft.service === "transfer"
+    const phone = isNellaTransfer(draft) ? phoneIn(text) : null;
+    const valid = isNellaTransfer(draft)
+      ? /^0[789][01]\d{8}$/
+      : draft.service === "transfer"
         ? /^\d{10}$/
         : draft.service === "airtime" || draft.service === "data"
           ? /^0[789][01]\d{8}$/
           : /^\d{6,20}$/;
-    if (!valid.test(number)) error = "That number doesn’t look right.";
+    if (phone) draft.destination = phone.phone;
+    else if (!valid.test(number)) error = "That number doesn’t look right.";
     else draft.destination = number;
   } else if (state.field === "plan" && draft.service === "electricity") {
     if (!/^(prepaid|postpaid)$/i.test(text)) error = "Please choose prepaid or postpaid.";
@@ -288,4 +333,166 @@ export function answerPayment(
   if (error)
     return { state, text: `${error} ${questions(draft)[state.field]}`, choices: choices(state) };
   return next(draft, sender, state.field === "narration" || Boolean(state.draft.amount));
+}
+
+// ---------------------------------------------------------------------------
+// Money intents from the server (POST /converse). The server's AI only
+// proposes: its slots seed the same draft the customer could have typed, the
+// local parser still reads the message, and every payment goes through the
+// usual review, live quote and approval. Slot names are read generously
+// ("amount" or "amountNaira", "account" or "accountNumber"…).
+
+type Slots = ConverseIntent["slots"];
+
+function slot(slots: Slots, ...names: string[]): string | undefined {
+  for (const name of names) {
+    const value = slots[name];
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+const NETWORKS: Record<string, string> = {
+  mtn: "MTN",
+  airtel: "Airtel",
+  glo: "Glo",
+  "9mobile": "9mobile",
+  etisalat: "9mobile",
+};
+
+function billService(slots: Slots, raw: string): MoneyService | null {
+  const hint = `${slot(slots, "category", "service", "type", "kind") ?? ""} ${slot(slots, "biller", "provider") ?? ""}`;
+  const fromSlots = paymentService(hint);
+  if (fromSlots && fromSlots !== "services" && fromSlots !== "transfer") return fromSlots;
+  if (/\b(tv|cable)\b/i.test(hint)) return "cable";
+  const fromText = paymentService(raw);
+  return fromText && fromText !== "services" && fromText !== "transfer" ? fromText : null;
+}
+
+/** What a request for money (or a split) needs. */
+export type MoneyRequestPlan = { amount: number | null; note: string; payers: string[] };
+
+export type IntentPlan =
+  | { kind: "payment"; turn: Turn; note?: string }
+  | { kind: "request"; request: MoneyRequestPlan }
+  | { kind: "services" };
+
+/** Turn a server money intent into the next step of the app's own payment flow. */
+export function paymentFromIntent(
+  intent: ConverseIntent,
+  raw: string,
+  sender: string,
+  customerPhone?: string,
+  payees: readonly { name: string; account: string; bank: string }[] = [],
+): IntentPlan | null {
+  const { slots } = intent;
+  const amountText = slot(slots, "amount", "amountNaira", "naira");
+  const amountValue = amountText ? Number(amountText.replace(/[,₦\s]/g, "")) : NaN;
+  const amount = Number.isFinite(amountValue) && amountValue > 0 ? amountValue : null;
+
+  if (intent.name === "request_money" || intent.name === "split") {
+    const payers = (slot(slots, "payers", "phones", "people") ?? "")
+      .split(/[,;\s]+/)
+      .flatMap((p) => {
+        const local = normalisePhone(p);
+        return local ? [`0${local}`] : [];
+      });
+    return {
+      kind: "request",
+      request: {
+        amount,
+        note: (slot(slots, "note", "narration", "reason", "for") ?? "").slice(0, 80),
+        payers: [...new Set(payers)],
+      },
+    };
+  }
+
+  const service: MoneyService | null =
+    intent.name === "airtime"
+      ? "airtime"
+      : intent.name === "data"
+        ? "data"
+        : intent.name === "bill"
+          ? billService(slots, raw)
+          : intent.name === "transfer" ||
+              intent.name === "nella_transfer" ||
+              intent.name === "schedule"
+            ? "transfer"
+            : null;
+  if (!service) return intent.name === "bill" ? { kind: "services" } : null;
+
+  // What the customer's own words say, then what the server adds.
+  const local = startPayment(service, raw, sender, undefined, customerPhone).state?.draft ?? {
+    service,
+    provider: "",
+    destination: "",
+    plan: "",
+    amount: "",
+    narration: "",
+  };
+  const draft: PaymentDraft = { ...local };
+  if (!draft.amount && amount) draft.amount = String(amount);
+  const narration = slot(slots, "narration", "note", "reason");
+  if (!draft.narration && narration) draft.narration = narration.slice(0, 100);
+
+  if (service === "transfer") {
+    const phoneSlot = slot(slots, "phone", "recipientPhone", "to_phone");
+    const account = slot(slots, "accountNumber", "account", "account_number")?.replace(/\D/g, "");
+    const phone = phoneSlot ? normalisePhone(phoneSlot) : null;
+    if (!draft.destination) {
+      if ((intent.name === "nella_transfer" || !account) && phone) {
+        draft.provider = NELLA_PROVIDER;
+        draft.destination = `0${phone}`;
+      } else if (account && /^\d{10}$/.test(account)) draft.destination = account;
+    }
+    if (intent.name === "nella_transfer" && !draft.provider) draft.provider = NELLA_PROVIDER;
+    const bank = slot(slots, "bank", "bankName", "bank_name");
+    if (!draft.provider && bank) draft.provider = findBank(bank)?.name ?? bank.slice(0, 60);
+    // "send 1000 to Mama": a saved payee's name fills the account and bank.
+    const named = slot(slots, "recipient", "beneficiary")?.trim().toLowerCase();
+    if (!draft.destination && named) {
+      const match =
+        payees.find((p) => p.name.trim().toLowerCase() === named) ??
+        payees.find((p) => p.name.trim().toLowerCase().startsWith(named));
+      if (match && /^\d{10}$/.test(match.account)) {
+        draft.destination = match.account;
+        if (!draft.provider) draft.provider = findBank(match.bank)?.name ?? match.bank;
+      }
+    }
+  } else {
+    const destination = slot(slots, "phone", "customerId", "meter", "smartcard", "number");
+    if (!draft.destination && destination) {
+      if (service === "airtime" || service === "data") {
+        const phone = normalisePhone(destination);
+        if (phone) draft.destination = `0${phone}`;
+      } else if (/^\d{6,20}$/.test(destination.replace(/\s/g, "")))
+        draft.destination = destination.replace(/\s/g, "");
+    }
+    const provider = slot(slots, "network", "biller", "provider");
+    if (!draft.provider && provider)
+      draft.provider =
+        service === "airtime" || service === "data"
+          ? (NETWORKS[provider.toLowerCase()] ?? "")
+          : provider.slice(0, 60);
+    const plan = slot(slots, "plan", "package", "meterType");
+    if (!draft.plan && plan) draft.plan = plan.slice(0, 80);
+  }
+
+  let note: string | undefined;
+  const when = slot(slots, "scheduleAt", "when", "date");
+  if (service === "transfer" && when) {
+    const at = Date.parse(when);
+    const iso = Number.isNaN(at) ? undefined : new Date(at).toISOString();
+    const problem = scheduleError(iso ?? when);
+    if (problem)
+      note = `${problem} I’ve set it up to send now instead — change it before you approve if you like.`;
+    else draft.scheduleAt = iso;
+  }
+  const repeat = slot(slots, "repeat", "frequency")?.toLowerCase();
+  if (service === "transfer" && (repeat === "weekly" || repeat === "monthly"))
+    draft.repeat = repeat;
+
+  const turn = startPayment(service, "", sender, draft);
+  return { kind: "payment", turn, ...(note ? { note } : {}) };
 }

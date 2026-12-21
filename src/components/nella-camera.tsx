@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Camera, X, ZoomIn, ZoomOut } from "lucide-react";
+import { setSecureScreen } from "@/lib/secure-screen";
 
 type Props = {
   onCapture: (file: File, url: string) => void;
@@ -26,6 +27,15 @@ export function NellaCamera({ onCapture, onClose, onFallback }: Props) {
   const [capturing, setCapturing] = useState(false);
 
   const range = nativeZoom ?? DIGITAL_RANGE;
+
+  // The app is screenshot-protected (FLAG_SECURE), which blanks the camera
+  // preview on some phones: lift it only while the camera is open.
+  useEffect(() => {
+    void setSecureScreen(false);
+    return () => {
+      void setSecureScreen(true);
+    };
+  }, []);
 
   const applyZoom = useCallback(
     (value: number) => {

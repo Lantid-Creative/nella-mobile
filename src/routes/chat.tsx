@@ -1,27 +1,26 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
+  ArrowDown,
   ArrowLeftRight,
   ArrowUp,
-  ArrowDown,
+  Bell,
   Camera,
-  ChevronRight,
+  CreditCard,
   Eye,
   EyeOff,
-  ImagePlus,
-  LayoutGrid,
+  HandCoins,
   LockKeyhole,
-  Mic,
-  Plus,
   ReceiptText,
   RotateCcw,
   Shield,
   Smartphone,
-  X,
   Wallet,
+  WifiOff,
+  X,
   type LucideIcon,
 } from "lucide-react";
-import { naira, type ChatMedia, type ChatMsg } from "@/lib/chat-store";
+import { naira, type ChatMsg } from "@/lib/chat-store";
 import { offlineReply } from "@/lib/replies";
 import {
   ApiError,
@@ -29,6 +28,7 @@ import {
   banks as fetchBanks,
   billBillers,
   billItems,
+  beneficiaries,
   currentUser,
   history as fetchHistory,
   initSession,
@@ -41,35 +41,36 @@ import {
   type MobileBillItem,
   type PublicUser,
   type ReceiptPreview,
+  type TransferQuote,
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
-import { dayLabel, filterChoices, greeting, groupInfo, haptic, paymentSteps } from "@/lib/chat-ux";
-import { MessageGestures, quoteText, toggleReaction } from "@/components/message-gestures";
+import { greeting, paymentSteps } from "@/lib/chat-ux";
+import { quoteText } from "@/components/message-gestures";
 import { NellaCamera } from "@/components/nella-camera";
-import { VoiceNoteControl } from "@/components/voice-note-control";
-import { useVoiceNote } from "@/hooks/use-voice-note";
 import { draftFromPreview } from "@/lib/preview-workspace";
-import { PaymentApproval } from "@/components/payment-approval";
+import { PaymentApproval, type BiometricOutcome } from "@/components/payment-approval";
 import { NellaServices } from "@/components/nella-services";
 import { panelForMessage, type AppPanel } from "@/lib/app-provisions";
-import {
-  usePendingReply,
-  isNearConversationBottom,
-  shouldSendOnEnter,
-} from "@/hooks/use-chat-behavior";
+import { usePendingReply, isNearConversationBottom } from "@/hooks/use-chat-behavior";
 import { useServiceNavigation } from "@/hooks/use-service-navigation";
 import { useChatViewport } from "@/hooks/use-chat-viewport";
 import { STORAGE_NOTICE } from "@/lib/local-store";
 import {
+  NELLA_CHOICE,
+  TRANSFER_BANKS,
   answerPayment,
-  startPayment,
+  paymentFromIntent,
   paymentService,
+  startPayment,
+  type MoneyRequestPlan,
   type PaymentConversation,
 } from "@/lib/chat-payments";
 import {
   SERVICE_LABELS,
+  isNellaTransfer,
   recipientKeyOf,
+  scheduleLabel,
   verifiedRecipient,
   type PaymentDraft,
 } from "@/lib/app-provisions";
@@ -77,10 +78,12 @@ import {
   NEXT_STEPS,
   PROBLEM_REPLY,
   PROBLEM_STEPS,
+  isNo,
   isPaymentProblem,
+  isSideQuestion,
+  isYes,
   mergeBankChoices,
 } from "@/lib/chat-intents";
-import { TRANSFER_BANKS } from "@/lib/chat-payments";
 import { logout } from "@/lib/logout";
 import { APP_RESUME_EVENT } from "@/lib/native";
 import { FEATURES } from "@/lib/features";
@@ -95,8 +98,51 @@ import {
 import nellaLogo from "@/assets/nella-nav-logo.png";
 import nellaLogoDark from "@/assets/nella-footer-logo.png";
 import { ProfileSheet } from "@/components/chat/profile-sheet";
-import { MessageContent } from "@/components/chat/message-content";
+import { ChatThread } from "@/components/chat/chat-thread";
+import { ApprovalSheet, type ApprovalRequest } from "@/components/chat/approval-sheet";
+import { PhotoReview } from "@/components/chat/photo-review";
 import { useChatTranscript } from "@/hooks/use-chat-transcript";
+import { Composer, type Shortcut } from "@/components/composer/composer";
+import { prepareSnap } from "@/components/composer/image-prep";
+import { SettingsSheet, type SettingsSection } from "@/components/settings/settings-sheet";
+import { BiometricEnroll } from "@/components/settings/biometric-enroll";
+import type { Approval, Card as LiveCard, CardContext, InboxItem } from "@/lib/cards";
+import {
+  clearInboxCursor,
+  converse,
+  isOfflineError,
+  moneyIntent,
+  pollInbox,
+  snap,
+  storedLang,
+  takeSignupWelcome,
+  transcribe,
+  type Lang,
+} from "@/lib/converse";
+import {
+  biometricAllowed,
+  biometricEnabled,
+  biometricLabel,
+  biometricSupport,
+  forgetIfRevoked,
+  isPinRequired,
+  markBiometricOffered,
+  revokeBiometric,
+  shouldOfferBiometric,
+  unlockBiometric,
+  type BiometricSupport,
+} from "@/lib/biometric-approval";
+import { executeWithApproval, quoteTransferV2, requestMoney } from "@/lib/payments-v2";
+import { findAmount, findBank } from "@/lib/payment-request";
+import {
+  initPush,
+  PUSH_OPEN_EVENT,
+  PUSH_RECEIVED_EVENT,
+  takePendingPushOpen,
+  unregisterPush,
+  type PushReceivedDetail,
+} from "@/lib/push";
+import { initDeepLinks } from "@/lib/deep-links";
 
 export const Route = createFileRoute("/chat")({
   head: () => ({
@@ -128,40 +174,45 @@ type PendingApproval = {
   kind: PaymentKind;
   /** When the server's quote stops accepting a PIN (epoch ms). */
   expiresAt: number | null;
+  /** Amount + fee in kobo: decides whether biometrics may approve it. */
+  totalMinor: number;
 };
 
 type QuickAction = {
   label: string;
   prompt: string;
   icon: LucideIcon;
-  attachment?: boolean;
+  snap?: boolean;
 };
 
 const QUICK_ACTIONS: QuickAction[] = [
   ...(FEATURES.photoPayments
-    ? [{ label: "Snap to pay", prompt: "", icon: Camera, attachment: true }]
-    : []),
-  {
-    label: "Balance",
-    prompt: "Check my balance",
-    icon: Wallet,
-  },
-  {
-    label: "Send money",
-    prompt: "Send money",
-    icon: ArrowLeftRight,
-  },
-  {
-    label: "Buy airtime",
-    prompt: "Buy airtime",
-    icon: Smartphone,
-  },
-  {
-    label: "Pay a bill",
-    prompt: "Pay a bill",
-    icon: ReceiptText,
-  },
+    ? [{ label: "Snap to pay", prompt: "", icon: Camera, snap: true }]
+    : [{ label: "My card", prompt: "My card", icon: CreditCard }]),
+  { label: "Balance", prompt: "Check my balance", icon: Wallet },
+  { label: "Send money", prompt: "Send money", icon: ArrowLeftRight },
+  { label: "Pay a bill", prompt: "Pay a bill", icon: ReceiptText },
 ];
+
+const SHORTCUTS: Shortcut[] = [
+  { label: "Send money", prompt: "Send money", icon: ArrowLeftRight },
+  { label: "Pay a bill", prompt: "Pay a bill", icon: ReceiptText },
+  { label: "Request money", prompt: "Request money", icon: HandCoins },
+  { label: "Buy airtime", prompt: "Buy airtime", icon: Smartphone },
+  { label: "My card", prompt: "My card", icon: CreditCard },
+  { label: "Balance", prompt: "Check my balance", icon: Wallet },
+];
+
+const WELCOME_CHIPS = ["How do I add money?", "Get a virtual card", "Send money", "Balance"];
+
+const OFFLINE_NOTE =
+  "I can’t reach Nella right now, so I answered from this phone. Live answers come back when you reconnect.";
+
+/** Questions worth asking again after a restart to redraw their cards (no account numbers). */
+const refetchable = (text: string) => !/\d{7,}/.test(text) && text.length <= 200;
+
+const reducedMotion = () =>
+  typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function ChatPage() {
   const navigate = useNavigate();
@@ -169,7 +220,6 @@ function ChatPage() {
   const [text, setText] = useState("");
   const [replyingTo, setReplyingTo] = useState<ChatMsg | null>(null);
   const [choiceQuery, setChoiceQuery] = useState("");
-  const [photoCaption, setPhotoCaption] = useState("");
   const [offline, setOffline] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -183,7 +233,10 @@ function ChatPage() {
     }
   });
   const reply = usePendingReply();
-  const typing = reply.pending;
+  // Waiting for the server's answer: shows the typing bubble, holds new sends.
+  const [thinking, setThinking] = useState(false);
+  const thinkingRef = useRef(false);
+  const typing = reply.pending || thinking;
   const {
     panel,
     change: changePanel,
@@ -196,14 +249,39 @@ function ChatPage() {
   const paymentRef = useRef(payment);
   paymentRef.current = payment;
   const [approval, setApproval] = useState<PendingApproval | null>(null);
-  // True while a PIN has been sent and the answer is not in yet.
+  // True while a PIN or biometric approval has been sent and the answer is not in yet.
   const approvalBusy = useRef(false);
+  // How the last payment was approved: a first PIN payment offers biometrics.
+  const approvedWith = useRef<"pin" | "biometric" | null>(null);
   // True while a quote is being fetched: a second "Approve payment" tap waits.
   const preparing = useRef(false);
   // Server plan choices on offer, by the label shown in chat.
   const planOptions = useRef(new Map<string, MobileBillItem>());
   const reportOutcomeRef = useRef<(outcome: PaymentOutcome, reference: string) => void>(() => {});
   const [chatChoices, setChatChoices] = useState<string[]>([]);
+  // Quick replies the server suggested for this moment (the suggestion row).
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [lang, setLang] = useState<Lang>("en");
+  const lastIntent = useRef<string | undefined>(undefined);
+  // A request for money being set up: its amount, then a yes.
+  const pendingRequest = useRef<{ plan: MoneyRequestPlan; stage: "amount" | "confirm" } | null>(
+    null,
+  );
+  // The "approve with biometrics next time?" question is on screen.
+  const bioOffer = useRef(false);
+  const offlineNoted = useRef(false);
+  // Bumped to drop a server answer that arrives after a clear or sign-out.
+  const generation = useRef(0);
+  const [cardApproval, setCardApproval] = useState<{
+    request: ApprovalRequest;
+    resolve: (approval: Approval | null) => void;
+  } | null>(null);
+  const [bio, setBio] = useState<BiometricSupport | null>(null);
+  const [enrolling, setEnrolling] = useState(false);
+  const [settings, setSettings] = useState<SettingsSection | null>(null);
+  const [refetching, setRefetching] = useState<ReadonlySet<string>>(new Set());
+  // A push that arrived while Nella is open: a small banner instead of a system one.
+  const [toast, setToast] = useState<{ title: string; body: string } | null>(null);
   const [profileFull, setProfileFull] = useState(false);
   useEffect(() => {
     if (!menu && panel === null) setProfileFull(false);
@@ -226,17 +304,9 @@ function ChatPage() {
   const followsBottom = useRef(true);
   const [confirmClear, setConfirmClear] = useState(false);
   const [notice, setNotice] = useState("");
-  const [photoMenu, setPhotoMenu] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [pendingPhoto, setPendingPhoto] = useState<{ file: File; url: string } | null>(null);
-  const voice = useVoiceNote(setNotice);
-  const voiceMode = voice.mode;
-  const voiceUrl = voice.url;
-  const voiceDuration = voice.seconds;
-  const recordingSeconds = voice.seconds;
-  const startVoiceRecording = voice.start;
-  const stopVoiceRecording = voice.stop;
-  const discardVoiceRecording = voice.discard;
+  const [snapBusy, setSnapBusy] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
@@ -247,30 +317,24 @@ function ChatPage() {
   );
   const objectUrlsRef = useRef<string[]>([]);
   useChatViewport(scrollRef, followsBottom);
-  useEffect(() => {
-    const input = inputRef.current;
-    if (!input) return;
-    const resize = () => {
-      input.style.height = "0px";
-      input.style.height = `${input.scrollHeight}px`;
-      if (followsBottom.current && scrollRef.current) {
-        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-      }
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    // Observe width/viewport changes without observing the textarea's own height.
-    if (input.parentElement) observer.observe(input.parentElement);
-    window.visualViewport?.addEventListener("resize", resize);
-    return () => {
-      observer.disconnect();
-      window.visualViewport?.removeEventListener("resize", resize);
-    };
-  }, [text]);
   const scrollToLatest = (behavior: ScrollBehavior = "auto") => {
     const conversation = scrollRef.current;
     conversation?.scrollTo({ top: conversation.scrollHeight, behavior });
   };
+
+  /** Busy: a reply is on its way. New messages wait. */
+  const busyNow = () => reply.busy.current || thinkingRef.current;
+  const think = (on: boolean) => {
+    thinkingRef.current = on;
+    setThinking(on);
+  };
+
+  /** A Nella message straight into the thread (no reply delay). */
+  const post = (message: Omit<ChatMsg, "id" | "at" | "role">) => {
+    commit([...msgsRef.current, { ...message, id: uid(), role: "nella", at: Date.now() }]);
+  };
+  const postRef = useRef(post);
+  postRef.current = post;
 
   useEffect(() => {
     let cancelled = false;
@@ -282,7 +346,17 @@ function ChatPage() {
         return;
       }
       setUser(u);
+      setLang(storedLang(u.phone));
       load(u.phone);
+      // A brand-new customer from the in-app sign-up gets a welcome.
+      const welcome = takeSignupWelcome();
+      if (welcome)
+        window.setTimeout(() => {
+          postRef.current({
+            text: `Welcome to Nella${welcome.name ? `, ${welcome.name.split(" ")[0]}` : ""}! 🎉 Your account is ready. Ask me anything — send money, pay bills, get a virtual card or check your balance. Hold the mic to talk, or snap a bill to pay it.`,
+          });
+          setSuggestions(WELCOME_CHIPS);
+        }, 300);
     });
     return () => {
       cancelled = true;
@@ -327,6 +401,88 @@ function ChatPage() {
       window.removeEventListener(APP_RESUME_EVENT, refresh);
     };
   }, [phone]);
+
+  // Push (native only; asks once, politely) and what this phone offers for biometrics.
+  useEffect(() => {
+    if (!phone) return;
+    void initPush({ navigate: (to) => void navigate({ to }) });
+    void biometricSupport().then(setBio);
+  }, [phone, navigate]);
+
+  // The inbox: credit alerts, payout results, support replies, reminders and
+  // insights arrive as Nella messages with cards — on open, on resume, on a
+  // push and every 60 s while Nella is on screen.
+  const inboxBusy = useRef(false);
+  const showInbox = useRef<(items: InboxItem[]) => void>(() => {});
+  showInbox.current = (items) => {
+    if (!items.length) return;
+    const known = new Set(msgsRef.current.map((m) => m.id));
+    const fresh = items.filter((item) => !known.has(`inbox-${item.id}`));
+    if (!fresh.length) return;
+    commit([
+      ...msgsRef.current,
+      ...fresh.map((item): ChatMsg => ({
+        id: `inbox-${item.id}`,
+        role: "nella",
+        text: item.text,
+        ...(item.cards?.length ? { cards: item.cards } : {}),
+        source: "inbox",
+        at: Math.min(Date.now(), Date.parse(item.at)),
+      })),
+    ]);
+    const chips = fresh[fresh.length - 1]?.chips;
+    if (chips?.length) setSuggestions(chips);
+    refreshBalance();
+  };
+  const pollNow = useCallback(() => {
+    if (!phone || inboxBusy.current) return;
+    inboxBusy.current = true;
+    void pollInbox(phone)
+      .then((items) => showInbox.current(items))
+      .catch(() => {
+        /* offline: the next poll catches up from the same cursor */
+      })
+      .finally(() => {
+        inboxBusy.current = false;
+      });
+  }, [phone]);
+  useEffect(() => {
+    if (!phone) return;
+    // A tap that cold-started the app is covered by this first poll.
+    takePendingPushOpen();
+    pollNow();
+    const every = window.setInterval(() => {
+      if (!document.hidden) pollNow();
+    }, 60_000);
+    const received = (event: Event) => {
+      const detail = (event as CustomEvent<PushReceivedDetail>).detail;
+      if (detail?.title || detail?.body)
+        setToast({ title: detail.title || "Nella", body: detail.body || "" });
+      pollNow();
+    };
+    window.addEventListener(APP_RESUME_EVENT, pollNow);
+    window.addEventListener(PUSH_OPEN_EVENT, pollNow);
+    window.addEventListener(PUSH_RECEIVED_EVENT, received);
+    return () => {
+      window.clearInterval(every);
+      window.removeEventListener(APP_RESUME_EVENT, pollNow);
+      window.removeEventListener(PUSH_OPEN_EVENT, pollNow);
+      window.removeEventListener(PUSH_RECEIVED_EVENT, received);
+    };
+  }, [phone, pollNow]);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  // Home-screen widget shortcuts: each one only starts the normal chat flow.
+  const deepLinkRef = useRef<(action: string) => void>(() => {});
+  useEffect(() => {
+    if (!phone) return;
+    return initDeepLinks((action) => deepLinkRef.current(action));
+  }, [phone]);
+
   useEffect(() => {
     const warning = () => setNotice(STORAGE_NOTICE);
     window.addEventListener("nella-storage-warning", warning);
@@ -342,12 +498,12 @@ function ChatPage() {
   }, []);
 
   useEffect(() => {
-    const scrollBehavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? "auto"
-      : "smooth";
     if (followsBottom.current) {
       const conversation = scrollRef.current;
-      conversation?.scrollTo({ top: conversation.scrollHeight, behavior: scrollBehavior });
+      conversation?.scrollTo({
+        top: conversation.scrollHeight,
+        behavior: reducedMotion() ? "auto" : "smooth",
+      });
       setNewMessages(false);
     } else setNewMessages(true);
   }, [msgs, typing]);
@@ -365,14 +521,12 @@ function ChatPage() {
     const hidden = () => {
       if (document.hidden) {
         if (!approvalBusy.current) setApproval(null);
-        setPhotoMenu(false);
         inputRef.current?.blur();
       }
     };
     const back = () => {
       if (!approvalBusy.current) setApproval(null);
       setPendingPhoto(null);
-      setPhotoCaption("");
     };
     document.addEventListener("visibilitychange", hidden);
     window.addEventListener("popstate", back);
@@ -382,13 +536,16 @@ function ChatPage() {
     };
   }, []);
 
-  const showBalance = async () => {
+  // ---------------------------------------------------------------------
+  // Local answers (also the offline fallback)
+
+  const showBalance = async (note = "") => {
     try {
       const b = await fetchBalance();
       setBalanceMinor(b.balanceMinor);
       nellaSays([
         {
-          text: "Here's your Nella wallet.",
+          text: `${note ? `${note}\n\n` : ""}Here's your Nella wallet.`,
           card: { kind: "balance", amount: naira(b.balanceMinor / 100) },
         },
       ]);
@@ -401,7 +558,7 @@ function ChatPage() {
     }
   };
 
-  const showActivity = async () => {
+  const showActivity = async (note = "") => {
     try {
       const page = await fetchHistory(1, 5);
       if (!page.transactions.length) {
@@ -416,7 +573,7 @@ function ChatPage() {
         return `${t.type === "credit" ? "+" : "−"}${naira(t.amountMinor / 100)} · ${t.description} · ${when}\nRef ${t.reference}`;
       });
       sayPrivately(
-        `Your last ${page.transactions.length} transaction${page.transactions.length === 1 ? "" : "s"}:\n\n${lines.join("\n\n")}\n\nTap a receipt below, or open Activity & receipts for more.`,
+        `${note ? `${note}\n\n` : ""}Your last ${page.transactions.length} transaction${page.transactions.length === 1 ? "" : "s"}:\n\n${lines.join("\n\n")}\n\nTap a receipt below, or open Activity & receipts for more.`,
       );
       setChatChoices([
         ...page.transactions.slice(0, 3).map((t) => `Receipt ${t.reference}`),
@@ -494,7 +651,7 @@ function ChatPage() {
   const checkedRecipient = useRef("");
   useEffect(() => {
     const draft = payment?.draft;
-    if (!draft || draft.service !== "transfer") return;
+    if (!draft || draft.service !== "transfer" || isNellaTransfer(draft)) return;
     if (!/^\d{10}$/.test(draft.destination) || !draft.provider.trim()) return;
     if (verifiedRecipient(draft)) return;
     const key = recipientKeyOf(draft);
@@ -572,7 +729,7 @@ function ChatPage() {
         const current = paymentRef.current;
         if (!active || current?.field !== "provider" || current.draft.service !== "transfer")
           return;
-        if (list.length) setChatChoices(mergeBankChoices(TRANSFER_BANKS, list));
+        if (list.length) setChatChoices([NELLA_CHOICE, ...mergeBankChoices(TRANSFER_BANKS, list)]);
       })
       .catch(() => {
         /* the popular list stays; any bank name can still be typed */
@@ -581,6 +738,30 @@ function ChatPage() {
       active = false;
     };
   }, [askingForBank]);
+
+  const transferReceipt = (
+    q: Extract<TransferQuote, { ok: true }>,
+    draft: PaymentDraft,
+  ): ReceiptPreview => {
+    const nella = isNellaTransfer(draft);
+    const rows: [string, string][] = [
+      ["Status", "Awaiting your approval"],
+      nella ? ["Recipient phone", draft.destination] : ["Recipient account", q.toAccount],
+      ["Account name", q.toName],
+      ["Bank", nella ? "Nella" : q.toBank],
+    ];
+    if (draft.narration) rows.push(["Narration", draft.narration]);
+    if (draft.scheduleAt) rows.push(["When", scheduleLabel(draft.scheduleAt)]);
+    if (draft.repeat)
+      rows.push(["Repeats", draft.repeat === "weekly" ? "Every week" : "Every month"]);
+    rows.push(
+      ["Amount", naira(q.amountMinor / 100)],
+      ["Fee", naira(q.feeMinor / 100)],
+      ["Total", naira(q.totalMinor / 100)],
+      ["Reference", q.reference],
+    );
+    return { title: "Send money", amount: q.amountMinor / 100, amountMinor: q.amountMinor, rows };
+  };
 
   const prepareApproval = async (conversation: PaymentConversation) => {
     if (!user || preparing.current || approval) return;
@@ -607,43 +788,49 @@ function ChatPage() {
     preparing.current = true;
     try {
       if (draft.service === "transfer") {
-        const who = await nameEnquiry(draft.destination, draft.provider);
-        if (!who.ok) {
-          say(who.message || "The bank could not verify that account. Check the number.");
-          return;
+        const nella = isNellaTransfer(draft);
+        if (!nella) {
+          const who = await nameEnquiry(draft.destination, draft.provider);
+          if (!who.ok) {
+            say(who.message || "The bank could not verify that account. Check the number.");
+            return;
+          }
         }
-        const q = await quoteTransfer({
-          amountMinor,
-          toAccount: draft.destination,
-          toBank: draft.provider,
+        const extras = {
           ...(draft.narration ? { narration: draft.narration } : {}),
-        });
+          ...(draft.scheduleAt ? { scheduleAt: draft.scheduleAt } : {}),
+          ...(draft.repeat ? { repeat: draft.repeat } : {}),
+        };
+        // Nella-to-Nella (by phone) and scheduled/recurring use the v2 quote fields.
+        const q =
+          nella || draft.scheduleAt || draft.repeat
+            ? await quoteTransferV2(
+                nella
+                  ? { amountMinor, phone: draft.destination, ...extras }
+                  : {
+                      amountMinor,
+                      toAccount: draft.destination,
+                      toBank: draft.provider,
+                      ...extras,
+                    },
+              )
+            : await quoteTransfer({
+                amountMinor,
+                toAccount: draft.destination,
+                toBank: draft.provider,
+                ...(draft.narration ? { narration: draft.narration } : {}),
+              });
         if (!q.ok) {
           say(q.reason);
           return;
         }
-        const receipt: ReceiptPreview = {
-          title: "Send money",
-          amount: q.amountMinor / 100,
-          amountMinor: q.amountMinor,
-          rows: [
-            ["Status", "Awaiting your approval"],
-            ["Recipient account", q.toAccount],
-            ["Account name", q.toName],
-            ["Bank", q.toBank],
-            ...(draft.narration ? [["Narration", draft.narration] as [string, string]] : []),
-            ["Amount", naira(q.amountMinor / 100)],
-            ["Fee", naira(q.feeMinor / 100)],
-            ["Total", naira(q.totalMinor / 100)],
-            ["Reference", q.reference],
-          ],
-        };
         if (q.duplicateWarn) say(q.duplicateWarn);
         setApproval({
-          receipt,
+          receipt: transferReceipt(q, draft),
           reference: q.reference,
           kind: "transfer",
           expiresAt: q.expiresIn > 0 ? Date.now() + q.expiresIn * 1000 : null,
+          totalMinor: q.totalMinor,
         });
         return;
       }
@@ -737,6 +924,7 @@ function ChatPage() {
         reference: q.reference,
         kind: "bill",
         expiresAt: q.expiresIn > 0 ? Date.now() + q.expiresIn * 1000 : null,
+        totalMinor: q.totalMinor,
       });
     } catch (error) {
       say(
@@ -767,16 +955,398 @@ function ChatPage() {
   };
   reportOutcomeRef.current = reportOutcome;
 
+  /** After the first PIN payment: offer biometrics for small ones, once. */
+  const offerBiometrics = () => {
+    if (!user || !bio?.available || !shouldOfferBiometric(user.phone)) return;
+    markBiometricOffered(user.phone);
+    const label = biometricLabel(bio.kind);
+    // After the receipt has landed.
+    window.setTimeout(() => {
+      bioOffer.current = true;
+      postRef.current({
+        text: `Approve small payments with your ${label} next time? It covers payments up to ₦5,000 — bigger ones still use your PIN.`,
+      });
+      setChatChoices([`Use my ${label}`, "Not now"]);
+    }, 2400);
+  };
+
   const settled = (outcome: PaymentOutcome) => {
     const done = approval;
     approvalBusy.current = false;
     setApproval(null);
     if (done) reportOutcome(outcome, done.reference);
+    if (outcome.state === "done" && approvedWith.current === "pin") offerBiometrics();
   };
 
-  const send = (raw: string, media?: ChatMedia) => {
+  /** Biometric approval of the payment in the sheet: same quote, same safety net. */
+  const approveWithBiometrics = async (
+    pending: PendingApproval,
+    onChecking: () => void,
+  ): Promise<BiometricOutcome> => {
+    if (!user) return { state: "cancelled", message: "", usePin: true };
+    const purpose = pending.kind === "transfer" ? "transfer" : "bill";
+    const to =
+      pending.receipt.rows.find(([k]) => k === "Account name")?.[1] ??
+      pending.receipt.rows.find(([k]) => k === "Provider")?.[1] ??
+      "";
+    const unlocked = await unlockBiometric(
+      user.phone,
+      `Approve ${naira(pending.totalMinor / 100)}${to ? ` to ${to}` : ""}`,
+    );
+    if (!unlocked.ok)
+      return {
+        state: "cancelled",
+        message: unlocked.message,
+        usePin: unlocked.reason !== "cancelled",
+      };
+    let firstApproval: Approval | null;
+    try {
+      firstApproval = await unlocked.key.sign(purpose, pending.reference);
+    } catch (error) {
+      return {
+        state: "failed",
+        message:
+          error instanceof ApiError && error.status !== 0
+            ? error.message
+            : "Couldn’t reach Nella to approve. Nothing was sent — try again.",
+        retryable: true,
+      };
+    }
+    let pinRequired = false;
+    let refusedCode: string | undefined;
+    approvalBusy.current = true;
+    approvedWith.current = "biometric";
+    try {
+      const outcome = await executeSafely(
+        { kind: pending.kind, reference: pending.reference, pin: "", phone: user.phone },
+        {
+          onChecking,
+          deps: {
+            execute: async (kind, _pin, reference) => {
+              // The first call uses the proof from the prompt; a re-check after
+              // a lost answer signs a fresh single-use challenge.
+              const approvalNow = firstApproval ?? (await unlocked.key.sign(purpose, reference));
+              firstApproval = null;
+              try {
+                const result = await executeWithApproval(kind, approvalNow, reference);
+                if (isPinRequired(result)) pinRequired = true;
+                if (!result.ok) refusedCode = result.code;
+                return result;
+              } catch (error) {
+                if (error instanceof ApiError) {
+                  if (isPinRequired(error)) pinRequired = true;
+                  refusedCode = error.code;
+                }
+                throw error;
+              }
+            },
+          },
+        },
+      );
+      if (pinRequired) return { state: "pin_required", message: "" };
+      if (outcome.state === "failed" && (await forgetIfRevoked(user.phone, refusedCode)))
+        return {
+          state: "cancelled",
+          message:
+            "Biometric approvals were switched off for your safety. Use your PIN, then turn them on again in Settings.",
+          usePin: true,
+        };
+      return outcome;
+    } finally {
+      approvalBusy.current = false;
+    }
+  };
+
+  // ---------------------------------------------------------------------
+  // Sending
+
+  /** A payment turn from the state machine, shown in chat. */
+  const showTurn = (turn: ReturnType<typeof startPayment>, prefix = "") => {
+    setPayment(turn.state);
+    setChatChoices(turn.choices ?? []);
+    planOptions.current = new Map();
+    if (
+      turn.state?.field === "plan" &&
+      (turn.state.draft.service === "data" || turn.state.draft.service === "cable")
+    )
+      void loadPlanChoices(turn.state.draft);
+    nellaSays([
+      {
+        text: prefix ? `${prefix} ${turn.text}` : turn.text,
+        ...(turn.preview ? { card: { kind: "preview" as const, preview: turn.preview } } : {}),
+      },
+    ]);
+  };
+
+  const confirmRequest = (plan: MoneyRequestPlan) => {
+    pendingRequest.current = { plan, stage: "confirm" };
+    const who =
+      plan.payers.length > 1
+        ? ` split between ${plan.payers.length} people`
+        : plan.payers.length === 1
+          ? ` from ${plan.payers[0]}`
+          : "";
+    nellaSays([
+      {
+        text: `Ask for ${naira(plan.amount ?? 0)}${who}${plan.note ? ` for “${plan.note}”` : ""}? I’ll make a pay link you can share. Nothing leaves your account.`,
+      },
+    ]);
+    setChatChoices(["Create request", "Cancel"]);
+  };
+
+  const startRequest = (plan: MoneyRequestPlan) => {
+    if (!plan.amount) {
+      pendingRequest.current = { plan, stage: "amount" };
+      nellaSays([{ text: "How much should I ask for?" }]);
+      setChatChoices([]);
+      return;
+    }
+    confirmRequest(plan);
+  };
+
+  /** The pending request for money takes this message, or lets it pass. */
+  const answerRequest = (t: string): boolean => {
+    const pending = pendingRequest.current;
+    if (!pending) return false;
+    if (isNo(t)) {
+      pendingRequest.current = null;
+      setChatChoices([]);
+      nellaSays([{ text: "Okay — no request made." }]);
+      return true;
+    }
+    if (pending.stage === "amount") {
+      const amount = findAmount(t);
+      if (amount && amount >= 100) {
+        confirmRequest({ ...pending.plan, amount });
+        return true;
+      }
+      if (/\d/.test(t)) {
+        nellaSays([{ text: "The smallest request is ₦100. How much should I ask for?" }]);
+        return true;
+      }
+      pendingRequest.current = null;
+      return false;
+    }
+    if (isYes(t)) {
+      pendingRequest.current = null;
+      setChatChoices([]);
+      const token = generation.current;
+      think(true);
+      void requestMoney({
+        amountNaira: pending.plan.amount ?? 0,
+        note: pending.plan.note || "Payment request",
+        ...(pending.plan.payers.length ? { payers: pending.plan.payers } : {}),
+      })
+        .then((card) => {
+          if (token !== generation.current) return;
+          postRef.current({
+            text: "Here’s your request. Share the link — I’ll tell you here the moment it’s paid.",
+            cards: [card],
+          });
+        })
+        .catch((error: unknown) => {
+          if (token !== generation.current) return;
+          postRef.current({
+            text:
+              error instanceof ApiError && error.status !== 0
+                ? error.message
+                : "Couldn’t create the request. Check your connection and try again.",
+          });
+        })
+        .finally(() => think(false));
+      return true;
+    }
+    pendingRequest.current = null;
+    return false;
+  };
+
+  /** The offline/local brain: what the app answered before /converse existed. */
+  const answerLocally = (t: string, msgId: string, wasOffline: boolean) => {
+    if (!user) return;
+    const note = wasOffline && !offlineNoted.current ? OFFLINE_NOTE : "";
+    if (note) offlineNoted.current = true;
+    if (/^(?:check\s+)?(?:my\s+)?balance$/i.test(t)) {
+      void showBalance(note);
+      return;
+    }
+    if (/^(?:activity|transactions|history|recent activity)$/i.test(t)) {
+      void showActivity(note);
+      return;
+    }
+    const service = paymentService(t);
+    if (service === "services") {
+      setPayment(null);
+      setChatChoices(Object.values(SERVICE_LABELS));
+      nellaSays([{ text: "What would you like to pay for?" }]);
+      return;
+    }
+    if (service) {
+      showTurn(startPayment(service, t, user.fullName ?? "", undefined, user.phone));
+      return;
+    }
+    const requestedPanel = panelForMessage(t);
+    if (requestedPanel) {
+      inputRef.current?.blur();
+      setPanel(requestedPanel);
+      return;
+    }
+    if (wasOffline) {
+      // Nothing on this phone can answer it: keep it, and let the customer retry.
+      patch(msgId, (m) => ({ ...m, failed: true }));
+      setNotice("You’re offline. Your message wasn’t sent — tap Retry when you reconnect.");
+      return;
+    }
+    nellaSays(offlineReply(t).filter((part) => !part.card));
+    // Never a dead end: offer the things Nella can do.
+    setChatChoices(NEXT_STEPS);
+  };
+
+  /** Ask Nella's server. Money intents come back to the app's own payment flow. */
+  const askNella = async (t: string, msgId: string) => {
+    if (!user) return;
+    const token = ++generation.current;
+    think(true);
+    try {
+      const result = await converse(t, {
+        lang,
+        ...(lastIntent.current ? { lastIntent: lastIntent.current } : {}),
+      });
+      if (token !== generation.current) return;
+      think(false);
+      lastIntent.current = result.intent?.name;
+      const balanceCard = result.cards.find((c) => c.kind === "balance");
+      if (balanceCard?.kind === "balance") setBalanceMinor(balanceCard.balanceKobo);
+      const intent = moneyIntent(result);
+      const payees =
+        intent?.slots["recipient"] || intent?.slots["beneficiary"]
+          ? await beneficiaries().catch(() => [])
+          : [];
+      if (token !== generation.current) return;
+      const plan = intent
+        ? paymentFromIntent(intent, t, user.fullName ?? "", user.phone, payees)
+        : null;
+      if (plan?.kind === "payment") {
+        if (user.status === "FROZEN") {
+          say(
+            "Your account is frozen, so no money can leave it. Tap Get help to talk to support — nothing has been sent.",
+          );
+          return;
+        }
+        showTurn(plan.turn, plan.note ?? "");
+        return;
+      }
+      if (plan?.kind === "services") {
+        setPayment(null);
+        setChatChoices(Object.values(SERVICE_LABELS));
+        nellaSays([{ text: result.reply || "Which bill would you like to pay?" }]);
+        return;
+      }
+      if (plan?.kind === "request") {
+        startRequest(plan.request);
+        return;
+      }
+      setSuggestions(result.chips);
+      setChatChoices([]);
+      if (!result.reply && !result.cards.length) {
+        nellaSays(offlineReply(t).filter((part) => !part.card));
+        setChatChoices(NEXT_STEPS);
+        return;
+      }
+      post({
+        ...(result.reply ? { text: result.reply } : {}),
+        ...(result.cards.length ? { cards: result.cards } : {}),
+        ...(result.cards.length && refetchable(t) ? { refetch: t } : {}),
+      });
+    } catch (error) {
+      if (token !== generation.current) return;
+      think(false);
+      if (isOfflineError(error)) {
+        answerLocally(t, msgId, true);
+        return;
+      }
+      say(error instanceof ApiError ? error.message : "Something went wrong. Please try again.");
+    }
+  };
+
+  /** Where a customer message goes, once it is in the thread. */
+  const route = (t: string, msgId: string) => {
+    if (!user) return;
+    const current = paymentRef.current;
+    // A plan tapped from the server's list: its exact name, and its own price
+    // when it is a fixed-price plan.
+    const chosenPlan = current?.field === "plan" ? planOptions.current.get(t) : undefined;
+    if (current && chosenPlan) {
+      planOptions.current = new Map();
+      const fixed = chosenPlan.fixed && chosenPlan.amountMinor > 0;
+      showTurn(
+        startPayment(current.draft.service, "", user.fullName ?? "", {
+          ...current.draft,
+          plan: chosenPlan.name,
+          ...(fixed
+            ? { amount: String(chosenPlan.amountMinor / 100), planFixed: true }
+            : { planFixed: false }),
+        }),
+      );
+      return;
+    }
+    if (bioOffer.current) {
+      bioOffer.current = false;
+      if (bio && t === `Use my ${biometricLabel(bio.kind)}`) {
+        setChatChoices([]);
+        setEnrolling(true);
+        return;
+      }
+      if (/^not now$/i.test(t)) {
+        setChatChoices([]);
+        nellaSays([
+          { text: "No problem. You can turn it on any time in your profile → Security." },
+        ]);
+        return;
+      }
+    }
+    if (answerRequest(t)) return;
+    // A payment that went wrong is a support case, never a new payment. A
+    // payment being prepared stays as it is, untouched.
+    if (isPaymentProblem(t)) {
+      setChatChoices(PROBLEM_STEPS);
+      nellaSays([{ text: PROBLEM_REPLY }]);
+      return;
+    }
+    // A payment being prepared takes the answers; a side question ("what's my
+    // balance?") goes to Nella and the payment waits where it was.
+    if (current && !isSideQuestion(t)) {
+      const service = /^\d{10}$/.test(t) ? null : paymentService(t);
+      if (service === "services") {
+        setPayment(null);
+        setChatChoices(Object.values(SERVICE_LABELS));
+        nellaSays([{ text: "What would you like to pay for?" }]);
+        return;
+      }
+      const requested = panelForMessage(t);
+      if (service || !requested) {
+        const turn =
+          service &&
+          (service !== current.draft.service ||
+            /^(?:please\s+)?(?:send|transfer|buy|recharge)\b|^(electricity|cable tv)$/i.test(t))
+            ? startPayment(service, t, user.fullName ?? "", undefined, user.phone)
+            : answerPayment(current, t, user.fullName ?? "", user.phone);
+        showTurn(turn);
+        return;
+      }
+      inputRef.current?.blur();
+      setPanel(requested);
+      return;
+    }
+    if (!navigator.onLine) {
+      answerLocally(t, msgId, true);
+      return;
+    }
+    void askNella(t, msgId);
+  };
+
+  const send = (raw: string) => {
     const t = raw.trim();
-    if (!t || reply.busy.current || !user) return;
+    if (!t || busyNow() || !user) return;
     if (
       payment?.field === "review" &&
       /^(?:approve(?: payment)?|confirm(?: payment)?|pay now)$/i.test(t)
@@ -795,22 +1365,7 @@ function ChatPage() {
       setNotice("Keep your PIN out of chat. Tap Approve payment and enter it in the secure sheet.");
       return;
     }
-    if (!media && !payment && /^(?:check\s+)?(?:my\s+)?balance$/i.test(t)) {
-      setText("");
-      setChatChoices([]);
-      inputRef.current?.blur();
-      void showBalance();
-      return;
-    }
-    if (!media && !payment && /^(?:activity|transactions|history|recent activity)$/i.test(t)) {
-      setText("");
-      setChatChoices([]);
-      inputRef.current?.blur();
-      void showActivity();
-      return;
-    }
-    const receiptRef =
-      !media && !payment ? t.match(/^receipt\s+([a-z0-9-]{6,})$/i)?.[1] : undefined;
+    const receiptRef = !payment ? t.match(/^receipt\s+([a-z0-9-]{6,})$/i)?.[1] : undefined;
     if (receiptRef) {
       setText("");
       setChatChoices([]);
@@ -819,13 +1374,13 @@ function ChatPage() {
       return;
     }
     followsBottom.current = true;
+    const id = uid();
     commit([
       ...msgsRef.current,
       {
-        id: uid(),
+        id,
         role: "user",
         text: t,
-        ...(media ? { media } : {}),
         ...(replyingTo
           ? {
               replyTo: {
@@ -840,113 +1395,75 @@ function ChatPage() {
     ]);
     setReplyingTo(null);
     setChoiceQuery("");
-    haptic();
     setText("");
-    if (inputRef.current) inputRef.current.style.height = "auto";
-    // A plan tapped from the server's list: its exact name, and its own price
-    // when it is a fixed-price plan.
-    const chosenPlan = payment?.field === "plan" ? planOptions.current.get(t) : undefined;
-    if (payment && chosenPlan) {
-      planOptions.current = new Map();
-      const fixed = chosenPlan.fixed && chosenPlan.amountMinor > 0;
-      const turn = startPayment(payment.draft.service, "", user.fullName ?? "", {
-        ...payment.draft,
-        plan: chosenPlan.name,
-        ...(fixed
-          ? { amount: String(chosenPlan.amountMinor / 100), planFixed: true }
-          : { planFixed: false }),
-      });
-      setPayment(turn.state);
-      setChatChoices(turn.choices ?? []);
-      nellaSays([
-        {
-          text: turn.text,
-          ...(turn.preview ? { card: { kind: "preview" as const, preview: turn.preview } } : {}),
-        },
-      ]);
-      return;
-    }
-    if (media) {
-      nellaSays([
-        {
-          text: `${media.kind === "image" ? "I can’t read payment details from photos yet." : "Voice transcription isn’t connected yet."} No payment has been made. ${payment ? "Please reply to my last question here in chat." : "What would you like to pay for?"}`,
-        },
-      ]);
-      if (!payment) setChatChoices(Object.values(SERVICE_LABELS));
-      return;
-    }
-    // A payment that went wrong is a support case, never a new payment. A
-    // payment being prepared stays as it is, untouched.
-    if (isPaymentProblem(t)) {
-      setChatChoices(PROBLEM_STEPS);
-      nellaSays([{ text: PROBLEM_REPLY }]);
-      return;
-    }
-    const service = payment && /^\d{10}$/.test(t) ? null : paymentService(t);
-    if (service === "services") {
-      setPayment(null);
-      setChatChoices(Object.values(SERVICE_LABELS));
-      nellaSays([{ text: "What would you like to pay for?" }]);
-      return;
-    }
-    const requested = panelForMessage(t);
-    if (service || (payment && !requested)) {
-      const turn =
-        service &&
-        (!payment ||
-          service !== payment.draft.service ||
-          /^(?:please\s+)?(?:send|transfer|buy|recharge)\b|^(electricity|cable tv)$/i.test(t))
-          ? startPayment(service, t, user.fullName ?? "", undefined, user.phone)
-          : payment
-            ? answerPayment(payment, t, user.fullName ?? "", user.phone)
-            : null;
-      if (turn) {
-        setPayment(turn.state);
-        setChatChoices(turn.choices ?? []);
-        planOptions.current = new Map();
-        if (
-          turn.state?.field === "plan" &&
-          (turn.state.draft.service === "data" || turn.state.draft.service === "cable")
-        )
-          void loadPlanChoices(turn.state.draft);
-        nellaSays([
-          {
-            text: turn.text,
-            ...(turn.preview ? { card: { kind: "preview" as const, preview: turn.preview } } : {}),
-          },
-        ]);
-        return;
-      }
-    }
-    setChatChoices([]);
-    const requestedPanel = panelForMessage(t);
-    if (requestedPanel) {
-      inputRef.current?.blur();
-      setPanel(requestedPanel);
-      return;
-    }
-    nellaSays(offlineReply(t).filter((part) => !part.card));
-    // Never a dead end: offer the things Nella can do.
-    setChatChoices(NEXT_STEPS);
+    setNotice("");
+    route(t, id);
   };
 
-  const runQuickAction = (action: QuickAction) => {
-    if (action.attachment) {
-      cameraInputRef.current?.click();
-      return;
-    }
-    send(action.prompt);
+  deepLinkRef.current = (action) => {
+    if (action === "send") send("Send money");
+    else if (action === "bill") send("Pay a bill");
+    else if (action === "snap" && FEATURES.photoPayments) openCamera();
+    else inputRef.current?.focus();
+  };
+
+  const retry = (m: ChatMsg) => {
+    if (!m.text || busyNow()) return;
+    patch(m.id, (x) => ({ ...x, failed: false }));
+    setNotice("");
+    followsBottom.current = true;
+    route(m.text, m.id);
+  };
+
+  const refetch = (m: ChatMsg) => {
+    if (!m.refetch || refetching.has(m.id)) return;
+    const id = m.id;
+    setRefetching((s) => new Set(s).add(id));
+    void converse(m.refetch, { lang })
+      .then((result) => {
+        if (!result.cards.length) {
+          setNotice("Nothing to show for that now. Ask Nella again.");
+          return;
+        }
+        const balanceCard = result.cards.find((c) => c.kind === "balance");
+        if (balanceCard?.kind === "balance") setBalanceMinor(balanceCard.balanceKobo);
+        patch(id, (x) => ({ ...x, cards: result.cards }));
+      })
+      .catch((error: unknown) =>
+        setNotice(
+          isOfflineError(error)
+            ? "You’re offline. Try again when you reconnect."
+            : error instanceof ApiError
+              ? error.message
+              : "Couldn’t load that.",
+        ),
+      )
+      .finally(() =>
+        setRefetching((s) => {
+          const next = new Set(s);
+          next.delete(id);
+          return next;
+        }),
+      );
+  };
+
+  // ---------------------------------------------------------------------
+  // Snap and photos
+
+  const openCamera = () => {
+    if (!FEATURES.photoPayments) return;
+    if (typeof navigator.mediaDevices?.getUserMedia === "function") setCameraOpen(true);
+    else cameraInputRef.current?.click();
   };
 
   const acceptPhoto = (file: File, url?: string) => {
-    setPhotoMenu(false);
     setCameraOpen(false);
     if (!file.type.startsWith("image/")) {
       setNotice("Choose an image file.");
       return;
     }
-    if (file.size > 8 * 1024 * 1024) {
-      setNotice("Choose an image under 8 MB.");
+    if (file.size > 15 * 1024 * 1024) {
+      setNotice("Choose an image under 15 MB.");
       return;
     }
     if (pendingPhoto) URL.revokeObjectURL(pendingPhoto.url);
@@ -956,60 +1473,120 @@ function ChatPage() {
     setNotice("");
   };
 
-  const selectPhoto = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const selectPhoto = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (file) acceptPhoto(file);
   };
 
-  const clearPhoto = () => {
-    if (pendingPhoto) URL.revokeObjectURL(pendingPhoto.url);
-    setPendingPhoto(null);
+  /** Send the photo to Nella to read; what it finds becomes a draft for review. */
+  const sendSnap = async (caption: string) => {
+    if (!pendingPhoto || !user || snapBusy || busyNow()) return;
+    if (!navigator.onLine) {
+      setNotice("You’re offline. Nella needs a connection to read a photo.");
+      return;
+    }
+    setSnapBusy(true);
+    const photo = pendingPhoto;
+    try {
+      const image = await prepareSnap(photo.file);
+      const result = await snap(image, caption);
+      setPendingPhoto(null);
+      followsBottom.current = true;
+      commit([
+        ...msgsRef.current,
+        {
+          id: uid(),
+          role: "user",
+          ...(caption ? { text: caption } : {}),
+          media: { kind: "image", label: "Payment photo", previewUrl: photo.url },
+          at: Date.now(),
+        },
+      ]);
+      const found = result.found;
+      const textService = paymentService(`${caption} ${result.text}`);
+      const bill =
+        textService && textService !== "services" && textService !== "transfer"
+          ? textService
+          : null;
+      if (found.accountNumber || (!bill && (found.amount || found.bank))) {
+        const seed: PaymentDraft = {
+          service: "transfer",
+          provider: found.bank ? (findBank(found.bank)?.name ?? found.bank) : "",
+          destination: found.accountNumber ?? "",
+          amount: found.amount ? String(found.amount) : "",
+          narration: "",
+          plan: "",
+        };
+        const bits = [
+          found.amount ? naira(found.amount) : "",
+          found.accountNumber ? `account ${found.accountNumber}` : "",
+          seed.provider,
+        ].filter(Boolean);
+        showTurn(
+          startPayment("transfer", "", user.fullName ?? "", seed),
+          `From your photo I read ${bits.join(" · ")}. Check it carefully.`,
+        );
+        return;
+      }
+      if (bill) {
+        showTurn(
+          startPayment(
+            bill,
+            `${caption} ${result.text}`,
+            user.fullName ?? "",
+            undefined,
+            user.phone,
+          ),
+          "From your photo:",
+        );
+        return;
+      }
+      nellaSays([
+        {
+          text: `${result.text ? `${result.text}\n\n` : ""}I couldn’t find payment details in that photo. Try again closer, with the account number or bill in view — or just type it.`,
+        },
+      ]);
+      setChatChoices(["Send money", "Pay a bill"]);
+    } catch (error) {
+      setNotice(
+        isOfflineError(error)
+          ? "Couldn’t send the photo to Nella. Check your connection and try again."
+          : error instanceof ApiError
+            ? error.message
+            : "Couldn’t read that photo.",
+      );
+    } finally {
+      setSnapBusy(false);
+    }
   };
 
-  const sendPhoto = () => {
-    if (!pendingPhoto || reply.busy.current) return;
-    const media: ChatMedia = {
-      kind: "image",
-      label: pendingPhoto.file.name,
-      previewUrl: pendingPhoto.url,
-    };
-    send(photoCaption.trim() || "Payment photo", media);
-    setPhotoCaption("");
-    setPendingPhoto(null);
-  };
+  // ---------------------------------------------------------------------
+  // What a card can ask of the chat
 
-  const sendVoice = () => {
-    if (!voiceUrl || reply.busy.current) return;
-    const media: ChatMedia = {
-      kind: "audio",
-      label: "Voice note",
-      previewUrl: voiceUrl,
-      durationSeconds: voiceDuration,
-    };
-    send("Voice note", media);
-    const sent = voice.take();
-    objectUrlsRef.current.push(sent.url);
-  };
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const ctx: CardContext = useMemo(
+    () => ({
+      say: (value: string) => sendRef.current(value),
+      post: (value: string, cards?: LiveCard[]) =>
+        postRef.current({ text: value, ...(cards?.length ? { cards } : {}) }),
+      approve: (request) =>
+        new Promise<Approval | null>((resolve) => setCardApproval({ request, resolve })),
+    }),
+    [],
+  );
 
   if (!user) return <div className="min-h-screen bg-background" />;
   const previews = msgs.flatMap((message) =>
     message.card?.kind === "preview" ? [message.card.preview] : [],
   );
   const reuse = (draft: PaymentDraft) => {
-    if (reply.busy.current) return;
+    if (busyNow()) return;
     setApproval(null);
     changePanel(null);
     followsBottom.current = true;
-    const turn = startPayment(draft.service, "", user.fullName ?? "", draft);
-    setPayment(turn.state);
-    setChatChoices(turn.choices ?? []);
-    nellaSays([
-      {
-        text: turn.text,
-        ...(turn.preview ? { card: { kind: "preview" as const, preview: turn.preview } } : {}),
-      },
-    ]);
+    showTurn(startPayment(draft.service, "", user.fullName ?? "", draft));
   };
   const latestPreviewId = [...msgs]
     .reverse()
@@ -1020,6 +1597,22 @@ function ChatPage() {
     .find((draft) => draft !== null);
   const first = (user.fullName ?? "").split(" ")[0] || "there";
   const empty = msgs.length === 0;
+  const bioReady = !!bio?.available && biometricEnabled(user.phone);
+  const cardBiometric =
+    bio &&
+    cardApproval &&
+    bioReady &&
+    !cardApproval.request.pinOnly &&
+    biometricAllowed(cardApproval.request.purpose, cardApproval.request.amountKobo)
+      ? bio.kind
+      : null;
+  const paymentBiometric =
+    bio &&
+    approval &&
+    bioReady &&
+    biometricAllowed(approval.kind === "transfer" ? "transfer" : "bill", approval.totalMinor)
+      ? { kind: bio.kind }
+      : null;
 
   return (
     <div className="chat-surface mx-auto flex h-[var(--app-height,100dvh)] min-h-0 w-full max-w-3xl flex-col overflow-hidden">
@@ -1032,6 +1625,7 @@ function ChatPage() {
           }}
           onApprove={(pin, onChecking) => {
             approvalBusy.current = true;
+            approvedWith.current = "pin";
             return executeSafely(
               { kind: approval.kind, reference: approval.reference, pin, phone: user.phone },
               { onChecking },
@@ -1039,11 +1633,79 @@ function ChatPage() {
               approvalBusy.current = false;
             });
           }}
+          biometric={paymentBiometric}
+          onApproveBiometric={(onChecking) => approveWithBiometrics(approval, onChecking)}
           onSettled={settled}
         />
       )}
+      {cardApproval && (
+        <ApprovalSheet
+          request={cardApproval.request}
+          phone={user.phone}
+          biometric={cardBiometric}
+          onResult={(result) => {
+            cardApproval.resolve(result);
+            setCardApproval(null);
+          }}
+        />
+      )}
+      {enrolling && bio && (
+        <BiometricEnroll
+          phone={user.phone}
+          kind={bio.kind}
+          onDone={(on) => {
+            setEnrolling(false);
+            if (on)
+              post({
+                text: `Done. Small payments now approve with your ${biometricLabel(bio.kind)} — your PIN still works, and bigger payments use it.`,
+              });
+          }}
+        />
+      )}
+      {settings && (
+        <SettingsSheet
+          user={user}
+          section={settings}
+          onSection={setSettings}
+          onClose={() => setSettings(null)}
+          onFreeze={() => {
+            setSettings(null);
+            changePanel("security");
+          }}
+          onLanguage={(next) => {
+            setLang(next);
+            post({
+              text:
+                next === "pcm"
+                  ? "Oya! I go dey yarn you for Pidgin from now. Wetin you wan do?"
+                  : "Done — I’ll reply in English from now. What would you like to do?",
+            });
+          }}
+        />
+      )}
+      {toast && (
+        <button
+          type="button"
+          onClick={() => {
+            setToast(null);
+            followsBottom.current = true;
+            scrollToLatest(reducedMotion() ? "auto" : "smooth");
+          }}
+          className="nc-toast message-enter fixed left-3 right-3 top-[calc(var(--app-top,0px)+max(0.75rem,env(safe-area-inset-top)))] z-40 mx-auto flex max-w-md items-start gap-3 rounded-2xl border border-border bg-card p-3 text-left shadow-lg"
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+            <Bell className="h-4 w-4" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-bold text-foreground">{toast.title}</span>
+            {toast.body && (
+              <span className="line-clamp-2 text-xs text-muted-foreground">{toast.body}</span>
+            )}
+          </span>
+        </button>
+      )}
       <header className="relative z-10 grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 bg-background px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <span className="min-w-0 shrink overflow-hidden">
+        <span className="flex min-w-0 shrink items-center gap-2 overflow-hidden">
           <img
             src={nellaLogo}
             alt="Nella"
@@ -1058,6 +1720,14 @@ function ChatPage() {
             height={178}
             className="hidden h-7 w-auto dark:block"
           />
+          {offline && (
+            <span
+              role="status"
+              className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground"
+            >
+              <WifiOff className="h-3 w-3" /> Offline
+            </span>
+          )}
         </span>
         <Button
           variant="plain"
@@ -1110,12 +1780,19 @@ function ChatPage() {
           setProfileFull={setProfileFull}
           user={user}
           onOpen={openFromProfile}
+          onSettings={(section) => {
+            setMenu(false);
+            setSettings(section);
+          }}
           confirmClear={confirmClear}
           setConfirmClear={setConfirmClear}
           onClearChat={() => {
             reply.cancel();
+            generation.current++;
+            think(false);
             setPayment(null);
             setChatChoices([]);
+            pendingRequest.current = null;
             commit([]);
             setReplyingTo(null);
             setConfirmClear(false);
@@ -1126,253 +1803,143 @@ function ChatPage() {
           loggingOut={loggingOut}
           onLogout={() => {
             reply.cancel();
+            generation.current++;
             setLoggingOut(true);
-            void logout().finally(() => {
-              setLoggingOut(false);
-              navigate({ to: "/auth", replace: true });
-            });
+            const leaving = user.phone;
+            // While the session still works: stop pushes to this phone and
+            // take back its biometric key.
+            void Promise.allSettled([unregisterPush(), revokeBiometric(leaving)])
+              .then(() => {
+                clearInboxCursor(leaving);
+                return logout();
+              })
+              .finally(() => {
+                setLoggingOut(false);
+                navigate({ to: "/auth", replace: true });
+              });
           }}
         />
       </header>
 
-      <main
-        ref={scrollRef}
-        onScroll={(event) => {
-          followsBottom.current = isNearConversationBottom(event.currentTarget);
-          if (followsBottom.current) setNewMessages(false);
-        }}
-        className="chat-doodles mx-auto min-h-0 w-full max-w-2xl flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5"
-        // Only an open profile menu closes here: a chip that opens a sheet
-        // bubbles to this handler, and closing everything would shut it again.
-        onClick={() => {
-          if (menu) setMenu(false);
-        }}
-      >
-        {empty ? (
-          <div className="flex min-h-full flex-col items-center justify-center-safe pb-4 pt-5 text-center">
-            <NellaMascot className="chat-welcome-mascot mb-3 h-36 w-36 shrink-0 [@media(max-height:700px)]:h-24 [@media(max-height:700px)]:w-24" />
-            <span className="mb-3 rounded-full bg-secondary px-3 py-1 text-[11px] font-semibold text-primary">
-              YOUR MONEY, IN A CHAT
-            </span>
-            <h1 className="text-2xl font-extrabold">
-              {greeting()}, {first} <span aria-hidden="true">👋</span>
-            </h1>
-            <p className="mt-2 max-w-xs text-sm leading-relaxed text-muted-foreground">
-              I'm Nella. What can I help you with today?
-            </p>
-            <section aria-label="Payment actions" className="mt-6 w-full max-w-sm">
-              <div className="grid grid-cols-2 gap-2.5">
-                {QUICK_ACTIONS.map((action) => (
-                  <QuickActionTile
-                    key={action.label}
-                    action={action}
-                    onClick={() => runQuickAction(action)}
-                    disabled={typing}
-                  />
-                ))}
-              </div>
-            </section>
-            {FEATURES.voiceNotes && (
-              <Button
-                variant="ghost"
-                className="mt-2 h-11"
-                onClick={() => void startVoiceRecording()}
-              >
-                <Mic />
-                Voice note
-              </Button>
-            )}
-            <Button variant="link" className="mt-2 h-11" onClick={() => setPanel("services")}>
-              All money services
-              <ArrowUp className="rotate-45" />
-            </Button>
-            {user && !user.onboardingComplete && (
-              <Button
-                variant="ghost"
-                className="h-11 text-xs text-muted-foreground"
-                onClick={() =>
-                  window.open(
-                    "https://wa.me/2348079574994?text=" +
-                      encodeURIComponent("Hi Nella, I'd like to finish opening my account."),
-                    "_blank",
-                  )
-                }
-              >
-                <Shield />
-                Finish opening your account
-              </Button>
-            )}
-            <p className="mt-3 text-[11px] text-muted-foreground">
-              Banking services by VFD Microfinance Bank · Nella is a product of Lantid Creative LTD
-            </p>
-          </div>
-        ) : (
-          <div
-            role="log"
-            aria-label="Conversation with Nella"
-            aria-live="polite"
-            className="space-y-5 py-5"
-          >
-            {msgs.length > visibleCount && (
-              <Button
-                variant="outline"
-                className="h-11 w-full"
-                onClick={() => {
-                  const element = scrollRef.current;
-                  const height = element?.scrollHeight ?? 0;
-                  const top = element?.scrollTop ?? 0;
-                  followsBottom.current = false;
-                  setVisibleCount((count) => count + 40);
-                  requestAnimationFrame(() => {
-                    if (element) element.scrollTop = top + element.scrollHeight - height;
-                  });
-                }}
-              >
-                Earlier messages
-              </Button>
-            )}
-            {msgs.slice(-visibleCount).map((m, index, shown) => {
-              const g = groupInfo(shown, index);
-              return (
-                <div key={m.id} className={g.firstInGroup ? "" : "-mt-4"}>
-                  {g.newDay && (
-                    <p className="mb-4 text-center">
-                      <span className="rounded-full bg-muted px-3 py-1 text-[11px] font-medium text-muted-foreground">
-                        {dayLabel(m.at)}
-                      </span>
-                    </p>
-                  )}
-                  <div
-                    id={`msg-${m.id}`}
-                    className={`message-enter flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
-                  >
-                    {m.role === "nella" &&
-                      (g.lastInGroup ? (
-                        <NellaMascot small className="mr-2 h-7 w-7 self-end" />
-                      ) : (
-                        <span className="mr-2 w-7 shrink-0" aria-hidden />
-                      ))}
-                    <div className="min-w-0 max-w-[85%]">
-                      <MessageGestures
-                        copyText={m.text}
-                        mine={m.role === "user"}
-                        reactions={m.reactions}
-                        onReply={() => {
-                          setReplyingTo(m);
-                          inputRef.current?.focus();
-                        }}
-                        onReact={(emoji) =>
-                          patch(m.id, (x) => ({
-                            ...x,
-                            reactions: toggleReaction(x.reactions, emoji),
-                          }))
-                        }
-                      >
-                        <MessageContent
-                          m={m}
-                          account={user}
-                          onEditPreview={
-                            payment?.field === "review" && m.id === latestPreviewId && !typing
-                              ? (field) => {
-                                  setApproval(null);
-                                  send(`Change ${field === "destination" ? "number" : field}`);
-                                }
-                              : undefined
-                          }
-                        />
-                      </MessageGestures>
-                      {g.lastInGroup && (
-                        <p
-                          className={`text-[10px] text-muted-foreground ${m.role === "user" ? "text-right" : ""}`}
-                        >
-                          {new Date(m.at).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-            {typing && (
-              <div role="status" aria-label="Nella is replying" className="flex items-center gap-2">
-                <NellaMascot small className="h-7 w-7" />
-                <div className="glass flex gap-1 rounded-full px-4 py-3">
-                  {[0, 1, 2].map((i) => (
-                    <span
-                      key={i}
-                      className="h-2 w-2 animate-bounce rounded-full bg-primary-glow"
-                      style={{ animationDelay: `${i * 120}ms` }}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <main
+          ref={scrollRef}
+          onScroll={(event) => {
+            followsBottom.current = isNearConversationBottom(event.currentTarget);
+            if (followsBottom.current) setNewMessages(false);
+          }}
+          className="chat-doodles mx-auto min-h-0 w-full max-w-2xl flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5"
+          // Only an open profile menu closes here: a chip that opens a sheet
+          // bubbles to this handler, and closing everything would shut it again.
+          onClick={() => {
+            if (menu) setMenu(false);
+          }}
+        >
+          {empty ? (
+            <div className="flex min-h-full flex-col items-center justify-center-safe pb-4 pt-5 text-center">
+              <NellaMascot className="chat-welcome-mascot mb-3 h-32 w-32 shrink-0 [@media(max-height:700px)]:h-24 [@media(max-height:700px)]:w-24" />
+              <span className="mb-3 rounded-full bg-secondary px-3 py-1 text-[11px] font-semibold text-primary">
+                YOUR MONEY, IN A CHAT
+              </span>
+              <h1 className="text-2xl font-extrabold">
+                {greeting()}, {first} <span aria-hidden="true">👋</span>
+              </h1>
+              <p className="mt-2 max-w-xs text-sm leading-relaxed text-muted-foreground">
+                Ask me anything about your money. Type, hold the mic to talk, or snap a bill.
+              </p>
+              <section aria-label="Payment actions" className="mt-6 w-full max-w-sm">
+                <div className="grid grid-cols-2 gap-2.5">
+                  {QUICK_ACTIONS.map((action) => (
+                    <QuickActionTile
+                      key={action.label}
+                      action={action}
+                      onClick={() => (action.snap ? openCamera() : send(action.prompt))}
+                      disabled={typing}
                     />
                   ))}
                 </div>
-              </div>
-            )}
-            {!typing &&
-              chatChoices.length > 0 &&
-              (chatChoices.length > 4 ? (
-                <div
-                  className="glass ml-9 flex max-w-xs flex-col overflow-hidden rounded-2xl"
-                  role="listbox"
-                  aria-label="Choose an option"
+              </section>
+              <Button variant="link" className="mt-2 h-11" onClick={() => setPanel("services")}>
+                All money services
+                <ArrowUp className="rotate-45" />
+              </Button>
+              {user && !user.onboardingComplete && (
+                <Button
+                  variant="ghost"
+                  className="h-11 text-xs text-muted-foreground"
+                  onClick={() =>
+                    window.open(
+                      "https://wa.me/2348079574994?text=" +
+                        encodeURIComponent("Hi Nella, I'd like to finish opening my account."),
+                      "_blank",
+                    )
+                  }
                 >
-                  <p className="border-b border-border/60 px-4 py-2 text-xs font-medium text-muted-foreground">
-                    Tap to choose
-                  </p>
-                  {chatChoices.length > 8 && (
-                    <input
-                      value={choiceQuery}
-                      onChange={(e) => setChoiceQuery(e.target.value)}
-                      placeholder="Search"
-                      aria-label="Search options"
-                      className="h-11 border-b border-border/60 bg-transparent px-4 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    />
-                  )}
-                  <div className="max-h-72 overflow-y-auto">
-                    {filterChoices(chatChoices, choiceQuery).length === 0 && (
-                      <p className="px-4 py-3 text-sm text-muted-foreground">
-                        No match. Type it in the chat instead.
-                      </p>
-                    )}
-                    {filterChoices(chatChoices, choiceQuery).map((choice) => (
-                      <Button
-                        variant="plain"
-                        size="none"
-                        key={choice}
-                        type="button"
-                        role="option"
-                        aria-selected="false"
-                        className="flex min-h-11 w-full items-center justify-between gap-2 whitespace-normal border-b border-border/40 px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-accent/50 active:bg-accent"
-                        onClick={() => send(choice)}
-                      >
-                        <span className="min-w-0 flex-1">{choice}</span>
-                        <ChevronRight
-                          className="h-4 w-4 shrink-0 text-muted-foreground"
-                          aria-hidden
-                        />
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2 pl-9" aria-label="Chat replies">
-                  {chatChoices.map((choice) => (
-                    <Button
-                      key={choice}
-                      variant="outline"
-                      className="min-h-11 max-w-full whitespace-normal"
-                      onClick={() => send(choice)}
-                    >
-                      {choice}
-                    </Button>
-                  ))}
-                </div>
-              ))}
-          </div>
+                  <Shield />
+                  Finish opening your account
+                </Button>
+              )}
+              <p className="mt-3 text-[11px] text-muted-foreground">
+                Banking services by VFD Microfinance Bank · Nella is a product of Lantid Creative
+                LTD
+              </p>
+            </div>
+          ) : (
+            <ChatThread
+              msgs={msgs}
+              visibleCount={visibleCount}
+              onEarlier={() => {
+                const element = scrollRef.current;
+                const height = element?.scrollHeight ?? 0;
+                const top = element?.scrollTop ?? 0;
+                followsBottom.current = false;
+                setVisibleCount((count) => count + 40);
+                requestAnimationFrame(() => {
+                  if (element) element.scrollTop = top + element.scrollHeight - height;
+                });
+              }}
+              account={user}
+              editPreviewFor={(m) =>
+                payment?.field === "review" && m.id === latestPreviewId && !typing
+                  ? (field) => {
+                      setApproval(null);
+                      send(`Change ${field === "destination" ? "number" : field}`);
+                    }
+                  : undefined
+              }
+              typing={typing}
+              choices={chatChoices}
+              choiceQuery={choiceQuery}
+              onChoiceQuery={setChoiceQuery}
+              onChoice={(choice) => send(choice)}
+              onReply={(m) => {
+                setReplyingTo(m);
+                inputRef.current?.focus();
+              }}
+              onPatch={patch}
+              onRetry={retry}
+              onRefetch={refetch}
+              refetching={refetching}
+              ctx={ctx}
+            />
+          )}
+        </main>
+        {newMessages && (
+          <Button
+            variant="secondary"
+            size="none"
+            className="nc-jump message-enter absolute bottom-3 left-1/2 z-10 h-11 -translate-x-1/2 rounded-full px-4 text-xs font-semibold shadow-lg"
+            onClick={() => {
+              followsBottom.current = true;
+              setNewMessages(false);
+              scrollToLatest(reducedMotion() ? "auto" : "smooth");
+            }}
+          >
+            <ArrowDown />
+            New messages
+          </Button>
         )}
-      </main>
+      </div>
 
       {!payment && !typing && lastPrepared && (
         <Button
@@ -1385,20 +1952,6 @@ function ChatPage() {
           {naira(Number(lastPrepared.amount))}
         </Button>
       )}
-      {newMessages && (
-        <Button
-          variant="secondary"
-          className="mx-auto my-2 h-11 shrink-0"
-          onClick={() => {
-            followsBottom.current = true;
-            setNewMessages(false);
-            scrollToLatest();
-          }}
-        >
-          <ArrowDown />
-          New messages
-        </Button>
-      )}
       <NellaServices
         panel={panel}
         onChange={closePanel}
@@ -1406,161 +1959,23 @@ function ChatPage() {
         depth={panelDepth}
         user={user}
       />
-      <form
-        onSubmit={(e: FormEvent) => {
-          e.preventDefault();
-          send(text);
-        }}
-        className="chat-composer mx-auto w-full max-w-2xl shrink-0 px-2 sm:px-5"
-      >
+      <div className="chat-composer mx-auto w-full max-w-2xl shrink-0 px-2 sm:px-5">
         {pendingPhoto && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Send photo"
-            className="photo-review fixed left-0 right-0 z-50 flex flex-col bg-foreground text-background"
-          >
-            <div className="flex items-center justify-between px-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-              <Button
-                variant="plain"
-                size="none"
-                type="button"
-                onClick={() => {
-                  clearPhoto();
-                  setPhotoCaption("");
-                }}
-                aria-label="Discard photo"
-                className="h-11 w-11 rounded-full hover:bg-background/10"
-              >
-                <X className="h-6 w-6" />
-              </Button>
-              <Button
-                variant="plain"
-                size="none"
-                type="button"
-                onClick={() => {
-                  clearPhoto();
-                  cameraInputRef.current?.click();
-                }}
-                className="h-11 rounded-full px-4 text-sm font-semibold hover:bg-background/10"
-              >
-                <Camera className="h-5 w-5" />
-                Retake
-              </Button>
-            </div>
-            <div className="flex min-h-0 flex-1 items-center justify-center p-2">
-              <img
-                src={pendingPhoto.url}
-                alt="Photo to send"
-                className="max-h-full max-w-full object-contain"
-              />
-            </div>
-            <div className="flex items-end gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
-              <input
-                value={photoCaption}
-                onChange={(e) => setPhotoCaption(e.target.value.slice(0, 200))}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    sendPhoto();
-                  }
-                }}
-                placeholder="Add a caption…"
-                aria-label="Add a caption"
-                className="h-12 min-w-0 flex-1 rounded-full bg-background/15 px-4 text-base text-background placeholder:text-background/60 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-              <Button
-                type="button"
-                size="none"
-                onClick={sendPhoto}
-                disabled={typing}
-                aria-label="Send photo"
-                className="h-12 w-12 shrink-0 rounded-full"
-              >
-                <ArrowUp className="h-5 w-5" />
-              </Button>
-            </div>
-          </div>
-        )}
-        {voiceMode === "recording" && (
-          <div className="glass mb-2 flex items-center justify-between gap-3 rounded-2xl border border-border p-3">
-            <p className="flex items-center gap-2 text-sm font-semibold">
-              <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-destructive" /> Recording ·{" "}
-              {recordingSeconds}s
-            </p>
-            <Button
-              variant="plain"
-              size="none"
-              type="button"
-              onClick={stopVoiceRecording}
-              className="min-h-11 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground"
-            >
-              Stop & review
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              type="button"
-              aria-label="Cancel recording"
-              title="Cancel recording"
-              onClick={discardVoiceRecording}
-              className="h-11 w-11 shrink-0"
-            >
-              <X />
-            </Button>
-          </div>
-        )}
-        {voiceMode === "starting" && (
-          <p role="status" className="mb-2 text-sm text-muted-foreground">
-            Waiting for microphone permission…
-          </p>
-        )}
-        {voiceMode === "recording" && (
-          <p className="mb-2 text-xs text-muted-foreground">Slide left to cancel</p>
-        )}
-        {voiceMode === "review" && (
-          <div className="glass mb-2 space-y-2 rounded-2xl border border-border p-3">
-            <p className="text-sm font-semibold">Review voice note · {voiceDuration}s</p>
-            <audio
-              controls
-              src={voiceUrl}
-              className="w-full"
-              aria-label="Review voice note before sending"
-            />
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button
-                variant="plain"
-                size="none"
-                type="button"
-                onClick={discardVoiceRecording}
-                className="min-h-11 rounded-xl border border-border px-3 py-2 text-sm font-semibold"
-              >
-                Discard
-              </Button>
-              <Button
-                variant="plain"
-                size="none"
-                type="button"
-                onClick={() => {
-                  discardVoiceRecording();
-                  void startVoiceRecording();
-                }}
-                className="min-h-11 rounded-xl border border-border px-3 py-2 text-sm font-semibold"
-              >
-                Record again
-              </Button>
-              <Button
-                variant="plain"
-                size="none"
-                type="button"
-                onClick={sendVoice}
-                disabled={typing}
-                className="min-h-11 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground disabled:opacity-40"
-              >
-                Send voice note
-              </Button>
-            </div>
-          </div>
+          <PhotoReview
+            url={pendingPhoto.url}
+            busy={snapBusy}
+            onSend={(caption) => void sendSnap(caption)}
+            onRetake={() => {
+              URL.revokeObjectURL(pendingPhoto.url);
+              setPendingPhoto(null);
+              openCamera();
+            }}
+            onDiscard={() => {
+              if (snapBusy) return;
+              URL.revokeObjectURL(pendingPhoto.url);
+              setPendingPhoto(null);
+            }}
+          />
         )}
         {user.status === "FROZEN" && (
           <div
@@ -1581,15 +1996,6 @@ function ChatPage() {
               Get help
             </Button>
           </div>
-        )}
-        {offline && (
-          <p
-            role="status"
-            className="mb-2 rounded-xl bg-muted px-3 py-2 text-sm font-medium text-foreground"
-          >
-            You’re offline. You can prepare details, but nothing is sent to Nella until you
-            reconnect.
-          </p>
         )}
         {payment &&
           (() => {
@@ -1667,12 +2073,21 @@ function ChatPage() {
           </div>
         )}
         {notice && (
-          <p
+          <div
             role="status"
-            className="mb-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-foreground"
+            className="message-enter mb-2 flex items-start gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-foreground"
           >
-            {notice}
-          </p>
+            <p className="min-w-0 flex-1">{notice}</p>
+            <Button
+              variant="plain"
+              size="none"
+              aria-label="Dismiss"
+              onClick={() => setNotice("")}
+              className="-my-1.5 -mr-1.5 h-11 w-11 shrink-0 rounded-full text-muted-foreground hover:bg-accent"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
         )}
         {cameraOpen && (
           <NellaCamera
@@ -1701,124 +2116,34 @@ function ChatPage() {
           className="hidden"
           aria-label="Choose a bill photo"
         />
-        <div className="relative flex items-end gap-2">
-          {photoMenu && (
-            <div
-              role="group"
-              aria-label="Add a payment photo"
-              className="glass absolute bottom-[calc(100%+0.5rem)] left-1 z-10 w-52 rounded-2xl border border-border p-2 shadow-glow"
-              id="photo-options"
-            >
-              <p className="px-2 py-1 text-xs font-semibold text-muted-foreground">Add a photo</p>
-              <Button
-                variant="plain"
-                size="none"
-                type="button"
-                className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-sm font-medium hover:bg-accent"
-                onClick={() => {
-                  setPhotoMenu(false);
-                  setPanel("services");
-                }}
-              >
-                <Wallet className="h-4 w-4" />
-                Money services
-              </Button>
-              <Button
-                variant="plain"
-                size="none"
-                type="button"
-                onClick={() => {
-                  setPhotoMenu(false);
-                  cameraInputRef.current?.click();
-                }}
-                className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-sm font-medium hover:bg-accent"
-              >
-                <Camera className="h-4 w-4" /> Take a photo
-              </Button>
-              <Button
-                variant="plain"
-                size="none"
-                type="button"
-                onClick={() => {
-                  setPhotoMenu(false);
-                  galleryInputRef.current?.click();
-                }}
-                className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-sm font-medium hover:bg-accent"
-              >
-                <ImagePlus className="h-4 w-4" /> Choose from photos
-              </Button>
-            </div>
-          )}
-          <div className="composer-field flex min-w-0 flex-1 items-end rounded-[24px] border border-border bg-card p-1">
-            <Button
-              variant="plain"
-              size="none"
-              type="button"
-              onClick={() =>
-                FEATURES.photoPayments ? setPhotoMenu((open) => !open) : setPanel("services")
-              }
-              aria-label={FEATURES.photoPayments ? "Add attachment" : "Money services"}
-              aria-expanded={FEATURES.photoPayments ? photoMenu : undefined}
-              aria-controls={FEATURES.photoPayments ? "photo-options" : undefined}
-              title={FEATURES.photoPayments ? "Add attachment" : "Money services"}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent"
-            >
-              {FEATURES.photoPayments ? (
-                <Plus className="h-5 w-5" />
-              ) : (
-                <LayoutGrid className="h-5 w-5" />
-              )}
-            </Button>
-            <textarea
-              ref={inputRef}
-              onFocus={() => {
-                setPhotoMenu(false);
-                if (followsBottom.current) requestAnimationFrame(() => scrollToLatest());
-              }}
-              disabled={voiceMode === "recording"}
-              rows={1}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (
-                  shouldSendOnEnter(
-                    { key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing },
-                    window.matchMedia("(pointer: coarse)").matches,
-                  )
-                ) {
-                  e.preventDefault();
-                  send(text);
-                }
-              }}
-              placeholder="Message Nella…"
-              aria-label="Message Nella"
-              enterKeyHint="enter"
-              className="composer-input min-w-0 flex-1 resize-none bg-transparent pl-1 pr-3 text-base text-foreground placeholder:text-muted-foreground outline-none"
-            />
-          </div>
-          {text.trim() ? (
-            <Button
-              variant="plain"
-              size="none"
-              type="submit"
-              disabled={typing}
-              aria-label="Send message"
-              onPointerDown={(event) => event.preventDefault()}
-              className="mb-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40"
-            >
-              <ArrowUp className="h-5 w-5" />
-            </Button>
-          ) : !FEATURES.voiceNotes ? null : (
-            <VoiceNoteControl
-              mode={voiceMode}
-              disabled={typing}
-              start={() => void startVoiceRecording()}
-              stop={stopVoiceRecording}
-              discard={discardVoiceRecording}
-            />
-          )}
-        </div>
-      </form>
+        <Composer
+          value={text}
+          onChange={setText}
+          onSend={send}
+          busy={typing}
+          inputRef={inputRef}
+          chips={suggestions}
+          showChips={!payment && chatChoices.length === 0}
+          onChip={(chip) => send(chip)}
+          voice={FEATURES.voiceNotes}
+          photos={FEATURES.photoPayments}
+          onCamera={openCamera}
+          onLibrary={() => galleryInputRef.current?.click()}
+          shortcuts={SHORTCUTS}
+          onShortcut={(prompt) => send(prompt)}
+          transcribe={transcribe}
+          onFocus={() => {
+            if (followsBottom.current) requestAnimationFrame(() => scrollToLatest());
+          }}
+          placeholder={
+            payment && payment.field !== "review"
+              ? "Type your answer…"
+              : lang === "pcm"
+                ? "Yarn Nella…"
+                : "Message Nella…"
+          }
+        />
+      </div>
     </div>
   );
 }
@@ -1841,9 +2166,11 @@ function QuickActionTile({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="flex min-h-20 w-full items-center justify-start gap-3 whitespace-normal rounded-xl border border-border bg-card px-3 py-3 text-left text-foreground hover:border-primary/40 hover:bg-accent disabled:opacity-50"
+      className="flex min-h-20 w-full items-center justify-start gap-3 whitespace-normal rounded-2xl border border-border bg-card px-3 py-3 text-left text-foreground hover:border-primary/40 hover:bg-accent active:scale-[0.98] disabled:opacity-50 motion-reduce:active:scale-100"
     >
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+      <span
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${action.snap ? "bg-primary text-primary-foreground" : "bg-primary/15 text-primary"}`}
+      >
         <Icon className="h-5 w-5" />
       </span>
       <span className="min-w-0 text-sm font-semibold">{action.label}</span>

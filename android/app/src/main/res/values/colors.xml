@@ -8,4 +8,12 @@
     <!-- The native splash background, so there is no flash between the
          system splash and the web view. -->
     <color name="splashBackground">#080D18</color>
+
+    <!-- Home-screen widget -->
+    <color name="widgetStart">#2168F2</color>
+    <color name="widgetEnd">#0E24A3</color>
+    <color name="widgetText">#FFFFFF</color>
+    <color name="widgetTextSoft">#CCFFFFFF</color>
+    <color name="widgetButton">#26FFFFFF</color>
+    <color name="widgetButtonPressed">#40FFFFFF</color>
 </resources>

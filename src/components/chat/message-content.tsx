@@ -69,7 +69,7 @@ export function MessageContent({
       )}
       {m.text && (
         <div
-          className={`whitespace-pre-wrap break-words text-[15px] leading-relaxed ${m.role === "user" ? "rounded-[20px] rounded-br-[4px] bg-primary px-4 py-3 text-primary-foreground" : "px-1 py-1 text-foreground"}`}
+          className={`whitespace-pre-wrap break-words text-[15px] leading-relaxed ${m.role === "user" ? "rounded-[20px] rounded-br-[4px] bg-primary px-4 py-3 text-primary-foreground" : "rounded-[20px] rounded-bl-[6px] border border-border bg-card px-4 py-3 text-foreground"}`}
         >
           {m.text}
         </div>

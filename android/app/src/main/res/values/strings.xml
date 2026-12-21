@@ -4,4 +4,18 @@
     <string name="title_activity_main">Nella</string>
     <string name="package_name">creative.lantid.nella</string>
     <string name="custom_url_scheme">creative.lantid.nella</string>
+
+    <!-- Home-screen widget -->
+    <string name="widget_label">Nella quick actions</string>
+    <string name="widget_description">Send money, pay a bill, snap to pay or ask Nella in one tap. No balance is shown.</string>
+    <string name="widget_title">Nella</string>
+    <string name="widget_subtitle">What can I do for you?</string>
+    <string name="widget_send">Send</string>
+    <string name="widget_bill">Pay bill</string>
+    <string name="widget_snap">Snap</string>
+    <string name="widget_ask">Ask Nella</string>
+    <string name="widget_send_cd">Send money</string>
+    <string name="widget_bill_cd">Pay a bill</string>
+    <string name="widget_snap_cd">Snap to pay</string>
+    <string name="widget_ask_cd">Ask Nella</string>
 </resources>

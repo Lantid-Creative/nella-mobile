@@ -64,7 +64,41 @@ export type PaymentDraft = {
   recipientName?: string | undefined;
   /** The account and bank that name belongs to: "0123456789|GTBank". */
   recipientKey?: string | undefined;
+  /** A scheduled transfer: when to send it (ISO, at most 90 days ahead). */
+  scheduleAt?: string | undefined;
+  /** A recurring transfer. */
+  repeat?: "weekly" | "monthly" | undefined;
 };
+
+/** The "bank" a Nella-to-Nella transfer uses: the recipient is a phone number, and it is free. */
+export const NELLA_PROVIDER = "Nella";
+
+/** A transfer to another Nella customer by phone number (free, instant). */
+export const isNellaTransfer = (draft: Pick<PaymentDraft, "service" | "provider">) =>
+  draft.service === "transfer" && draft.provider.trim().toLowerCase() === "nella";
+
+/** "Fri 26 Dec, 9:00" — how a scheduled time reads in chat and on the review. */
+export function scheduleLabel(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  return at.toLocaleString([], {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+/** A schedule the server will take: in the future and at most 90 days ahead. */
+export function scheduleError(iso: string | undefined, now = Date.now()): string | null {
+  if (!iso) return null;
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return "I couldn’t read that date. Try “tomorrow 9am” or “on 30 Dec”.";
+  if (at <= now) return "That time has passed. Pick a time in the future.";
+  if (at - now > 90 * 86_400_000) return "I can schedule up to 90 days ahead.";
+  return null;
+}
 
 /** Which account and bank a checked name belongs to. */
 export const recipientKeyOf = (draft: Pick<PaymentDraft, "destination" | "provider">) =>
@@ -80,8 +114,13 @@ export function validatePaymentDraft(draft: PaymentDraft): string | null {
   // The server's ₦100 minimum applies to every amount the customer types.
   if (!draft.planFixed && amount < 100) return "The minimum amount is ₦100.";
   if (!draft.provider.trim()) return "Choose a bank or provider.";
-  if (draft.service === "transfer" && !/^\d{10}$/.test(draft.destination))
+  if (isNellaTransfer(draft)) {
+    if (!/^0[789][01]\d{8}$/.test(draft.destination))
+      return "Enter the Nella customer’s phone number.";
+  } else if (draft.service === "transfer" && !/^\d{10}$/.test(draft.destination))
     return "Enter a 10-digit account number.";
+  const scheduled = scheduleError(draft.scheduleAt);
+  if (scheduled) return scheduled;
   if (
     (draft.service === "airtime" || draft.service === "data") &&
     !/^0[789][01]\d{8}$/.test(draft.destination)
@@ -100,6 +139,22 @@ export function validatePaymentDraft(draft: PaymentDraft): string | null {
 
 export type ReceiptPreview = { title: string; amount: number; rows: [string, string][] };
 export function paymentPreview(draft: PaymentDraft, sender: string): ReceiptPreview {
+  if (isNellaTransfer(draft))
+    return {
+      title: SERVICE_LABELS.transfer,
+      amount: Number(draft.amount),
+      rows: [
+        ["Status", "Not sent — awaiting your approval"],
+        ["Sender", sender],
+        ["Recipient phone", draft.destination],
+        ["Bank", NELLA_PROVIDER],
+        ...(draft.narration ? [["Narration", draft.narration] as [string, string]] : []),
+        ...scheduleRows(draft),
+        ["Account name", "Shown before you approve"],
+        ["Fee", "Free — Nella to Nella"],
+        ["Reference", "Not issued"],
+      ],
+    };
   return {
     title: SERVICE_LABELS[draft.service],
     amount: Number(draft.amount),
@@ -127,11 +182,21 @@ export function paymentPreview(draft: PaymentDraft, sender: string): ReceiptPrev
             ],
           ]
         : []),
+      ...scheduleRows(draft),
       ["Fee", "Awaiting provider quote"],
       ["Reference", "Not issued"],
       ["Session ID", "Not issued"],
     ],
   };
+}
+
+function scheduleRows(draft: PaymentDraft): [string, string][] {
+  return [
+    ...(draft.scheduleAt ? [["When", scheduleLabel(draft.scheduleAt)] as [string, string]] : []),
+    ...(draft.repeat
+      ? [["Repeats", draft.repeat === "weekly" ? "Every week" : "Every month"] as [string, string]]
+      : []),
+  ];
 }
 
 export function previewReceiptText(receipt: ReceiptPreview): string {

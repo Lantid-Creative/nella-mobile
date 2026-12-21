@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPayment, startPayment } from "./chat-payments";
+import { answerPayment, paymentFromIntent, startPayment } from "./chat-payments";
 
 describe("Chat-only payments", () => {
   it("breakdown amount editing preserves the recipient, provider and narration", () => {
@@ -139,5 +139,140 @@ describe("Chat-only payments", () => {
       expect(turn.preview?.rows).toContainEqual(["Plan / package", plan]);
       expect(turn.preview?.amount).toBe(1000);
     }
+  });
+});
+
+describe("Money intents from Nella's server", () => {
+  const intent = (name: string, slots: Record<string, string | number | null>) =>
+    ({ name, slots, missing: [], confidence: 0.9 }) as Parameters<typeof paymentFromIntent>[0];
+
+  it("routes a transfer intent into the review flow, never straight to payment", () => {
+    const plan = paymentFromIntent(
+      intent("transfer", { amount: 5000, accountNumber: "0123456789", bank: "gtb" }),
+      "send 5k to my guy",
+      "Ada",
+    );
+    expect(plan?.kind).toBe("payment");
+    if (plan?.kind !== "payment") throw new Error("expected payment");
+    expect(plan.turn.state?.draft).toMatchObject({
+      service: "transfer",
+      amount: "5000",
+      destination: "0123456789",
+      provider: "GTBank",
+    });
+    expect(plan.turn.state?.field).toBe("narration");
+  });
+
+  it("fills a saved payee's account and bank from their name", () => {
+    const plan = paymentFromIntent(
+      intent("transfer", { amountNaira: 1000, recipient: "mama" }),
+      "send 1000 to Mama",
+      "Ada",
+      undefined,
+      [{ name: "Mama", account: "0123456789", bank: "GTBank" }],
+    );
+    if (plan?.kind !== "payment") throw new Error("expected payment");
+    expect(plan.turn.state?.draft).toMatchObject({
+      destination: "0123456789",
+      provider: "GTBank",
+      amount: "1000",
+    });
+  });
+
+  it("the customer's own words win over the server's slots", () => {
+    const plan = paymentFromIntent(
+      intent("transfer", { amount: 9000 }),
+      "send 2000 to 1212121212 GTB",
+      "Ada",
+    );
+    if (plan?.kind !== "payment") throw new Error("expected payment");
+    expect(plan.turn.state?.draft.amount).toBe("2000");
+  });
+
+  it("a Nella-to-Nella transfer goes by phone, free", () => {
+    const plan = paymentFromIntent(
+      intent("nella_transfer", { phone: "+2348034648447", amount: 1500 }),
+      "",
+      "Ada",
+    );
+    if (plan?.kind !== "payment") throw new Error("expected payment");
+    expect(plan.turn.state?.draft).toMatchObject({ provider: "Nella", destination: "08034648447" });
+    const review = answerPayment(plan.turn.state!, "Skip", "Ada");
+    expect(review.preview?.rows).toContainEqual(["Fee", "Free — Nella to Nella"]);
+  });
+
+  it("schedules and repeats a transfer, and drops an impossible date", () => {
+    const at = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    const plan = paymentFromIntent(
+      intent("schedule", {
+        amount: 2000,
+        accountNumber: "0123456789",
+        bank: "Kuda",
+        scheduleAt: at,
+        repeat: "monthly",
+      }),
+      "",
+      "Ada",
+    );
+    if (plan?.kind !== "payment") throw new Error("expected payment");
+    expect(plan.turn.state?.draft).toMatchObject({ scheduleAt: at, repeat: "monthly" });
+    const past = paymentFromIntent(
+      intent("schedule", {
+        amount: 2000,
+        accountNumber: "0123456789",
+        bank: "Kuda",
+        scheduleAt: "2020-01-01",
+      }),
+      "",
+      "Ada",
+    );
+    if (past?.kind !== "payment") throw new Error("expected payment");
+    expect(past.turn.state?.draft.scheduleAt).toBeUndefined();
+    expect(past.note).toMatch(/passed/);
+  });
+
+  it("airtime and bills use their own services; an unknown bill asks which", () => {
+    const air = paymentFromIntent(
+      intent("airtime", { network: "mtn", phone: "08034648447", amount: 500 }),
+      "",
+      "Ada",
+    );
+    if (air?.kind !== "payment") throw new Error("expected payment");
+    expect(air.turn.state?.draft).toMatchObject({
+      service: "airtime",
+      provider: "MTN",
+      destination: "08034648447",
+    });
+    const tv = paymentFromIntent(
+      intent("bill", { category: "cable", biller: "DStv" }),
+      "pay dstv",
+      "Ada",
+    );
+    expect(tv?.kind === "payment" && tv.turn.state?.draft.service).toBe("cable");
+    expect(paymentFromIntent(intent("bill", {}), "pay my bill", "Ada")).toEqual({
+      kind: "services",
+    });
+  });
+
+  it("requests and splits become a request plan, not a payment", () => {
+    expect(
+      paymentFromIntent(
+        intent("split", { amount: 30000, payers: "08034648447, 08012345678", note: "dinner" }),
+        "",
+        "Ada",
+      ),
+    ).toEqual({
+      kind: "request",
+      request: { amount: 30000, note: "dinner", payers: ["08034648447", "08012345678"] },
+    });
+  });
+
+  it("a typed phone number makes a Nella transfer and is never read as money", () => {
+    const turn = startPayment("transfer", "send 2k to 0803 464 8447", "Ada");
+    expect(turn.state?.draft).toMatchObject({
+      provider: "Nella",
+      destination: "08034648447",
+      amount: "2000",
+    });
   });
 });

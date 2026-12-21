@@ -1,25 +1,29 @@
 Nella is your money companion — and she lives in your chat.
 
-Instead of hunting through menus, you say what you need. Tell Nella you want to send money, buy airtime, pay a bill or check your balance, and she takes you through it one step at a time. Every payment is quoted before you approve it: recipient, amount, fee and total, in one clear screen.
+Instead of hunting through menus, you say what you need. Type it, or just talk to Nella: "send 5k to Tunde", "buy 1GB for my mum", "how much did I spend on food this month?". She takes you through it one step at a time, and every payment is quoted before you approve it: recipient, amount, fee and total, in one clear card.
 
 WHAT YOU CAN DO
-• Send money to any Nigerian bank account, with the recipient's name checked before you pay
-• Buy airtime and data for yourself or someone else
-• Pay electricity bills, DStv, GOtv and Startimes
-• Check your balance and open a receipt for any payment
-• Keep a list of the people you have paid, with their account details
-• Approve payments with your PIN in a private sheet, never in the chat
-• Reply to and react to messages in the conversation itself
-• Switch between light, dark or your phone's setting
+• Talk to Nella — hold the mic and say what you need
+• Snap a bill — take a photo of a bill, receipt or account details and Nella fills in the payment for you to check
+• Send money to any Nigerian bank account, with the recipient's name checked before you pay — and free to other Nella users
+• Request money — send a pay link, or split a bill with friends, and see who has paid
+• Get a virtual card in the app for online shopping and subscriptions: fund it, freeze it, reveal the details only after you approve
+• Save — put money aside in savings, lock it for interest, or set a goal and autosave
+• Buy airtime and data, pay electricity, TV and more
+• Push alerts the moment money lands, a payment goes through or a bill is due — amounts stay hidden on your lock screen unless you choose to show them
+• See where your money goes, set budgets and download statements
+• Schedule payments and repeat them weekly or monthly
+• Open an account right in the app in a couple of minutes
+• Add the Nella quick actions widget to your home screen: send, pay a bill, snap or ask in one tap (no balance shown)
 
 HOW IT WORKS
-Your Nella account is a real Nigerian wallet, opened after identity checks and held with VFD Microfinance Bank. Fund it with a transfer from any bank, then spend from it in the chat. Your money is held by the bank, not by Nella.
+Your Nella account is a real Nigerian account, opened after identity checks and held with VFD Microfinance Bank. Fund it with a transfer from any bank, then spend from it in the chat. Your money is held by the bank, not by Nella.
 
 WHAT IT COSTS
 Every quote shows the fee before you approve. Many transfers are free, and the amount you approve is the amount that executes.
 
 SAFETY
-Payments need your 4-digit PIN, entered only in the secure approval sheet. Nella never asks for your PIN, OTP or bank password in a chat, an email or a phone call. A first payment to a new recipient can be held briefly for your protection — we tell you when that happens.
+Approve payments with your 4-digit PIN, or for small amounts with your phone's biometrics — fingerprint, face or whatever your phone offers. Nella never asks for your PIN, OTP or bank password in a chat, an email or a phone call. Voice notes and photos are only read to understand your request and are not stored. Balances are hidden from screenshots and the recent-apps screen, and app lock opens Nella with your phone's biometrics or screen lock.
 
 Nella is a product of Lantid Creative LTD. Banking services are provided by VFD Microfinance Bank.
 

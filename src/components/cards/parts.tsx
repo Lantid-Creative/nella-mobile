@@ -1,0 +1,811 @@
+// Shared pieces for chat cards: the shell, action buttons, sheets, copy and
+// share helpers, progress rings, QR codes and the approve-then-execute flow.
+//
+// Money rule: a card never shows money as moved until the server says so.
+// `approveAndExecute` turns a server quote into an approval request (the
+// approval sheet owns the PIN / biometrics) and then the execute call.
+
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import { Check, Copy, Loader2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { ApiError, type ExecuteResult } from "@/lib/api";
+import { isRefusal, type Quote, type QuoteResult } from "@/lib/api-v2";
+import type { ApprovalPurpose, Approval, CardContext } from "@/lib/cards";
+import { naira } from "@/lib/chat-store";
+import { cn } from "@/lib/utils";
+import { encodeQr } from "./qr";
+
+// ---------------------------------------------------------------------------
+// Formatting
+
+/** ₦5,000 for whole Naira, ₦5,000.50 otherwise. Amounts arrive in kobo. */
+export function money(kobo: number): string {
+  if (!Number.isFinite(kobo)) return "₦—";
+  if (kobo % 100 === 0) {
+    const sign = kobo < 0 ? "-" : "";
+    return `${sign}₦${Math.abs(kobo / 100).toLocaleString("en-NG")}`;
+  }
+  return naira(kobo / 100);
+}
+
+export const errorText = (error: unknown, fallback: string): string =>
+  error instanceof ApiError ? error.message : fallback;
+
+function toDate(iso: string): Date | null {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function shortDate(iso: string): string {
+  const d = toDate(iso);
+  return d ? d.toLocaleDateString("en-NG", { day: "numeric", month: "short" }) : iso;
+}
+
+export function longDate(iso: string): string {
+  const d = toDate(iso);
+  return d
+    ? d.toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })
+    : iso;
+}
+
+export function dateTime(iso: string): string {
+  const d = toDate(iso);
+  return d
+    ? d.toLocaleString("en-NG", {
+        day: "numeric",
+        month: "short",
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : iso;
+}
+
+/** "in 2d 4h", "in 35m", "now" — for scheduled payments. */
+export function timeUntil(iso: string, now = Date.now()): string {
+  const d = toDate(iso);
+  if (!d) return "";
+  const ms = d.getTime() - now;
+  if (ms <= 0) return "due now";
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `in ${Math.max(1, minutes)}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `in ${hours}h ${minutes % 60}m`;
+  const days = Math.floor(hours / 24);
+  return `in ${days}d ${hours % 24}h`;
+}
+
+export const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("") || "?";
+
+/** Whole Naira typed by the customer ("5,000" / "5000.50") → number, or null. */
+export function parseNaira(input: string): number | null {
+  const cleaned = input.replace(/[₦,\s]/g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  const value = Number(cleaned);
+  return value > 0 ? value : null;
+}
+
+// ---------------------------------------------------------------------------
+// Shell and actions
+
+export function CardShell({
+  icon: Icon,
+  title,
+  subtitle,
+  right,
+  children,
+  footer,
+  className,
+  tone = "default",
+}: {
+  icon?: ComponentType<{ className?: string }>;
+  title: string;
+  subtitle?: ReactNode;
+  right?: ReactNode;
+  children?: ReactNode;
+  footer?: ReactNode;
+  className?: string;
+  tone?: "default" | "danger";
+}) {
+  const id = useId();
+  return (
+    <section
+      aria-labelledby={id}
+      className={cn(
+        "message-enter w-full max-w-[22rem] overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-16px_rgb(0_0_0/0.25)]",
+        tone === "danger" && "border-destructive/40",
+        className,
+      )}
+    >
+      <header className="flex items-center gap-3 px-4 pt-4">
+        {Icon && (
+          <span
+            aria-hidden
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"
+          >
+            <Icon className="h-[18px] w-[18px]" />
+          </span>
+        )}
+        <div className="min-w-0 flex-1">
+          <h3 id={id} className="truncate text-sm font-bold leading-tight">
+            {title}
+          </h3>
+          {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
+        </div>
+        {right}
+      </header>
+      <div className="px-4 pb-4 pt-3">{children}</div>
+      {footer && <div className="border-t border-border px-3 py-2.5">{footer}</div>}
+    </section>
+  );
+}
+
+export function ActionRow({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn("flex flex-wrap gap-2", className)}>{children}</div>;
+}
+
+export function ActionButton({
+  icon: Icon,
+  children,
+  onClick,
+  busy,
+  disabled,
+  variant = "outline",
+  className,
+  label,
+}: {
+  icon?: ComponentType<{ className?: string }>;
+  children: ReactNode;
+  onClick?: () => void;
+  busy?: boolean;
+  disabled?: boolean;
+  variant?: "primary" | "outline" | "danger" | "ghost";
+  className?: string;
+  label?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-busy={busy || undefined}
+      disabled={disabled || busy}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-[transform,background-color,opacity] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        variant === "primary" && "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90",
+        variant === "outline" && "border border-border bg-background hover:bg-accent",
+        variant === "danger" &&
+          "border border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/10",
+        variant === "ghost" && "text-muted-foreground hover:bg-accent hover:text-foreground",
+        className,
+      )}
+    >
+      {busy ? (
+        <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
+      ) : (
+        Icon && <Icon aria-hidden className="h-3.5 w-3.5 shrink-0" />
+      )}
+      <span className="truncate">{children}</span>
+    </button>
+  );
+}
+
+const CHIP_TONES = {
+  good: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+  warn: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  bad: "bg-destructive/12 text-destructive",
+  muted: "bg-muted text-muted-foreground",
+  info: "bg-primary/10 text-primary",
+} as const;
+
+const STATUS_TONE: Record<string, keyof typeof CHIP_TONES> = {
+  success: "good",
+  paid: "good",
+  sent: "good",
+  active: "good",
+  resolved: "good",
+  pending: "warn",
+  scheduled: "info",
+  open: "info",
+  processing: "warn",
+  frozen: "info",
+  failed: "bad",
+  cancelled: "muted",
+  expired: "muted",
+  reversed: "muted",
+  terminated: "muted",
+};
+
+export function StatusChip({ status, label }: { status: string; label?: string }) {
+  const tone = STATUS_TONE[status] ?? "muted";
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize",
+        CHIP_TONES[tone],
+      )}
+    >
+      {label ?? status}
+    </span>
+  );
+}
+
+export function Notice({
+  tone = "info",
+  children,
+  className,
+}: {
+  tone?: "info" | "error" | "success";
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <p
+      role={tone === "error" ? "alert" : "status"}
+      className={cn(
+        "rounded-xl px-3 py-2 text-xs leading-relaxed",
+        tone === "error" && "bg-destructive/10 text-destructive",
+        tone === "success" && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+        tone === "info" && "bg-muted text-muted-foreground",
+        className,
+      )}
+    >
+      {children}
+    </p>
+  );
+}
+
+export function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-3 py-1.5 text-sm">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words text-right font-semibold">{children}</dd>
+    </div>
+  );
+}
+
+export function SkeletonLines({ lines = 3 }: { lines?: number }) {
+  return (
+    <div aria-hidden className="space-y-2">
+      {Array.from({ length: lines }, (_, i) => (
+        <div
+          key={i}
+          className="h-3 animate-pulse rounded-full bg-muted"
+          style={{ width: `${90 - i * 18}%` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Copy, share and toast
+
+/** A small "Copied" toast inside the card; announced to screen readers. */
+export function Toast({ message }: { message: string }) {
+  return (
+    <div aria-live="polite" className="pointer-events-none flex justify-center">
+      {message && (
+        <span className="animate-in fade-in slide-in-from-bottom-1 mt-2 inline-flex items-center gap-1.5 rounded-full bg-foreground px-3 py-1 text-xs font-semibold text-background shadow">
+          <Check aria-hidden className="h-3.5 w-3.5" />
+          {message}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function useToast(): [string, (message: string) => void] {
+  const [message, setMessage] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  const show = useCallback((next: string) => {
+    if (timer.current) clearTimeout(timer.current);
+    setMessage(next);
+    timer.current = setTimeout(() => setMessage(""), 1800);
+  }, []);
+  return [message, show];
+}
+
+export async function copyText(value: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function useCopy() {
+  const [toast, showToast] = useToast();
+  const [copied, setCopied] = useState("");
+  const copy = useCallback(
+    async (key: string, value: string, message = "Copied") => {
+      const ok = await copyText(value);
+      if (ok) {
+        setCopied(key);
+        showToast(message);
+        setTimeout(() => setCopied((current) => (current === key ? "" : current)), 1800);
+      } else showToast("Couldn’t copy — long-press to select");
+      return ok;
+    },
+    [showToast],
+  );
+  return { copied, copy, toast, showToast };
+}
+
+export function CopyButton({
+  copied,
+  onCopy,
+  label,
+  className,
+}: {
+  copied: boolean;
+  onCopy: () => void;
+  label: string;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onCopy}
+      className={cn(
+        "grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        className,
+      )}
+    >
+      {copied ? (
+        <Check aria-hidden className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+      ) : (
+        <Copy aria-hidden className="h-4 w-4" />
+      )}
+    </button>
+  );
+}
+
+export type ShareResult = "shared" | "copied" | "cancelled" | "failed";
+
+/** The system share sheet where there is one; otherwise copy the text. */
+export async function shareText(text: string, title?: string, url?: string): Promise<ShareResult> {
+  if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    try {
+      await navigator.share({ text, ...(title ? { title } : {}), ...(url ? { url } : {}) });
+      return "shared";
+    } catch (e: unknown) {
+      if (e instanceof DOMException && e.name === "AbortError") return "cancelled";
+    }
+  }
+  return (await copyText(url ? `${text}\n${url}` : text)) ? "copied" : "failed";
+}
+
+/** Share a file (PDF, PNG); falls back to a download in the browser build. */
+export async function shareFile(blob: Blob, filename: string, title: string): Promise<ShareResult> {
+  const file = new File([blob], filename, { type: blob.type });
+  if (
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    typeof navigator.canShare === "function" &&
+    navigator.canShare({ files: [file] })
+  ) {
+    try {
+      await navigator.share({ files: [file], title });
+      return "shared";
+    } catch (e: unknown) {
+      if (e instanceof DOMException && e.name === "AbortError") return "cancelled";
+    }
+  }
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    return "shared";
+  } catch {
+    return "failed";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Sheets
+
+export function Sheet({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  locked,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description?: string | undefined;
+  children: ReactNode;
+  /** While true (a request in flight) the sheet can't be dismissed. */
+  locked?: boolean;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !locked) onClose();
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        className="nella-sheet left-0 top-auto flex max-h-[calc(var(--app-height,100dvh)-1rem)] flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-3xl p-0 sm:left-1/2 sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl"
+      >
+        <div aria-hidden className="mx-auto mt-2 h-1 w-10 rounded-full bg-border sm:hidden" />
+        <header className="flex items-start gap-3 px-5 pb-2 pt-3">
+          <div className="min-w-0 flex-1">
+            <DialogTitle className="text-base font-bold leading-snug">{title}</DialogTitle>
+            <DialogDescription
+              className={description ? "mt-1 text-xs text-muted-foreground" : "sr-only"}
+            >
+              {description ?? title}
+            </DialogDescription>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="-mr-2 h-10 w-10 rounded-full"
+            aria-label="Close"
+            disabled={locked}
+            onClick={onClose}
+          >
+            <X />
+          </Button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-1">
+          {children}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export const FIELD =
+  "h-12 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-base outline-none transition-shadow focus:border-primary focus:ring-2 focus:ring-ring/25";
+
+/**
+ * Amount entry in a small sheet. `onSubmit` gets whole Naira and resolves to
+ * an error message to show, or nothing when the step succeeded.
+ */
+export function AmountSheet({
+  open,
+  onClose,
+  title,
+  description,
+  submitLabel,
+  quick = [1000, 5000, 10000, 20000],
+  maxNaira,
+  hint,
+  onSubmit,
+  children,
+  onAmountChange,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description?: string | undefined;
+  submitLabel: string;
+  quick?: number[];
+  maxNaira?: number | undefined;
+  hint?: ReactNode;
+  onSubmit: (amountNaira: number) => Promise<string | undefined>;
+  children?: ReactNode;
+  onAmountChange?: (amountNaira: number | null) => void;
+}) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const inputId = useId();
+  useEffect(() => {
+    if (open) {
+      setText("");
+      setError("");
+      setBusy(false);
+    }
+  }, [open]);
+  const amount = parseNaira(text);
+  const over = amount !== null && maxNaira !== undefined && amount > maxNaira;
+  useEffect(() => {
+    onAmountChange?.(amount);
+  }, [amount, onAmountChange]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || amount === null || over) return;
+    setBusy(true);
+    setError("");
+    try {
+      const message = await onSubmit(amount);
+      if (message) setError(message);
+    } catch (e: unknown) {
+      setError(errorText(e, "That didn’t go through. Please try again."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet open={open} onClose={onClose} title={title} description={description} locked={busy}>
+      <form onSubmit={(e) => void submit(e)} className="space-y-4">
+        <label htmlFor={inputId} className="sr-only">
+          Amount in Naira
+        </label>
+        <div className="flex items-baseline gap-1 rounded-2xl bg-muted px-4 py-4 focus-within:ring-2 focus-within:ring-ring/30">
+          <span aria-hidden className="text-2xl font-bold text-muted-foreground">
+            ₦
+          </span>
+          <input
+            id={inputId}
+            autoFocus
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="0"
+            value={text}
+            onChange={(e) => setText(e.target.value.replace(/[^\d.,]/g, ""))}
+            className="w-full min-w-0 bg-transparent text-3xl font-extrabold tabular-nums outline-none placeholder:text-muted-foreground/50"
+          />
+        </div>
+        {quick.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {quick.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => setText(q.toLocaleString("en-NG"))}
+                className="rounded-full border border-border px-3 py-1.5 text-xs font-semibold tabular-nums hover:bg-accent"
+              >
+                {money(q * 100)}
+              </button>
+            ))}
+          </div>
+        )}
+        {children}
+        {over && <Notice tone="error">That’s more than {money((maxNaira ?? 0) * 100)}.</Notice>}
+        {hint && !over && <div className="text-xs text-muted-foreground">{hint}</div>}
+        {error && <Notice tone="error">{error}</Notice>}
+        <Button
+          type="submit"
+          className="h-12 w-full rounded-xl text-sm font-bold"
+          disabled={busy || amount === null || over}
+        >
+          {busy && <Loader2 className="animate-spin" />}
+          {busy ? "Getting a quote…" : submitLabel}
+        </Button>
+      </form>
+    </Sheet>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Visuals
+
+export function ProgressRing({
+  value,
+  size = 44,
+  stroke = 4,
+  children,
+  label,
+  className,
+}: {
+  value: number;
+  size?: number;
+  stroke?: number;
+  children?: ReactNode;
+  label?: string;
+  className?: string;
+}) {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  return (
+    <span
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      className={cn("relative inline-grid shrink-0 place-items-center", className)}
+      style={{ width: size, height: size }}
+    >
+      <svg width={size} height={size} className="-rotate-90">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          strokeWidth={stroke}
+          className="stroke-muted"
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - clamped)}
+          className="stroke-primary transition-[stroke-dashoffset] duration-700 ease-out"
+        />
+      </svg>
+      {children && <span className="absolute inset-0 grid place-items-center">{children}</span>}
+    </span>
+  );
+}
+
+export function Bar({
+  value,
+  tone = "primary",
+}: {
+  value: number;
+  tone?: "primary" | "warn" | "bad";
+}) {
+  const pct = Math.max(0, Math.min(100, value * 100));
+  return (
+    <div aria-hidden className="h-2 w-full overflow-hidden rounded-full bg-muted">
+      <div
+        className={cn(
+          "h-full rounded-full transition-[width] duration-700 ease-out",
+          tone === "primary" && "bg-primary",
+          tone === "warn" && "bg-amber-500",
+          tone === "bad" && "bg-destructive",
+        )}
+        style={{ width: `${pct}%` }}
+      />
+    </div>
+  );
+}
+
+/** A QR code drawn as one SVG path, dark on white so every scanner reads it. */
+export function QrCode({
+  value,
+  size = 168,
+  label,
+}: {
+  value: string;
+  size?: number;
+  label: string;
+}) {
+  const path = useMemo(() => {
+    try {
+      const grid = encodeQr(value);
+      let d = "";
+      grid.forEach((row, y) =>
+        row.forEach((dark, x) => {
+          if (dark) d += `M${x + 4} ${y + 4}h1v1h-1z`;
+        }),
+      );
+      return { d, n: grid.length + 8 };
+    } catch {
+      return null;
+    }
+  }, [value]);
+  if (!path) return null;
+  return (
+    <svg
+      role="img"
+      aria-label={label}
+      viewBox={`0 0 ${path.n} ${path.n}`}
+      width={size}
+      height={size}
+      shapeRendering="crispEdges"
+      className="rounded-xl bg-white"
+    >
+      <path d={path.d} fill="#0b1020" />
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Approve → execute
+
+export type FlowOutcome =
+  | { state: "done"; message: string }
+  | { state: "cancelled" }
+  | { state: "failed"; message: string }
+  | { state: "unknown"; message: string };
+
+export const UNCONFIRMED =
+  "We couldn’t confirm this yet. Check your balance in a minute before trying again — don’t repeat it.";
+
+export function quoteLines(quote: Quote): { label: string; value: string }[] {
+  const lines = Array.isArray(quote.summary)
+    ? quote.summary.slice()
+    : quote.summary
+      ? [{ label: "Details", value: quote.summary }]
+      : [];
+  if (typeof quote.totalKobo === "number" && !lines.some((l) => /total/i.test(l.label)))
+    lines.push({ label: "Total", value: money(quote.totalKobo) });
+  return lines;
+}
+
+/** A quote, or the refusal's words for the sheet to show. */
+export async function getQuote(
+  load: () => Promise<QuoteResult>,
+): Promise<{ quote: Quote } | { error: string }> {
+  try {
+    const res = await load();
+    if (isRefusal(res)) return { error: res.message || "Nella couldn’t prepare that." };
+    if (!res.reference) return { error: "Nella couldn’t prepare that. Please try again." };
+    return { quote: res };
+  } catch (e: unknown) {
+    return { error: errorText(e, "Nella couldn’t prepare that. Please try again.") };
+  }
+}
+
+export async function approveAndExecute(opts: {
+  ctx: CardContext;
+  quote: Quote;
+  purpose: ApprovalPurpose;
+  title: string;
+  execute: (reference: string, approval: Approval) => Promise<ExecuteResult>;
+  pinOnly?: boolean;
+}): Promise<FlowOutcome> {
+  const { ctx, quote, purpose, title, execute } = opts;
+  const amountKobo = quote.totalKobo ?? quote.amountKobo;
+  const ask = (pinOnly: boolean) =>
+    ctx.approve({
+      purpose,
+      reference: quote.reference,
+      ...(typeof amountKobo === "number" ? { amountKobo } : {}),
+      title,
+      lines: quoteLines(quote),
+      ...(pinOnly ? { pinOnly: true } : {}),
+    });
+  let pinOnly = !!opts.pinOnly;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const approval = await ask(pinOnly);
+    if (!approval) return { state: "cancelled" };
+    let res: ExecuteResult;
+    try {
+      res = await execute(quote.reference, approval);
+    } catch (e: unknown) {
+      if (e instanceof ApiError && (e.status === 0 || e.status >= 500))
+        return { state: "unknown", message: UNCONFIRMED };
+      return { state: "failed", message: errorText(e, "That didn’t go through.") };
+    }
+    if (res.ok) return { state: "done", message: res.message || "Done." };
+    if (res.code === "pin_required" && !pinOnly) {
+      // Above the biometric limit: the same quote, approved with the PIN.
+      pinOnly = true;
+      continue;
+    }
+    if (res.code === "already_processed") {
+      const status = (res.status || "").toUpperCase();
+      if (status === "SENT" || status === "SUCCESS")
+        return { state: "done", message: res.message || "Done." };
+      if (status === "FAILED") return { state: "failed", message: res.message };
+      return { state: "unknown", message: res.message || UNCONFIRMED };
+    }
+    return { state: "failed", message: res.message || "That didn’t go through." };
+  }
+  return { state: "failed", message: "That didn’t go through." };
+}

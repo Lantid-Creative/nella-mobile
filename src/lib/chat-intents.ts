@@ -73,3 +73,24 @@ export function mergeBankChoices(popular: string[], all: Bank[]): string[] {
   rest.sort((a, b) => a.localeCompare(b));
   return [...popular, ...rest];
 }
+
+/**
+ * A question asked in the middle of preparing a payment that is not an
+ * answer to it ("what's my balance?"): Nella answers it and the payment
+ * waits where it was. Anything with digits stays an answer.
+ */
+export function isSideQuestion(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (/\d/.test(t)) return false;
+  return /\b(?:balance|how much (?:do i|i) have|my card|virtual card|savings?|spending|spent|statement|history|limits?)\b/.test(
+    t,
+  );
+}
+
+/** Words that confirm or decline a pending question from Nella. */
+export const isYes = (text: string) =>
+  /^(?:yes|yeah|yep|ok(?:ay)?|sure|confirm|go ahead|create(?: request)?|do it|abeg do am)\b/i.test(
+    text.trim(),
+  );
+export const isNo = (text: string) =>
+  /^(?:no|nope|cancel|stop|never ?mind|not now|leave am)\b/i.test(text.trim());

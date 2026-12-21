@@ -10,7 +10,14 @@
 // in memory for this session and are never written to the device, and long
 // digit runs (account, meter and phone numbers) are masked in what is kept.
 // Nella's server is the record of every payment; Activity shows it again.
+//
+// App v2 answers arrive as live cards (`cards`, see lib/cards.ts). They carry
+// balances and amounts, so they are never written down either: a saved Nella
+// message keeps its words (with naira amounts masked) and, when it came from
+// a question, the question itself (`refetch`) so the card can be fetched
+// fresh from the server with one tap after a restart.
 import type { ReceiptPreview } from "./app-provisions";
+import type { Card as LiveCard } from "./cards";
 import { z } from "zod";
 import { readStoredValue, writeStoredValue, STORAGE_NOTICE } from "./local-store";
 
@@ -50,6 +57,14 @@ export type ChatMsg = {
   reactions?: string[] | undefined;
   /** Balances, activity, receipts and payment results: this session only. */
   ephemeral?: boolean | undefined;
+  /** Live cards from the server (app v2). Shown this session only. */
+  cards?: LiveCard[] | undefined;
+  /** What to ask Nella again to redraw this message's cards after a restart. */
+  refetch?: string | undefined;
+  /** A customer message Nella never got: tap to send again. This session only. */
+  failed?: boolean | undefined;
+  /** Where a Nella message came from: a reply, or the inbox (alerts, support). */
+  source?: "inbox" | undefined;
   at: number;
 };
 
@@ -60,13 +75,22 @@ const chatKey = (phone: string) => `${CHAT_PREFIX}v2.${phone}`;
 export const maskNumbers = (text: string): string =>
   text.replace(/\d{7,}/g, (digits) => "•".repeat(digits.length - 4) + digits.slice(-4));
 
+/** "₦12,500.00" → "₦•••": what Nella said about money never rests on the device. */
+export const maskAmounts = (text: string): string =>
+  text.replace(/(?:₦|\bNGN\s?)\s?\d[\d,]*(?:\.\d+)?(?:\s?[km]\b)?/gi, "₦•••");
+
 /** Only plain conversation is written down; see the note at the top. */
 export function persistableMessages(msgs: ChatMsg[]): ChatMsg[] {
   return msgs.flatMap((message) => {
     if (message.ephemeral || message.card) return [];
-    const { media: originalMedia, ...rest } = message;
+    const { media: originalMedia, cards, failed: _failed, ...rest } = message;
     const kept: ChatMsg = { ...rest };
-    if (kept.text !== undefined) kept.text = maskNumbers(kept.text);
+    if (cards?.length && !kept.text && !kept.refetch) return [];
+    if (kept.text !== undefined) {
+      kept.text = maskNumbers(kept.text);
+      if (kept.role === "nella") kept.text = maskAmounts(kept.text);
+    }
+    if (kept.refetch !== undefined) kept.refetch = maskNumbers(kept.refetch).slice(0, 200);
     if (kept.replyTo) kept.replyTo = { ...kept.replyTo, text: maskNumbers(kept.replyTo.text) };
     if (originalMedia) {
       const { previewUrl: _previewUrl, ...media } = originalMedia;
@@ -136,6 +160,8 @@ const messageSchema = z.object({
     .object({ id: z.string(), role: z.enum(["user", "nella"]), text: z.string().max(200) })
     .optional(),
   reactions: z.array(z.string().max(8)).max(5).optional(),
+  refetch: z.string().max(200).optional(),
+  source: z.literal("inbox").optional(),
 });
 
 /** Normalise Nigerian numbers to 10 digits after +234 (e.g. 8012345678). */

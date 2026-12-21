@@ -27,10 +27,31 @@
 	<!-- The app ships no cryptography beyond the platform's own TLS. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<!-- App lock: Face ID is only used to open Nella on this phone. No camera or
-	     microphone strings: photo payments and voice notes are switched off. -->
+	<!-- Face ID through the OS biometric prompt: app lock and payment approval
+	     (whatever the phone offers; the PIN is always the fallback). Camera,
+	     photos and microphone are asked only when the customer taps Snap to
+	     pay or the microphone; the photo or recording is sent to Nella to be
+	     read and is not stored. -->
 	<key>NSFaceIDUsageDescription</key>
-	<string>Nella uses Face ID to unlock the app on this iPhone when you turn on app lock. Payments still need your Nella PIN.</string>
+	<string>Approve payments and unlock Nella with Face ID</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Nella uses the camera when you snap a bill, receipt or account details to pay. The photo is read to fill in the payment and is not stored.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Pick a photo of a bill, receipt or account details for Nella to read. The photo is read to fill in the payment and is not stored.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Nella uses the microphone when you hold the mic button to talk to her. The recording is turned into text and is not stored.</string>
+	<!-- Deep links from shortcuts: creative.lantid.nella://chat?do=send|bill|snap|ask -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>creative.lantid.nella</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>creative.lantid.nella</string>
+			</array>
+		</dict>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

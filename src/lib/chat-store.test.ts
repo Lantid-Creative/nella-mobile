@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { clearAllChats, loadChat, maskNumbers, saveChat, type ChatMsg } from "./chat-store";
+import {
+  clearAllChats,
+  loadChat,
+  maskAmounts,
+  maskNumbers,
+  persistableMessages,
+  saveChat,
+  type ChatMsg,
+} from "./chat-store";
 
 const at = 1_700_000_000_000;
 
@@ -57,5 +65,44 @@ describe("chat transcript on the device", () => {
 
   it("masks long digit runs only", () => {
     expect(maskNumbers("₦5,000 to 0123456789")).toBe("₦5,000 to ••••••6789");
+  });
+});
+
+describe("live cards in the saved transcript", () => {
+  it("never saves cards or Nella's money figures, but keeps the question to load them again", () => {
+    const msgs = [
+      { id: "u", role: "user" as const, text: "balance", at: 1 },
+      {
+        id: "n",
+        role: "nella" as const,
+        text: "You have ₦12,500.00 and NGN 3,000 in savings",
+        cards: [
+          {
+            kind: "balance" as const,
+            balanceKobo: 1_250_000,
+            accountNumber: "0123456789",
+            bankName: "VFD",
+            accountName: "Ada",
+          },
+        ],
+        refetch: "balance",
+        at: 2,
+      },
+      { id: "f", role: "user" as const, text: "hello", failed: true, at: 3 },
+    ];
+    const saved = persistableMessages(msgs);
+    expect(saved[1]).toEqual({
+      id: "n",
+      role: "nella",
+      text: "You have ₦••• and ₦••• in savings",
+      refetch: "balance",
+      at: 2,
+    });
+    expect(saved[2]).not.toHaveProperty("failed");
+    expect(JSON.stringify(saved)).not.toContain("1250000");
+  });
+
+  it("masks only naira amounts", () => {
+    expect(maskAmounts("Sent ₦5,000 to Ada at 10:30")).toBe("Sent ₦••• to Ada at 10:30");
   });
 });

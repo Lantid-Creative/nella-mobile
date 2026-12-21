@@ -20,7 +20,44 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!--
+              Deep links from the home-screen widget (and anything else that
+              opens Nella): creative.lantid.nella://chat?do=send|bill|snap|ask.
+              src/lib/deep-links.ts parses them and ignores anything else; no
+              link can move money by itself.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="@string/custom_url_scheme" android:host="chat" />
+            </intent-filter>
         </activity>
+
+        <!-- Home-screen widget "Nella quick actions": four shortcuts, no balance. -->
+        <receiver
+            android:name=".QuickActionsWidget"
+            android:label="@string/widget_label"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quick_actions_widget_info" />
+        </receiver>
+
+        <!-- Push (FCM) defaults: brand status-bar icon, colour and channel. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_nella" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/colorPrimary" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="nella_updates" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -36,9 +73,22 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!--
-      No camera or microphone: photo payments and voice notes are switched off
-      (src/lib/features.ts) until the server can read them. Restore CAMERA,
-      RECORD_AUDIO and MODIFY_AUDIO_SETTINGS only together with the feature,
-      the store copy and the data-safety answers.
+      Snap to pay (camera) and talking to Nella (voice notes), back on in app
+      v2 (src/lib/features.ts). Both are asked for only when the customer taps
+      the camera or the microphone. The photo / recording is sent to Nella's
+      server to be read and is not stored (docs/data-safety-v2.md). The
+      camera is optional hardware so phones without one can still install.
     -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- App lock and payment approval with whatever the phone offers
+         (fingerprint, face, iris) through the OS biometric prompt. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <!-- Android 13+: asked once, after Nella's own explanation (src/lib/push.ts). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>

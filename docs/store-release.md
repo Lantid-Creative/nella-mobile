@@ -52,7 +52,7 @@ documents above; they deliberately do not restate them.
 |                            |                                                                                                                   |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Bundle ID / Application ID | `creative.lantid.nella` (never change it after the first submission)                                              |
-| Version                    | `1.0.1` (`appVersion` in `store.config.json`); iOS build number comes from the CI run number. Android `versionCode`/`versionName` live in the committed `android/version.properties` (now `4` / `1.0.1`; Play's live release is `3`) — bump `versionCode` for **every** upload; Gradle refuses a code ≤ 3 |
+| Version                    | `1.1.0` (`appVersion` in `store.config.json`); iOS build number comes from the CI run number. Android `versionCode`/`versionName` live in the committed `android/version.properties` (now `5` / `1.1.0`; Play's live release is `3`) — bump `versionCode` for **every** upload; Gradle refuses a code ≤ 3 |
 | Platforms                  | iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 15+, Android 7.0+ (minSdk 24), target SDK 36                      |
 | Icons and splash           | generated from the Nella mascot — `bun run assets:brand`                                                          |
 | Screenshots                | 6.9" + 6.5" iPhone and 1080×1920 Android, captured from the running app — `bun run screenshots`                   |

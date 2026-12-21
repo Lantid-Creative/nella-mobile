@@ -101,3 +101,62 @@ describe("PaymentApproval", () => {
     expect((screen.getByLabelText("4-digit PIN") as HTMLInputElement).disabled).toBe(true);
   });
 });
+
+describe("PaymentApproval with biometrics", () => {
+  it("leads with the phone's biometric and keeps the quote for a PIN when the server asks", async () => {
+    const onApproveBiometric = vi.fn().mockResolvedValue({ state: "pin_required", message: "" });
+    const onApprove = vi.fn().mockResolvedValue({ state: "done", message: "Sent" });
+    const onSettled = vi.fn();
+    render(
+      <PaymentApproval
+        receipt={receipt}
+        biometric={{ kind: "face" }}
+        onApproveBiometric={onApproveBiometric}
+        onClose={vi.fn()}
+        onApprove={onApprove}
+        onSettled={onSettled}
+      />,
+    );
+    expect(screen.queryByLabelText("4-digit PIN")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Approve with face/ }));
+    expect(await screen.findByText(/needs your PIN/)).toBeTruthy();
+    typePin("1234");
+    await act(async () => {});
+    expect(onApprove).toHaveBeenCalledWith("1234", expect.any(Function));
+    expect(onSettled).toHaveBeenCalledWith({ state: "done", message: "Sent" });
+  });
+
+  it("“Use PIN instead” switches to the PIN pad without sending anything", () => {
+    const onApproveBiometric = vi.fn();
+    render(
+      <PaymentApproval
+        receipt={receipt}
+        biometric={{ kind: "fingerprint" }}
+        onApproveBiometric={onApproveBiometric}
+        onClose={vi.fn()}
+        onApprove={vi.fn()}
+        onSettled={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Use PIN instead" }));
+    expect(screen.getByLabelText("4-digit PIN")).toBeTruthy();
+    expect(onApproveBiometric).not.toHaveBeenCalled();
+  });
+
+  it("settles a biometric payment like a PIN one", async () => {
+    const onSettled = vi.fn();
+    render(
+      <PaymentApproval
+        receipt={receipt}
+        biometric={{ kind: "fingerprint" }}
+        onApproveBiometric={vi.fn().mockResolvedValue({ state: "done", message: "Sent" })}
+        onClose={vi.fn()}
+        onApprove={vi.fn()}
+        onSettled={onSettled}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Approve with fingerprint/ }));
+    await act(async () => {});
+    expect(onSettled).toHaveBeenCalledWith({ state: "done", message: "Sent" });
+  });
+});

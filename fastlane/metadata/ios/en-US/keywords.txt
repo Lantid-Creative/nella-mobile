@@ -1,1 +1,1 @@
-money,chat,banking,transfer,airtime,bills,naira,wallet,payments,finance,nigeria,send
+money,chat,banking,transfer,airtime,bills,naira,savings,virtual card,voice,payments,nigeria

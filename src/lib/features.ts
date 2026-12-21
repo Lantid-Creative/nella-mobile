@@ -1,12 +1,13 @@
 // Feature switches (Dec 2026).
 //
-// Photo ("Snap to pay") and voice-note requests never left the device: the
-// server cannot read a bill photo or transcribe audio yet. Their entry points
-// are hidden and the app no longer asks for camera or microphone permission.
-// The code stays so they can return once the backend supports them — turning
-// one back on also means restoring the CAMERA / RECORD_AUDIO permissions, the
-// iOS usage strings, the store descriptions and the data-safety answers.
+// App v2: the server now reads bill and account photos (POST
+// /converse/snap) and transcribes voice (POST /converse/voice), so both are
+// on. What either produces is only ever a draft: a snapped bill becomes a
+// payment preview for review, and a voice transcript waits as "I heard: …"
+// until the customer taps Send. Money still needs a quote and an approval.
+// Turning one off again also means removing the CAMERA / RECORD_AUDIO
+// permissions, the iOS usage strings, the store copy and data-safety answers.
 export const FEATURES = {
-  photoPayments: false,
-  voiceNotes: false,
+  photoPayments: true,
+  voiceNotes: true,
 } as const;

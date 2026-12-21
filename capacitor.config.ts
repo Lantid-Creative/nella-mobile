@@ -56,6 +56,12 @@ const config: CapacitorConfig = {
       splashFullScreen: true,
       splashImmersive: false,
     },
+    // A push that arrives while Nella is open becomes an in-app toast
+    // (src/lib/push.ts fires "nella-push-received"), not a system banner.
+    // Android needs google-services.json first — see docs/push-setup.md.
+    PushNotifications: {
+      presentationOptions: [],
+    },
     Keyboard: {
       // The chat composer manages its own viewport, so the web view must not
       // also resize the body — that would fight the visual-viewport shell.

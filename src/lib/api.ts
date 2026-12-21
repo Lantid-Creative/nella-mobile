@@ -608,3 +608,83 @@ export function __resetForTests(): void {
   writes = Promise.resolve();
   bankList = null;
 }
+
+// ---------------------------------------------------------------------------
+// App v2 (Dec 2026): one door for the new client modules (api-v2.ts,
+// converse.ts, push.ts, signup). Same session, refresh and error handling as
+// every call above; `apiPublic` is for the signed-out sign-up steps.
+
+export function apiRequest<T>(
+  path: string,
+  init: RequestInit & { timeoutMs?: number } = {},
+): Promise<T> {
+  return authed<T>(path, init);
+}
+
+export async function apiPublic<T>(
+  path: string,
+  init: RequestInit & { timeoutMs?: number } = {},
+): Promise<T> {
+  await initSession();
+  return call<T>(path, {
+    ...init,
+    headers: { "x-nella-device": deviceId(), ...(init.headers || {}) },
+  });
+}
+
+/** This install's device id (sent as x-nella-device). */
+export async function currentDeviceId(): Promise<string> {
+  await initSession();
+  return deviceId();
+}
+
+/** Start a session from a sign-up completion (same shape as /auth/login). */
+export async function adoptSession(res: {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  user: PublicUser;
+}): Promise<void> {
+  await initSession();
+  signedOutReason = null;
+  saveSession({
+    accessToken: res.accessToken,
+    refreshToken: res.refreshToken,
+    expiresAt: Date.now() + res.expiresIn * 1000,
+    user: res.user,
+  });
+}
+
+/** An authenticated binary download (statement PDF). One silent refresh on 401. */
+export async function apiBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+  await initSession();
+  if (!session) throw unauthorized();
+  const attempt = async (token: string) => {
+    try {
+      return await fetch(`${API_BASE}${path}`, {
+        ...init,
+        headers: { ...authHeaders(token), ...(init.headers || {}) },
+      });
+    } catch {
+      throw new ApiError(0, "offline", "You’re offline. Check your connection and try again.");
+    }
+  };
+  let res = await attempt(session.accessToken);
+  if (res.status === 401) {
+    if (!(await refreshSession()) || !session) throw unauthorized();
+    res = await attempt((session as StoredSession).accessToken);
+  }
+  if (!res.ok) {
+    let message = "Something went wrong. Please try again.";
+    let code = `http_${res.status}`;
+    try {
+      const body = (await res.json()) as ErrorEnvelope;
+      if (typeof body.error?.message === "string") message = body.error.message;
+      if (typeof body.error?.code === "string") code = body.error.code;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(res.status, code, message);
+  }
+  return res.blob();
+}

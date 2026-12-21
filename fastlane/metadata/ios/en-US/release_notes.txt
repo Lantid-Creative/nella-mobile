@@ -1,5 +1,8 @@
-Nella 1.0 — your money, in a chat.
+Nella 1.1 — talk to Nella, snap a bill, and much more.
 
-Send money to any Nigerian bank, buy airtime and data, pay electricity and TV bills, check your balance and open receipts for any payment. Every payment is quoted before you approve it.
-
-Nella is a product of Lantid Creative LTD. Banking services are provided by VFD Microfinance Bank.
+• Talk to Nella: hold the mic and say what you need.
+• Snap a bill or receipt and Nella fills in the payment for you.
+• Virtual card, savings, money requests and split bills — all in the chat.
+• Push alerts when money lands or a payment goes through.
+• Approve small payments with Face ID or Touch ID.
+• Open an account right in the app.

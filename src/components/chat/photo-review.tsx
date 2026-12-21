@@ -1,0 +1,94 @@
+import { useState } from "react";
+import { ArrowUp, Camera, ScanLine, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+/**
+ * A snapped photo before it goes to Nella: full screen, an optional caption
+ * ("pay this", "send 5k to him"), retake or discard. Sending only asks Nella
+ * to read it — whatever it finds becomes a payment draft for review.
+ */
+export function PhotoReview({
+  url,
+  busy,
+  onSend,
+  onRetake,
+  onDiscard,
+}: {
+  url: string;
+  busy: boolean;
+  onSend: (caption: string) => void;
+  onRetake: () => void;
+  onDiscard: () => void;
+}) {
+  const [caption, setCaption] = useState("");
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Send photo to Nella"
+      className="photo-review fixed left-0 right-0 z-50 flex flex-col bg-foreground text-background"
+    >
+      <div className="flex items-center justify-between px-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+        <Button
+          variant="plain"
+          size="none"
+          type="button"
+          onClick={onDiscard}
+          aria-label="Discard photo"
+          className="h-11 w-11 rounded-full hover:bg-background/10"
+        >
+          <X className="h-6 w-6" />
+        </Button>
+        <Button
+          variant="plain"
+          size="none"
+          type="button"
+          onClick={onRetake}
+          className="h-11 rounded-full px-4 text-sm font-semibold hover:bg-background/10"
+        >
+          <Camera className="h-5 w-5" />
+          Retake
+        </Button>
+      </div>
+      <div className="relative flex min-h-0 flex-1 items-center justify-center p-2">
+        <img src={url} alt="Photo to send" className="max-h-full max-w-full object-contain" />
+        {busy && (
+          <div className="nc-scan pointer-events-none absolute inset-2" aria-hidden>
+            <span className="nc-scan-line" />
+          </div>
+        )}
+      </div>
+      <p className="flex items-center justify-center gap-1.5 px-4 pb-1 text-center text-xs text-background/70">
+        <ScanLine className="h-3.5 w-3.5" />
+        {busy
+          ? "Reading the details…"
+          : "Nella reads the amount, account and bank. You review everything before paying."}
+      </p>
+      <form
+        className="flex items-end gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy) onSend(caption.trim());
+        }}
+      >
+        <input
+          value={caption}
+          onChange={(e) => setCaption(e.target.value.slice(0, 200))}
+          placeholder="Add a note, e.g. “pay this bill”"
+          aria-label="Add a note"
+          disabled={busy}
+          className="h-12 min-w-0 flex-1 rounded-full bg-background/15 px-4 text-base text-background placeholder:text-background/60 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <Button
+          type="submit"
+          size="none"
+          disabled={busy}
+          aria-label="Send photo to Nella"
+          className="h-12 w-12 shrink-0 rounded-full"
+        >
+          <ArrowUp className="h-5 w-5" />
+        </Button>
+      </form>
+    </div>
+  );
+}

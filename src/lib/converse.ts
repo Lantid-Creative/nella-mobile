@@ -1,0 +1,332 @@
+// The conversation engine's client (app v2, Dec 2026).
+//
+// Every typed message goes to POST /api/mobile/v1/converse. The server answers
+// with a short reply, cards to draw, chips to offer and — for money — an
+// intent with slots. The AI only proposes: a money intent is handed to the
+// app's own slot-filling, quote and approval flow (chat-payments.ts), never
+// executed from here. Voice and snap uploads, and the proactive inbox, live
+// here too. See docs/app-v2-contract.md.
+import { ApiError, apiRequest } from "./api";
+import {
+  knownCards,
+  type ConverseIntent,
+  type ConverseResult,
+  type InboxItem,
+  type IntentName,
+} from "./cards";
+
+export type Lang = "en" | "pcm";
+
+const BASE = "/api/mobile/v1";
+
+const INTENTS: readonly IntentName[] = [
+  "transfer",
+  "nella_transfer",
+  "airtime",
+  "data",
+  "bill",
+  "schedule",
+  "request_money",
+  "split",
+  "card_issue",
+  "card_fund",
+  "card_withdraw",
+  "card_reveal",
+  "savings_deposit",
+  "savings_withdraw",
+  "savings_lock",
+  "support",
+  "none",
+];
+
+/** Intents that move (or ask for) money: these run through the app's own payment flow. */
+export const MONEY_INTENTS = new Set<IntentName>([
+  "transfer",
+  "nella_transfer",
+  "airtime",
+  "data",
+  "bill",
+  "schedule",
+  "request_money",
+  "split",
+]);
+
+const strings = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string" && v.trim().length > 0).slice(0, 8)
+    : [];
+
+function readIntent(value: unknown): ConverseIntent | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const v = value as Partial<ConverseIntent>;
+  if (!INTENTS.includes(v.name as IntentName)) return undefined;
+  const slots: ConverseIntent["slots"] = {};
+  if (v.slots && typeof v.slots === "object") {
+    for (const [key, slot] of Object.entries(v.slots)) {
+      if (typeof slot === "string" || slot === null) slots[key] = slot;
+      else if (typeof slot === "number" && Number.isFinite(slot)) slots[key] = slot;
+    }
+  }
+  return {
+    name: v.name as IntentName,
+    slots,
+    missing: strings(v.missing),
+    confidence:
+      typeof v.confidence === "number" && Number.isFinite(v.confidence) ? v.confidence : 0,
+  };
+}
+
+/** Validate the server's answer: unknown cards are dropped, odd fields ignored. */
+export function readConverse(value: unknown): ConverseResult {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const intent = readIntent(v["intent"]);
+  return {
+    reply: typeof v["reply"] === "string" ? v["reply"] : "",
+    cards: knownCards(v["cards"]),
+    chips: strings(v["chips"]),
+    ...(intent ? { intent } : {}),
+  };
+}
+
+/** A money intent the app should take over, when the server is confident enough. */
+export function moneyIntent(result: ConverseResult): ConverseIntent | null {
+  const intent = result.intent;
+  if (!intent || !MONEY_INTENTS.has(intent.name)) return null;
+  return intent.confidence >= 0.5 ? intent : null;
+}
+
+/** True when the failure means "no answer from Nella" (offline, timeout, server down). */
+export function isOfflineError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.status === 0 || error.status >= 500;
+}
+
+export async function converse(
+  text: string,
+  options: { lang?: Lang; lastIntent?: string } = {},
+): Promise<ConverseResult> {
+  const body: Record<string, unknown> = { text: text.slice(0, 1000) };
+  if (options.lang) body["lang"] = options.lang;
+  if (options.lastIntent) body["context"] = { lastIntent: options.lastIntent };
+  const res = await apiRequest<unknown>(`${BASE}/converse`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    timeoutMs: 20_000,
+  });
+  return readConverse(res);
+}
+
+/** The most the server takes for a voice note or a photo. */
+export const MAX_UPLOAD_BYTES = 3.5 * 1024 * 1024;
+
+/** Voice note → transcript. The transcript is only ever a draft for the customer to send. */
+export async function transcribe(audio: Blob): Promise<string> {
+  if (audio.size > MAX_UPLOAD_BYTES)
+    throw new ApiError(413, "too_large", "That voice note is too long. Keep it under a minute.");
+  const type = (audio.type || "audio/webm").split(";")[0] || "audio/webm";
+  const res = await apiRequest<{ transcript?: unknown }>(`${BASE}/converse/voice`, {
+    method: "POST",
+    body: audio,
+    headers: { "content-type": type.startsWith("audio/") ? type : "audio/webm" },
+    timeoutMs: 30_000,
+  });
+  return typeof res.transcript === "string" ? res.transcript.trim() : "";
+}
+
+export type SnapFound = { amount?: number; accountNumber?: string; bank?: string };
+export type SnapResult = { text: string; found: SnapFound };
+
+export function readSnap(value: unknown): SnapResult {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const raw = (v["found"] && typeof v["found"] === "object" ? v["found"] : {}) as Record<
+    string,
+    unknown
+  >;
+  const found: SnapFound = {};
+  const amount = typeof raw["amount"] === "string" ? Number(raw["amount"]) : raw["amount"];
+  if (typeof amount === "number" && Number.isFinite(amount) && amount > 0) found.amount = amount;
+  const account =
+    typeof raw["accountNumber"] === "string" ? raw["accountNumber"].replace(/\D/g, "") : "";
+  if (/^\d{10}$/.test(account)) found.accountNumber = account;
+  if (typeof raw["bank"] === "string" && raw["bank"].trim())
+    found.bank = raw["bank"].trim().slice(0, 60);
+  return { text: typeof v["text"] === "string" ? v["text"] : "", found };
+}
+
+/** Photo of a bill or account details → what Nella could read from it. */
+export async function snap(image: Blob, caption = ""): Promise<SnapResult> {
+  if (image.size > MAX_UPLOAD_BYTES)
+    throw new ApiError(
+      413,
+      "too_large",
+      "That photo is too large. Try again a little further away.",
+    );
+  const type = ["image/jpeg", "image/png", "image/webp"].includes(image.type)
+    ? image.type
+    : "image/jpeg";
+  const query = caption.trim()
+    ? `?caption=${encodeURIComponent(caption.trim().slice(0, 200))}`
+    : "";
+  const res = await apiRequest<unknown>(`${BASE}/converse/snap${query}`, {
+    method: "POST",
+    body: image,
+    headers: { "content-type": type },
+    timeoutMs: 30_000,
+  });
+  return readSnap(res);
+}
+
+// ---------------------------------------------------------------------------
+// The inbox: every proactive message (credit alerts, payout results, support
+// replies, reminders, insights) is also written here, and pushed.
+
+export function readInbox(value: unknown): InboxItem[] {
+  const items =
+    (value && typeof value === "object" ? (value as { items?: unknown }).items : null) ?? [];
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((raw): InboxItem[] => {
+    if (!raw || typeof raw !== "object") return [];
+    const v = raw as Record<string, unknown>;
+    if (typeof v["id"] !== "string" || typeof v["at"] !== "string" || typeof v["text"] !== "string")
+      return [];
+    if (Number.isNaN(Date.parse(v["at"]))) return [];
+    const cards = knownCards(v["cards"]);
+    const chips = strings(v["chips"]);
+    return [
+      {
+        id: v["id"],
+        at: v["at"],
+        text: v["text"],
+        ...(cards.length ? { cards } : {}),
+        ...(chips.length ? { chips } : {}),
+      },
+    ];
+  });
+}
+
+export async function fetchInbox(since: string | null): Promise<InboxItem[]> {
+  const query = since ? `?since=${encodeURIComponent(since)}` : "";
+  return readInbox(await apiRequest<unknown>(`${BASE}/inbox${query}`));
+}
+
+const INBOX_KEY = (phone: string) => `nella.inbox.v1.${phone}`;
+/** How far back a fresh install looks, so the first open isn't a flood. */
+export const FIRST_LOOK_BACK_MS = 3 * 86_400_000;
+const SEEN_LIMIT = 200;
+
+type InboxCursor = { since: string; seen: string[] };
+
+export function readCursor(phone: string, now = Date.now()): InboxCursor {
+  try {
+    const raw = localStorage.getItem(INBOX_KEY(phone));
+    if (raw) {
+      const v = JSON.parse(raw) as Partial<InboxCursor>;
+      if (
+        typeof v.since === "string" &&
+        !Number.isNaN(Date.parse(v.since)) &&
+        Array.isArray(v.seen)
+      )
+        return { since: v.since, seen: v.seen.filter((s): s is string => typeof s === "string") };
+    }
+  } catch {
+    /* unreadable: start again */
+  }
+  return { since: new Date(now - FIRST_LOOK_BACK_MS).toISOString(), seen: [] };
+}
+
+function writeCursor(phone: string, cursor: InboxCursor): void {
+  try {
+    localStorage.setItem(INBOX_KEY(phone), JSON.stringify(cursor));
+  } catch {
+    /* the next poll asks again; duplicates are dropped by id in memory */
+  }
+}
+
+/** Forget the inbox position (sign-out). */
+export function clearInboxCursor(phone: string): void {
+  try {
+    localStorage.removeItem(INBOX_KEY(phone));
+  } catch {
+    /* nothing to do */
+  }
+}
+
+/**
+ * Items not shown before, oldest first, and the cursor moved past them. The
+ * newest `at` becomes the next `since`; ids already seen are dropped even if
+ * the server sends them again (a `since` boundary is inclusive on some
+ * servers).
+ */
+export function takeNew(
+  items: InboxItem[],
+  cursor: InboxCursor,
+  limit = 10,
+): { fresh: InboxItem[]; cursor: InboxCursor } {
+  const seen = new Set(cursor.seen);
+  const fresh = items
+    .filter((item) => !seen.has(item.id))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const newest = [...items].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+  const since =
+    newest && Date.parse(newest.at) > Date.parse(cursor.since) ? newest.at : cursor.since;
+  return {
+    fresh: fresh.slice(-limit),
+    cursor: { since, seen: [...cursor.seen, ...fresh.map((f) => f.id)].slice(-SEEN_LIMIT) },
+  };
+}
+
+/** Poll once: new items for this customer, and the stored cursor advanced. */
+export async function pollInbox(phone: string): Promise<InboxItem[]> {
+  const cursor = readCursor(phone);
+  const items = await fetchInbox(cursor.since);
+  const next = takeNew(items, cursor);
+  writeCursor(phone, next.cursor);
+  return next.fresh;
+}
+
+// ---------------------------------------------------------------------------
+// Language: English or Nigerian Pidgin. Kept on the phone for converse, and on
+// the server for WhatsApp and push copy.
+
+const LANG_KEY = (phone: string) => `nella.lang.v1.${phone}`;
+
+export function storedLang(phone: string | null | undefined): Lang {
+  if (!phone) return "en";
+  try {
+    return localStorage.getItem(LANG_KEY(phone)) === "pcm" ? "pcm" : "en";
+  } catch {
+    return "en";
+  }
+}
+
+export async function setLanguage(phone: string, lang: Lang): Promise<void> {
+  await apiRequest(`${BASE}/profile/language`, {
+    method: "PUT",
+    body: JSON.stringify({ lang }),
+  });
+  try {
+    localStorage.setItem(LANG_KEY(phone), lang);
+  } catch {
+    /* the server keeps it; this phone asks in English until it can save */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// A customer who just signed up in the app is greeted once on their first
+// chat. The sign-up flow leaves {name, at} in sessionStorage; read and delete.
+
+const WELCOME_KEY = "nella.signup.welcome.v1";
+
+export function takeSignupWelcome(now = Date.now()): { name: string } | null {
+  try {
+    const raw = sessionStorage.getItem(WELCOME_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(WELCOME_KEY);
+    const v = JSON.parse(raw) as { name?: unknown; at?: unknown };
+    const at = typeof v.at === "number" ? v.at : typeof v.at === "string" ? Date.parse(v.at) : now;
+    if (Number.isFinite(at) && now - at > 60 * 60_000) return null;
+    return { name: typeof v.name === "string" ? v.name.trim().slice(0, 60) : "" };
+  } catch {
+    return null;
+  }
+}
