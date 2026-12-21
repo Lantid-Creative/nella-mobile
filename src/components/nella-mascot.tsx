@@ -1,4 +1,5 @@
-import wave from "@/assets/nella-wave.png";
+// A 512px WebP (40 KB) for the app; nella-wave.png (1024px) stays the brand source for the scripts.
+import wave from "@/assets/nella-wave.webp";
 import { cn } from "@/lib/utils";
 
 export function NellaMascot({ className, small = false }: { className?: string; small?: boolean }) {
