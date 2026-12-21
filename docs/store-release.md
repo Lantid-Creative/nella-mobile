@@ -52,15 +52,16 @@ documents above; they deliberately do not restate them.
 |                            |                                                                                                                   |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Bundle ID / Application ID | `creative.lantid.nella` (never change it after the first submission)                                              |
-| Version                    | `1.0.0`; iOS build number comes from the CI run number, Android `versionCode` is overridable with `-PversionCode` |
+| Version                    | `1.0.1` (`appVersion` in `store.config.json`); iOS build number comes from the CI run number. Android `versionCode`/`versionName` live in the committed `android/version.properties` (now `4` / `1.0.1`; Play's live release is `3`) — bump `versionCode` for **every** upload; Gradle refuses a code ≤ 3 |
 | Platforms                  | iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 15+, Android 7.0+ (minSdk 24), target SDK 36                      |
 | Icons and splash           | generated from the Nella mascot — `bun run assets:brand`                                                          |
 | Screenshots                | 6.9" + 6.5" iPhone and 1080×1920 Android, captured from the running app — `bun run screenshots`                   |
 | Play graphics              | 1024×500 feature graphic and 512×512 icon — also `bun run screenshots`                                            |
 | Listing text               | in `fastlane/metadata/`, within every store character limit                                                       |
-| Privacy manifest           | `ios/App/App/PrivacyInfo.xcprivacy` — name, phone, user id, financial info, sensitive identity info; no tracking    |
+| Privacy manifest           | `ios/App/App/PrivacyInfo.xcprivacy` — name, phone, user id, device id, financial info, sensitive identity info; no tracking |
 | Export compliance          | `ITSAppUsesNonExemptEncryption = false` in `Info.plist`                                                           |
-| Camera / microphone        | usage strings on iOS, permissions on Android                                                                      |
+| Camera / microphone        | **not requested** — photo payments and voice notes are switched off (`src/lib/features.ts`) until the server can read them |
+| Face ID / biometrics       | `NSFaceIDUsageDescription` on iOS; Android's biometric permission comes with the app-lock plugin                  |
 | Upload uploads             | `fastlane/Fastfile` lanes for both stores, called by `.github/workflows/store.yml`                                |
 
 The build machine here has no Xcode, no Java and no Android SDK, so **the native
@@ -90,10 +91,11 @@ The account is connected: the API key is in `APP_STORE_CONNECT_KEY_ID`,
 | Team ID      | `B9SBM56TX4`                                            |
 | API key      | `4STQXVTD84`, App Manager — already in GitHub secrets   |
 | Bundle ID    | `creative.lantid.nella` — registered, seed `B9SBM56TX4` |
-| App record   | **does not exist yet** — this is the one step left      |
+| App record   | exists — Apple id `6836022324`                          |
 | Name `Nella` | free on the App Store (checked US, NG, GB storefronts)  |
 
-**The remaining step, and the only one:**
+The app record already exists (Apple id `6836022324`). For reference, it was
+created like this — do not create a second one:
 
 1. <https://appstoreconnect.apple.com> → **My Apps → + → New App**
    - Platform **iOS**, name **Nella**, primary language **English (U.S.)**
@@ -115,10 +117,10 @@ other field on the version page is in [§2b](#2b-every-field-only-the-console-ca
    account with the **Release manager** role, then create and download a JSON
    key. Grant that service account access to the Nella app in
    **Users and permissions**.
-4. The upload key already exists on this machine at `~/.nella-keys/` (see
-   `passwords.txt` there) and its four GitHub secrets are already set. **Back
-   that folder up somewhere offline** — after the first upload it is the only
-   key Play will accept for updates. If you ever rebuild it:
+4. The upload key already exists (where it and its passwords are kept: see the
+   private ops vault) and its four GitHub secrets are already set. **Keep an
+   offline backup** — it is the only upload key Play accepts until an upload
+   key reset. If you ever rebuild it:
 
    ```sh
    openssl req -x509 -newkey rsa:2048 -nodes -days 10000 \
@@ -150,7 +152,7 @@ answered. Every answer below is correct for **this** build — copy them as-is.
 | Content rights | Does not contain third-party content                                         |
 | Encryption     | Already declared in the build; nothing to answer here                        |
 | Review notes   | Use the text in [§5](#app-review-notes-paste-this-into-the-review-notes-box) |
-| Demo account   | Not needed — "Get started" has no sign-in                                    |
+| Demo account   | Required — sign-in is phone number + PIN; give the live review test account in App Review Information |
 
 **App Privacy** is the one that gets submissions rejected when it is skipped or
 when it disagrees with the build. Answer _yes, we collect data_, **linked to the
@@ -163,6 +165,7 @@ user's identity**, **not used for tracking**, for **App Functionality** only:
 | User ID            | Yes       | Yes    | No       | App Functionality |
 | Financial Info     | Yes       | Yes    | No       | App Functionality |
 | Sensitive Info     | Yes       | Yes    | No       | App Functionality |
+| Device ID          | Yes       | Yes    | No       | App Functionality |
 
 This matches `ios/App/App/PrivacyInfo.xcprivacy` and the policy at
 `https://usenella.com/privacy-policy`. Payments are made to a bank account the
@@ -186,8 +189,8 @@ Everything under **Policy → App content** has to be green before Production:
 | Government app              | No                                                                                                             |
 | Financial features          | **Money transfer + digital wallet**, operated with a licensed partner (VFD Microfinance Bank)                    |
 | Health                      | No                                                                                                             |
-| Photo and video permissions | Camera is used only for bill capture started by the user; nothing is uploaded                                  |
-| Microphone permissions      | Used only while the user holds to record a voice note                                                          |
+| Photo and video permissions | Not requested — the app asks for no camera, photo or media permission                                          |
+| Microphone permissions      | Not requested                                                                                                  |
 
 Play's **Data safety** form must list, for each data type: collected, shared,
 encrypted in transit, and whether it is required. The honest answer for this
@@ -201,6 +204,7 @@ build:
 | Financial info              | Yes       | Yes    | App functionality                     |
 | Government ID / other info   | Yes       | Yes    | Account management, fraud prevention  |
 | App activity (in-app history) | Yes     | No     | App functionality                     |
+| Device or other IDs         | Yes       | No     | App functionality, security (the per-install device id binds the session; the server stores it with the user agent) |
 
 "Shared" means it reaches VFD Microfinance Bank (the account provider and the
 payment rail), the biller/network being paid, and identity-verification and
@@ -304,9 +308,9 @@ uploaded by hand. The toolchain is already installed there:
 - **Android SDK** at `/opt/android-sdk` (`platforms;android-36`,
   `build-tools;36.0.0`, `platform-tools`).
 - The repo clones over the `github-nella-mobile` SSH alias (deploy key).
-- The upload keystore lives at `/root/nella-upload.p12` (mode 600). The
-  `android/keystore.properties` file is written at build time and never
-  committed.
+- The upload keystore's location on the build server is in the private ops
+  vault. The `android/keystore.properties` file is written at build time and
+  never committed.
 
 ```sh
 export ANDROID_HOME=/opt/android-sdk JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
@@ -316,8 +320,12 @@ cd /root/nella-mobile-build
 bun install --frozen-lockfile
 node scripts/build-app.mjs
 ./node_modules/.bin/cap sync android
-# android/keystore.properties: storeFile/root/nella-upload.p12, keyAlias nella,
-# PKCS12, with the passwords from ~/.nella-keys/passwords.txt
+# android/keystore.properties: storeFile=<keystore path>, keyAlias nella,
+# PKCS12, with the passwords from the private ops vault
+# versionCode/versionName come from android/version.properties — bump
+# versionCode (it must be above every earlier upload; Play has 3 live) and
+# commit that before building. Gradle stops on a code <= 3.
+grep -E '^version(Code|Name)=' android/version.properties
 cd android && ./gradlew --no-daemon bundleRelease
 # → android/app/build/outputs/bundle/release/app-release.aab
 ```
@@ -430,7 +438,8 @@ that no longer exists.
 | `store.config.json still holds the placeholder siteUrl`   | Fill in §0.                                                                                                                                                                                                                             |
 | iOS: `No profiles for 'creative.lantid.nella' were found` | `APPLE_TEAM_ID` is wrong or the App ID is not registered.                                                                                                                                                                               |
 | iOS: authentication error                                 | The `.p8` in `APP_STORE_CONNECT_KEY_CONTENT` must be the raw file contents, and the key needs App Manager.                                                                                                                              |
-| Android: `Version code 1 has already been used`           | Bump: `./gradlew bundleRelease -PversionCode=2`.                                                                                                                                                                                        |
+| Android: `Version code N has already been used`           | Bump `versionCode` in `android/version.properties`, commit, rebuild. (`-PversionCode=…` or the workflow's `android_version_code` input override it for one run.)                                                                         |
+| Android: `versionCode must be greater than 3`             | `android/version.properties` was not bumped above Play's live release.                                                                                                                                                                  |
 | Android: `Package not found`                              | The app record does not exist yet, or the service account was not granted access to it.                                                                                                                                                 |
 | Play rejects the listing                                  | The content rating or data safety declaration is still empty.                                                                                                                                                                           |
 | Play: `The caller does not have permission`               | The service account was not granted access to the app in **Users and permissions**, or lacks the Release manager role.                                                                                                                  |
@@ -462,7 +471,7 @@ expired) and a deny-by-default gate keeps them closed — `src/lib/mobile-gate.t
 
 Still open, and worth doing before the app is promoted:
 
-- [ ] **Secure storage.** Move the session out of `localStorage` into the iOS
+- [x] **Secure storage.** (1.0.1) Move the session out of `localStorage` into the iOS
       keychain / Android encrypted storage.
 - [ ] **Push notifications.** `@capacitor/push-notifications`, APNs, FCM and a
       device-token registry on the server.
@@ -474,7 +483,8 @@ Still open, and worth doing before the app is promoted:
 ## 8. Known gaps in this release
 
 - No push notifications, no offline caching and no deep links.
-- The session lives in web storage, not the platform keychain (see §7).
+- From 1.0.1 the session lives in the iOS Keychain / Android Keystore; the
+  browser build still uses web storage.
 - Play's content rating and data safety are console-only, so the first Android
   release lands as a draft.
 - The privacy manifest, both privacy labels and the policy text describe the

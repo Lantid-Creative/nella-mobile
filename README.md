@@ -6,10 +6,12 @@ web app and the native shells that publish it to the **App Store** and **Google 
 - **Web app** — TanStack Start (React 19), mobile-first, built with [Lovable](https://lovable.dev).
 - **iOS / Android** — [Capacitor](https://capacitorjs.com) native shells that wrap the same web app.
 
-> The current build is a **demo**: the account, the chat and the payment
-> previews live on the device. No real money moves. See
-> [docs/store-release.md](docs/store-release.md) for what changes before the
-> live release.
+> This is the **live** Nella app (Google Play, `creative.lantid.nella`). It
+> signs in to real Nella accounts and moves **real money** through
+> `https://usenella.com/api/mobile/v1`: quotes, fees and execution are
+> server-owned, and every payment is approved with the customer's PIN. Treat
+> every change to the payment, session or storage code as a change to a
+> banking app. See [docs/store-release.md](docs/store-release.md) for releases.
 
 ## Development
 

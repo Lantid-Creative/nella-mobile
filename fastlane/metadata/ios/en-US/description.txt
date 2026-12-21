@@ -9,7 +9,7 @@ WHAT YOU CAN DO
 • Check your balance and open a receipt for any payment
 • Keep a list of the people you have paid, with their account details
 • Approve payments with your PIN in a private sheet, never in the chat
-• Reply, react, and send a voice note or a photo in the conversation itself
+• Reply to and react to messages in the conversation itself
 • Switch between light, dark or your phone's setting
 
 HOW IT WORKS

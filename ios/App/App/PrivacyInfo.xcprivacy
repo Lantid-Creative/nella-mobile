@@ -12,10 +12,11 @@
 	  Nothing is used for tracking and nothing is used for advertising, so
 	  NSPrivacyTracking is false and NSPrivacyTrackingDomains is empty.
 
-	  The chat transcript, the session token and the device id live in the web
-	  view's local storage; the voice note and camera capture stay on the device
-	  unless the customer chooses to send them, and this release does not upload
-	  either.
+	  The session tokens and the per-install device id live in the Keychain;
+	  the device id is sent to the server, which binds the session to it and
+	  stores it with the user agent (declared below as DeviceID). The chat
+	  transcript (plain conversation only) stays in the web view's storage on
+	  this device. This release uses no camera and no microphone.
 	-->
 	<key>NSPrivacyTracking</key>
 	<false/>
@@ -51,6 +52,19 @@
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeUserID</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<!-- The per-install device id the session is bound to. -->
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeDeviceID</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<true/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>

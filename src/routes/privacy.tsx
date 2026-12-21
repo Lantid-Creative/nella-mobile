@@ -67,12 +67,15 @@ function PrivacyPage() {
           </li>
           <li>
             <strong className="text-foreground">Technical information.</strong> Your device type,
-            app version, IP address and the times you sign in, so we can keep the service secure and
-            diagnose faults. The app does not use advertising identifiers.
+            app version, IP address, a random per-install device id that your sign-in is bound to,
+            and the times you sign in, so we can keep the service secure and diagnose faults. The
+            app does not use advertising identifiers, and it does not use your camera or microphone.
           </li>
           <li>
-            <strong className="text-foreground">Media you choose to send.</strong> A photo or voice
-            note is only captured when you tap the camera or hold the microphone.
+            <strong className="text-foreground">On this phone.</strong> Your sign-in is kept in the
+            phone’s secure storage (Keychain or Keystore). The chat keeps only the plain conversation
+            on the phone — balances, receipts and full account numbers are not saved — and logging
+            out removes it.
           </li>
         </ul>
       </section>
