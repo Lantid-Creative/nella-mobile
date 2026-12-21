@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
 import { currentUser, initSession, signIn, takeSignedOutReason, ApiError } from "@/lib/api";
-import { formatPhone, loginPinReady, normalizePhone } from "@/lib/mobile-ux";
+import { formatPhone, loginPinReady, normalizePhone, signInError } from "@/lib/mobile-ux";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
 import nellaLogo from "@/assets/nella-nav-logo.png";
@@ -37,6 +37,8 @@ function AuthPage() {
   const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Set when the account has no PIN yet: the fix is on WhatsApp, so link it.
+  const [needsWhatsAppPin, setNeedsWhatsAppPin] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,6 +60,7 @@ function AuthPage() {
   const login = async (value: string) => {
     if (busy) return;
     setError("");
+    setNeedsWhatsAppPin(false);
     setBusy(true);
     try {
       const normalized = normalizePhone(phone);
@@ -69,11 +72,8 @@ function AuthPage() {
       navigate({ to: "/chat", replace: true });
     } catch (err) {
       setPin("");
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Couldn’t reach Nella. Check your connection and try again.",
-      );
+      setError(signInError(err));
+      setNeedsWhatsAppPin(err instanceof ApiError && err.code === "no_pin");
     } finally {
       setBusy(false);
     }
@@ -119,8 +119,8 @@ function AuthPage() {
             />
           </span>
         </header>
-        <div className="step-enter flex flex-1 flex-col justify-center py-5">
-          <div className="mb-5 flex items-center gap-3">
+        <div className="step-enter flex flex-1 flex-col justify-center-safe py-5">
+          <div className="mb-5 flex items-center gap-3 [@media(max-height:700px)]:hidden">
             <NellaMascot className="h-24 w-24" />
             <span className="rounded-xl rounded-bl-none bg-secondary px-4 py-2 text-sm font-semibold text-primary">
               Good to see you 👋
@@ -205,6 +205,17 @@ function AuthPage() {
               >
                 {error}
               </p>
+            )}
+            {needsWhatsAppPin && (
+              <Button variant="outline" className="h-12 w-full rounded-xl" asChild>
+                <a
+                  href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I need to set my PIN.")}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Set my PIN on WhatsApp
+                </a>
+              </Button>
             )}
             <Button
               type="submit"

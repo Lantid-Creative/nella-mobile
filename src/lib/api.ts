@@ -564,6 +564,35 @@ export async function receipt(reference: string): Promise<ReceiptPreview> {
   return res.receipt;
 }
 
+// ---------------------------------------------------------------------------
+// Banks and account safety
+
+export interface Bank {
+  code: string;
+  name: string;
+}
+
+let bankList: Promise<Bank[]> | null = null;
+
+/** Every bank VFD can send to — the same list chat uses. Cached for the session. */
+export function banks(): Promise<Bank[]> {
+  bankList ??= authed<{ ok: true; banks: Bank[] }>("/api/mobile/v1/banks")
+    .then((res) => (Array.isArray(res.banks) ? res.banks : []))
+    .catch((error: unknown) => {
+      bankList = null;
+      throw error;
+    });
+  return bankList;
+}
+
+/** The customer's emergency stop. Only support can unfreeze. */
+export async function freezeAccount(): Promise<{ status: string; message: string }> {
+  return authed("/api/mobile/v1/account/freeze", {
+    method: "POST",
+    body: JSON.stringify({ confirm: true }),
+  });
+}
+
 /** Resolves once every queued write to the device store has finished. */
 export async function storageSettled(): Promise<void> {
   await writes;
@@ -577,4 +606,5 @@ export function __resetForTests(): void {
   refreshing = null;
   signedOutReason = null;
   writes = Promise.resolve();
+  bankList = null;
 }

@@ -5,6 +5,7 @@
 // non-money turns — and parses complete one-line payment requests so the
 // customer can say "send ₦5,000 to 0123456789 GTBank" in one go.
 import type { ChatMsg } from "./chat-store";
+import { FEATURES } from "./features";
 
 const BANKS = [
   "GTBank",
@@ -79,13 +80,15 @@ export function offlineReply(text: string): Omit<ChatMsg, "id" | "at" | "role">[
     ];
   }
 
-  if (/send|transfer|pay\b|sent/.test(t) || account) {
+  if (/send|transfer|pay\b/.test(t) || account) {
     const amount = parseAmount(text.replace(account ?? "", ""));
     const bank = BANKS.find((b) => t.includes(b.toLowerCase()));
     if (!amount || !account || !bank)
       return [
         {
-          text: 'Who should I send to? Type it like "₦5,000 to 0123456789 GTBank". You can also use + to attach a photo, but I can’t read payment details from photos yet.',
+          text: FEATURES.photoPayments
+            ? 'Who should I send to? Type it like "₦5,000 to 0123456789 GTBank". You can also use + to attach a photo, but I can’t read payment details from photos yet.'
+            : 'Who should I send to? Type it like "₦5,000 to 0123456789 GTBank".',
         },
       ];
     return [
@@ -106,7 +109,12 @@ export function offlineReply(text: string): Omit<ChatMsg, "id" | "at" | "role">[
     ];
   }
 
-  if (/^(hi|hello|hey|good (morning|afternoon|evening))/.test(t))
+  if (
+    /^(hi|hello|hey|good (morning|afternoon|evening)|how far|how body|howdy|sup\b)/.test(t) ||
+    /\b(wetin|what) (i|you|can i|can you) (fit )?(do|help)|what can (you|i) do|how (do|does) (this|it|nella) work/.test(
+      t,
+    )
+  )
     return [
       {
         text: "Hi! I'm Nella. I can help with transfers, airtime, data, bills and balance questions. What would you like to do?",

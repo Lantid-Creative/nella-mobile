@@ -20,7 +20,7 @@ type Turn = {
   preview?: ReceiptPreview;
   choices?: string[];
 };
-const banks = [
+export const TRANSFER_BANKS = [
   "GTBank",
   "Access Bank",
   "Zenith Bank",
@@ -39,7 +39,7 @@ const banks = [
   "FCMB",
 ];
 const providers: Record<MoneyService, string[]> = {
-  transfer: banks,
+  transfer: TRANSFER_BANKS,
   airtime: ["MTN", "Airtel", "Glo", "9mobile"],
   data: ["MTN", "Airtel", "Glo", "9mobile"],
   electricity: ["Ikeja Electric", "Eko Electric", "Abuja Electric", "Ibadan Electric"],
@@ -110,7 +110,7 @@ function choices(state: PaymentConversation): string[] {
       );
   }
   if (state.field === "narration") return ["Rent", "Family", "Skip"];
-  if (state.field === "review") return ["Approve payment", "Edit details", "Cancel"];
+  if (state.field === "review") return ["Approve payment", "Edit details"];
   return [];
 }
 function next(draft: PaymentDraft, sender: string, narrationDone = false): Turn {
@@ -130,7 +130,7 @@ function next(draft: PaymentDraft, sender: string, narrationDone = false): Turn 
   if (error) return { state: { draft, field: "amount" }, text: `${error} How much in naira?` };
   return {
     state,
-    text: "Here are your details. Nothing has been paid. The recipient and any fees still need verification. You can change the details here in chat. Never send your banking PIN.",
+    text: "Check the details. Nothing has been paid yet — I'll get the fee from the bank before you enter your PIN.",
     preview: paymentPreview(draft, sender),
     choices: choices(state),
   };
@@ -180,7 +180,7 @@ export function answerPayment(
   if (/^(cancel|stop|never mind)$/i.test(text))
     return { state: null, text: "Cancelled. No payment was submitted." };
   const edit = text.match(
-    /^(?:edit|change)\s+(amount|bank|provider|account|phone|meter|smartcard|number|plan|package|narration)(?:\s+(?:to\s+)?(.+))?$/i,
+    /^(?:edit|change)\s+(amount|bank|provider|network|biller|account|phone|meter|smartcard|number|plan|package|narration)(?:\s+(?:to\s+)?(.+))?$/i,
   );
   if (/^edit details$/i.test(text))
     return {
@@ -188,7 +188,11 @@ export function answerPayment(
       text: "What would you like to change?",
       choices: [
         "Change amount",
-        "Change provider",
+        state.draft.service === "transfer"
+          ? "Change bank"
+          : state.draft.service === "airtime" || state.draft.service === "data"
+            ? "Change network"
+            : "Change biller",
         "Change number",
         ...(state.draft.service === "transfer"
           ? ["Change narration"]
@@ -200,7 +204,7 @@ export function answerPayment(
   if (edit?.[1]) {
     const key = edit[1].toLowerCase();
     const field: PaymentField =
-      key === "bank" || key === "provider"
+      key === "bank" || key === "provider" || key === "network" || key === "biller"
         ? "provider"
         : ["account", "phone", "meter", "smartcard", "number"].includes(key)
           ? "destination"

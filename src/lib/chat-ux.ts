@@ -40,6 +40,25 @@ const STEP_LABEL: Record<PaymentField | "review", string> = {
   review: "Review",
 };
 
+/** Plain words for the tracker: "Bank" or "Network", never "Provider". */
+function stepLabel(key: PaymentField | "review", service: PaymentConversation["draft"]["service"]) {
+  if (key === "provider")
+    return service === "transfer"
+      ? "Bank"
+      : service === "airtime" || service === "data"
+        ? "Network"
+        : "Biller";
+  if (key === "destination")
+    return service === "transfer"
+      ? "Account number"
+      : service === "electricity"
+        ? "Meter number"
+        : service === "cable"
+          ? "Smartcard number"
+          : "Phone number";
+  return STEP_LABEL[key];
+}
+
 /** Ordered tracker steps for the active chat payment. */
 export function paymentSteps(state: PaymentConversation) {
   const d = state.draft;
@@ -54,7 +73,7 @@ export function paymentSteps(state: PaymentConversation) {
   const current = keys.indexOf(state.field);
   return keys.map((key, i) => ({
     key,
-    label: STEP_LABEL[key],
+    label: stepLabel(key, d.service),
     done: i < current,
     current: i === current,
   }));

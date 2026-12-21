@@ -1,3 +1,4 @@
+import { ApiError } from "./api";
 export function formatPhone(raw: string) {
   let value = raw.replace(/\D/g, "").slice(0, 14);
   if (value.startsWith("234")) value = value.slice(3);
@@ -24,4 +25,15 @@ export function normalizePhone(raw: string): string | null {
   if (/^[789][01]\d{8}$/.test(digits)) return `0${digits}`;
   if (/^0[789][01]\d{8}$/.test(digits)) return digits;
   return null;
+}
+
+/** What a failed sign-in says: the server's words, plus what to do next. */
+export function signInError(err: unknown): string {
+  if (!(err instanceof ApiError))
+    return "Couldn’t reach Nella. Check your connection and try again.";
+  if (err.code === "invalid_credentials")
+    return "Wrong phone number or PIN. A few more wrong tries lock sign-in for 30 minutes — tap Forgot PIN if you’re not sure.";
+  if (err.code === "no_pin")
+    return "This account has no PIN yet. Set one in your WhatsApp chat with Nella, then log in here.";
+  return err.message;
 }

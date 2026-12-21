@@ -25,7 +25,7 @@ export const SERVICE_LABELS: Record<MoneyService, string> = {
 /** Presentation-only intents. Existing detailed payment parsing remains unchanged. */
 export function panelForMessage(raw: string): AppPanel | null {
   const text = raw.trim().toLowerCase();
-  if (/\b(refund|dispute|complaint)\b/.test(text)) return "support";
+  if (/\b(refund|dispute|complaint)\b|^report a problem$/.test(text)) return "support";
   if (
     /\b(forgot|reset|change)\s+(?:my\s+|payment\s+)?pin\b|\b(recover|freeze|unblock)\s+(?:my\s+)?account\b/.test(
       text,
@@ -60,7 +60,20 @@ export type PaymentDraft = {
   plan: string;
   /** The plan was picked from the provider's list and its price is the amount. */
   planFixed?: boolean | undefined;
+  /** The bank's name for the account, once checked (transfers only). */
+  recipientName?: string | undefined;
+  /** The account and bank that name belongs to: "0123456789|GTBank". */
+  recipientKey?: string | undefined;
 };
+
+/** Which account and bank a checked name belongs to. */
+export const recipientKeyOf = (draft: Pick<PaymentDraft, "destination" | "provider">) =>
+  `${draft.destination}|${draft.provider.trim().toLowerCase()}`;
+
+/** The checked name, only while it still belongs to the account and bank in the draft. */
+export const verifiedRecipient = (draft: PaymentDraft): string | null =>
+  draft.recipientName && draft.recipientKey === recipientKeyOf(draft) ? draft.recipientName : null;
+
 export function validatePaymentDraft(draft: PaymentDraft): string | null {
   const amount = Number(draft.amount);
   if (!Number.isFinite(amount) || amount <= 0) return "Enter an amount greater than zero.";
@@ -106,7 +119,14 @@ export function paymentPreview(draft: PaymentDraft, sender: string): ReceiptPrev
       [draft.service === "transfer" ? "Bank" : "Provider", draft.provider],
       ...(draft.plan ? [["Plan / package", draft.plan] as [string, string]] : []),
       ...(draft.narration ? [["Narration", draft.narration] as [string, string]] : []),
-      ["Recipient name", "Awaiting provider verification"],
+      ...(draft.service === "transfer"
+        ? [
+            ["Account name", verifiedRecipient(draft) ?? "Checking with the bank…"] as [
+              string,
+              string,
+            ],
+          ]
+        : []),
       ["Fee", "Awaiting provider quote"],
       ["Reference", "Not issued"],
       ["Session ID", "Not issued"],

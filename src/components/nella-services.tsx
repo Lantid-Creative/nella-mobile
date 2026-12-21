@@ -12,6 +12,7 @@ import {
   Pencil,
   ReceiptText,
   ScanFace,
+  Share2,
   ShieldCheck,
   Trash2,
   Wallet,
@@ -25,7 +26,7 @@ import {
   verifyDeviceOwner,
   type LockSupport,
 } from "@/lib/app-lock";
-import { isNativeShell } from "@/lib/native";
+import { APP_RESUME_EVENT, isNativeShell } from "@/lib/native";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { NellaMascot } from "@/components/nella-mascot";
@@ -34,6 +35,7 @@ import {
   ApiError,
   balance as fetchBalance,
   beneficiaries as fetchBeneficiaries,
+  freezeAccount,
   history as fetchHistory,
   receipt as fetchReceipt,
   removeBeneficiary,
@@ -116,7 +118,7 @@ export function NellaServices({
             <DialogTitle className="break-words text-base leading-snug">
               {panel ? TITLES[panel] : "Nella"}
             </DialogTitle>
-            <DialogDescription className="mt-1 text-xs">
+            <DialogDescription className="sr-only">
               Banking services by VFD Microfinance Bank
             </DialogDescription>
           </div>
@@ -219,7 +221,15 @@ function PanelBody({
       </div>
     );
   if (panel === "account") return <AccountPanel user={user} onChange={onChange} />;
-  if (panel === "activity") return <ActivityPanel />;
+  if (panel === "activity")
+    return (
+      <ActivityPanel
+        onReport={(ref) => {
+          setSupport((previous) => ({ ...previous, category: "Transfer issue", reference: ref }));
+          onChange("support");
+        }}
+      />
+    );
   if (panel === "beneficiaries") return <BeneficiariesPanel onChange={onChange} />;
   if (panel === "notifications")
     return (
@@ -277,13 +287,13 @@ function PanelBody({
             <Action key={label} label={label} onClick={() => setSecurityStep(label)} />
           ))}
         </div>
-        {securityStep && (
+        {securityStep === "Freeze my account" && <FreezeAccount user={user} />}
+        {securityStep && securityStep !== "Freeze my account" && (
           <div role="status" className="border-t border-border pt-4">
             <h3 className="font-bold">{securityStep}</h3>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-              {securityStep === "Freeze my account"
-                ? "Freezing an account is done by our support team so nothing moves while it is locked. Message us and we will freeze it for you."
-                : "PIN changes are done with our support team after we verify it is you. Message us on WhatsApp and we will take you through it."}
+              PIN changes are done with our support team after we verify it is you. Message us on
+              WhatsApp and we will take you through it.
             </p>
             <Button className="mt-3 h-11" asChild>
               <a
@@ -327,6 +337,7 @@ function PanelBody({
             ))}
           </select>
         </label>
+        <RecentPaymentPicker reference={reference} onPick={setReference} />
         <label className="block text-sm font-semibold">
           Transaction reference{" "}
           <span className="font-normal text-muted-foreground">(optional)</span>
@@ -465,6 +476,24 @@ function AccountPanel({
     }
   };
 
+  const details = [
+    `Account name: ${user.fullName ?? ""}`,
+    `Bank: ${user.bankName}`,
+    `Account number: ${user.accountNumber ?? ""}`,
+  ].join("\n");
+  const share = async () => {
+    // The system share sheet where there is one; otherwise copy all three lines.
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ text: details });
+        return;
+      } catch (e: unknown) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+      }
+    }
+    await copy("all", details);
+  };
+
   return (
     <div className="space-y-5">
       <div className="border-b border-border py-4">
@@ -488,7 +517,7 @@ function AccountPanel({
             <dt className="shrink-0 text-muted-foreground">{key}</dt>
             <dd className="flex min-w-0 items-center gap-1 text-right font-semibold">
               <span className="min-w-0 break-all">{value}</span>
-              {key !== "Bank" && value !== "—" && (
+              {key === "Account number" && value !== "—" && (
                 <Button
                   variant="ghost"
                   size="icon"
@@ -503,6 +532,12 @@ function AccountPanel({
           </div>
         ))}
       </dl>
+      {user.accountNumber && (
+        <Button variant="outline" className="h-12 w-full" onClick={() => void share()}>
+          <Share2 />
+          {copied === "all" ? "Copied — paste it anywhere" : "Share account details"}
+        </Button>
+      )}
       <Info
         title="Fund with a bank transfer"
         text="Send money to your account number above from any Nigerian bank. It lands in this Nella wallet and can be spent in chat."
@@ -515,8 +550,9 @@ function AccountPanel({
   );
 }
 
-function ActivityPanel() {
+function ActivityPanel({ onReport }: { onReport: (reference: string) => void }) {
   const [rows, setRows] = useState<Transaction[] | null>(null);
+  const topRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<ApiReceipt | null>(null);
   const [receiptError, setReceiptError] = useState("");
@@ -536,11 +572,17 @@ function ActivityPanel() {
     };
   }, []);
 
+  const reportFrom = (shown: ApiReceipt) => {
+    const reference = shown.rows.find(([key]) => key === "Reference")?.[1] ?? "";
+    onReport(reference);
+  };
+
   const open = async (reference: string) => {
     setLoadingRef(reference);
     setReceiptError("");
     try {
       setReceipt(await fetchReceipt(reference));
+      requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: "start" }));
     } catch (e: unknown) {
       setReceiptError(errorText(e, "That receipt could not be loaded."));
     } finally {
@@ -560,8 +602,39 @@ function ActivityPanel() {
       />
     );
 
+  if (receipt)
+    return (
+      <div ref={topRef} className="space-y-4">
+        <Button
+          variant="ghost"
+          className="h-11 px-0 text-sm font-semibold"
+          onClick={() => setReceipt(null)}
+        >
+          <ArrowLeft />
+          All activity
+        </Button>
+        <div className="rounded-xl border border-border bg-card p-4">
+          <p className="text-xs font-bold text-muted-foreground">RECEIPT</p>
+          <p className="mt-1 break-words text-sm font-semibold">{receipt.title}</p>
+          <p className="mt-1 text-2xl font-extrabold tabular-nums">{naira(receipt.amount)}</p>
+          <dl className="mt-4 space-y-2.5 text-sm">
+            {receipt.rows.map(([key, value]) => (
+              <div key={key} className="flex justify-between gap-3">
+                <dt className="shrink-0 text-muted-foreground">{key}</dt>
+                <dd className="min-w-0 break-all text-right font-semibold">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        <Button variant="outline" className="h-12 w-full" onClick={() => void reportFrom(receipt)}>
+          <CircleHelp />
+          Report a problem with this payment
+        </Button>
+      </div>
+    );
+
   return (
-    <div className="space-y-4">
+    <div ref={topRef} className="space-y-4">
       {receiptError && <p className="text-sm text-destructive">{receiptError}</p>}
       <div className="divide-y divide-border">
         {rows.map((t) => (
@@ -569,7 +642,7 @@ function ActivityPanel() {
             key={t.id}
             variant="plain"
             size="none"
-            className="flex w-full items-center justify-between gap-3 py-3 text-left"
+            className="flex w-full items-center justify-between gap-3 rounded-none py-3 text-left"
             onClick={() => void open(t.reference)}
           >
             <span className="min-w-0">
@@ -597,34 +670,6 @@ function ActivityPanel() {
           </Button>
         ))}
       </div>
-      {receipt && (
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-muted-foreground">RECEIPT</p>
-              <p className="mt-1 break-words text-sm font-semibold">{receipt.title}</p>
-              <p className="mt-1 text-xl font-extrabold tabular-nums">{naira(receipt.amount)}</p>
-            </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9 shrink-0"
-              aria-label="Close receipt"
-              onClick={() => setReceipt(null)}
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-          <dl className="mt-3 space-y-2 text-xs">
-            {receipt.rows.map(([key, value]) => (
-              <div key={key} className="flex justify-between gap-3">
-                <dt className="shrink-0 text-muted-foreground">{key}</dt>
-                <dd className="min-w-0 break-all text-right font-semibold">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
     </div>
   );
 }
@@ -774,6 +819,129 @@ function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => voi
   );
 }
 
+/** The emergency stop: lost phone, SIM swap, a payment you did not make. */
+function FreezeAccount({ user }: { user: PublicUser }) {
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(
+    user.status === "FROZEN"
+      ? "Your account is frozen, so no money can leave it. Only our support team can unfreeze it, after checking it is you."
+      : "",
+  );
+  const [error, setError] = useState("");
+  const freeze = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await freezeAccount();
+      setDone(result.message);
+      // The chat re-reads the account so its banner and payments follow.
+      window.dispatchEvent(new Event(APP_RESUME_EVENT));
+    } catch (e: unknown) {
+      setError(errorText(e, "Your account could not be frozen. Message support right away."));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div role="status" className="space-y-3 border-t border-border pt-4">
+      <h3 className="font-bold">Freeze my account</h3>
+      {done ? (
+        <p className="text-sm leading-relaxed text-foreground">{done}</p>
+      ) : (
+        <>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Lost your phone, or see a payment you did not make? Freezing stops all money leaving
+            your account straight away. Money can still come in. To unfreeze, contact support.
+          </p>
+          <Button
+            variant="destructive"
+            className="h-12 w-full"
+            disabled={busy}
+            onClick={() => void freeze()}
+          >
+            <LockKeyhole />
+            {busy ? "Freezing…" : "Freeze my account now"}
+          </Button>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <Button variant="outline" className="h-11 w-full" asChild>
+        <a
+          href={`${WHATSAPP}?text=${encodeURIComponent(
+            done
+              ? "Hi Nella, I froze my account and need help."
+              : "Hi Nella, I need help with: freeze my account.",
+          )}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <CircleHelp />
+          Message support
+        </a>
+      </Button>
+    </div>
+  );
+}
+
+/** The last few payments, so a problem report names the right one. */
+function RecentPaymentPicker({
+  reference,
+  onPick,
+}: {
+  reference: string;
+  onPick: (reference: string) => void;
+}) {
+  const [rows, setRows] = useState<Transaction[] | null>(null);
+  useEffect(() => {
+    let active = true;
+    fetchHistory(1, 5)
+      .then((page) => {
+        if (active) setRows(page.transactions);
+      })
+      .catch(() => {
+        if (active) setRows([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  if (!rows?.length) return null;
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-semibold">Which payment is it about?</legend>
+      {rows.map((t) => {
+        const picked = reference === t.reference;
+        return (
+          <Button
+            key={t.id}
+            type="button"
+            variant="plain"
+            size="none"
+            aria-pressed={picked}
+            onClick={() => onPick(picked ? "" : t.reference)}
+            className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm ${picked ? "border-primary bg-primary/10" : "border-border"}`}
+          >
+            <span className="min-w-0">
+              <span className="block truncate font-semibold">{t.description}</span>
+              <span className="block text-xs text-muted-foreground">
+                {new Date(t.createdAt).toLocaleDateString([], { day: "numeric", month: "short" })}
+              </span>
+            </span>
+            <span className="shrink-0 font-bold tabular-nums">
+              {t.type === "credit" ? "+" : "−"}
+              {naira(t.amountMinor / 100)}
+            </span>
+          </Button>
+        );
+      })}
+    </fieldset>
+  );
+}
+
 function AppLockSetting({ user }: { user: PublicUser }) {
   const [support, setSupport] = useState<LockSupport | null>(null);
   const [enabled, setEnabled] = useState(() => lockEnabled(user.phone));
@@ -897,6 +1065,7 @@ export function PaymentPreviewCard({
               "Provider",
               "Narration",
               "Plan / package",
+              "Account name",
             ].includes(key),
           )
           .map(([key, value]) => (
@@ -904,7 +1073,7 @@ export function PaymentPreviewCard({
               <dt className="text-muted-foreground">{key}</dt>
               <dd className="flex min-w-0 items-center gap-1 text-right font-semibold">
                 <span className="min-w-0 break-all">{value}</span>
-                {onEdit && (
+                {onEdit && key !== "Account name" && (
                   <Button
                     variant="ghost"
                     size="icon"
@@ -926,7 +1095,11 @@ export function PaymentPreviewCard({
 }
 function Action({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <Button variant="ghost" className="h-12 w-full justify-between px-0" onClick={onClick}>
+    <Button
+      variant="ghost"
+      className="h-12 w-full justify-between rounded-none px-0"
+      onClick={onClick}
+    >
       {label}
       <ArrowRight />
     </Button>

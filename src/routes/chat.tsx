@@ -4,10 +4,13 @@ import {
   ArrowLeftRight,
   ArrowUp,
   ArrowDown,
-  Bell,
   Camera,
   ChevronRight,
+  Eye,
+  EyeOff,
   ImagePlus,
+  LayoutGrid,
+  LockKeyhole,
   Mic,
   Plus,
   ReceiptText,
@@ -18,11 +21,12 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import { naira, type ApprovalCard, type ChatMedia, type ChatMsg } from "@/lib/chat-store";
+import { naira, type ChatMedia, type ChatMsg } from "@/lib/chat-store";
 import { offlineReply } from "@/lib/replies";
 import {
   ApiError,
   balance as fetchBalance,
+  banks as fetchBanks,
   billBillers,
   billItems,
   currentUser,
@@ -63,7 +67,20 @@ import {
   paymentService,
   type PaymentConversation,
 } from "@/lib/chat-payments";
-import { SERVICE_LABELS, type PaymentDraft } from "@/lib/app-provisions";
+import {
+  SERVICE_LABELS,
+  recipientKeyOf,
+  verifiedRecipient,
+  type PaymentDraft,
+} from "@/lib/app-provisions";
+import {
+  NEXT_STEPS,
+  PROBLEM_REPLY,
+  PROBLEM_STEPS,
+  isPaymentProblem,
+  mergeBankChoices,
+} from "@/lib/chat-intents";
+import { TRANSFER_BANKS } from "@/lib/chat-payments";
 import { logout } from "@/lib/logout";
 import { APP_RESUME_EVENT } from "@/lib/native";
 import { FEATURES } from "@/lib/features";
@@ -156,7 +173,15 @@ function ChatPage() {
   const [offline, setOffline] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [swipeTip, setSwipeTip] = useState(false);
+  // The header balance: null until loaded; hidden by the customer's choice.
+  const [balanceMinor, setBalanceMinor] = useState<number | null>(null);
+  const [balanceHidden, setBalanceHidden] = useState(() => {
+    try {
+      return localStorage.getItem("nella.balance.hidden") === "1";
+    } catch {
+      return false;
+    }
+  });
   const reply = usePendingReply();
   const typing = reply.pending;
   const {
@@ -267,6 +292,13 @@ function ChatPage() {
   // On launch and every return to the foreground: refresh the account (name,
   // tier, KYC) and settle any payment whose answer was lost.
   const phone = user?.phone;
+  const refreshBalance = () => {
+    void fetchBalance()
+      .then((b) => setBalanceMinor(b.balanceMinor))
+      .catch(() => {
+        /* keep the last figure; the account sheet explains failures */
+      });
+  };
   useEffect(() => {
     if (!phone) return;
     let active = true;
@@ -278,6 +310,7 @@ function ChatPage() {
         .catch(() => {
           /* offline: keep what we have; an expired session redirects globally */
         });
+      if (active) refreshBalance();
       void reconcilePending(phone)
         .then((settled) => {
           if (!active || !settled) return;
@@ -301,11 +334,6 @@ function ChatPage() {
     connection();
     window.addEventListener("offline", connection);
     window.addEventListener("online", connection);
-    try {
-      setSwipeTip(!localStorage.getItem("nella.tip.swipe"));
-    } catch {
-      /* storage unavailable */
-    }
     return () => {
       window.removeEventListener("nella-storage-warning", warning);
       window.removeEventListener("offline", connection);
@@ -357,6 +385,7 @@ function ChatPage() {
   const showBalance = async () => {
     try {
       const b = await fetchBalance();
+      setBalanceMinor(b.balanceMinor);
       nellaSays([
         {
           text: "Here's your Nella wallet.",
@@ -384,11 +413,15 @@ function ChatPage() {
           day: "numeric",
           month: "short",
         });
-        return `${t.type === "credit" ? "+" : "−"}${naira(t.amountMinor / 100)} · ${t.description} · ${when}`;
+        return `${t.type === "credit" ? "+" : "−"}${naira(t.amountMinor / 100)} · ${t.description} · ${when}\nRef ${t.reference}`;
       });
       sayPrivately(
-        `Your last ${page.transactions.length} transaction${page.transactions.length === 1 ? "" : "s"}:\n${lines.join("\n")}\n\nSend "receipt <reference>" for a full receipt, or open Activity & receipts.`,
+        `Your last ${page.transactions.length} transaction${page.transactions.length === 1 ? "" : "s"}:\n\n${lines.join("\n\n")}\n\nTap a receipt below, or open Activity & receipts for more.`,
       );
+      setChatChoices([
+        ...page.transactions.slice(0, 3).map((t) => `Receipt ${t.reference}`),
+        "Activity & receipts",
+      ]);
     } catch (error) {
       say(
         error instanceof ApiError
@@ -456,9 +489,108 @@ function ChatPage() {
     }
   };
 
+  // Who the money goes to, as soon as account and bank are known — not first
+  // at the PIN. The approval still checks again with the live quote.
+  const checkedRecipient = useRef("");
+  useEffect(() => {
+    const draft = payment?.draft;
+    if (!draft || draft.service !== "transfer") return;
+    if (!/^\d{10}$/.test(draft.destination) || !draft.provider.trim()) return;
+    if (verifiedRecipient(draft)) return;
+    const key = recipientKeyOf(draft);
+    if (checkedRecipient.current === key) return;
+    checkedRecipient.current = key;
+    const bank = draft.provider;
+    void nameEnquiry(draft.destination, bank)
+      .then((who) => {
+        const current = paymentRef.current;
+        // The customer moved on (new account, new bank, cancelled): drop it.
+        if (
+          !current ||
+          current.draft.service !== "transfer" ||
+          recipientKeyOf(current.draft) !== key
+        )
+          return;
+        if (who.ok) {
+          setPayment({
+            ...current,
+            draft: { ...current.draft, recipientName: who.name, recipientKey: key },
+          });
+          // A breakdown already on screen gets the name too.
+          const shown = [...msgsRef.current].reverse().find((m) => m.card?.kind === "preview");
+          if (current.field === "review" && shown)
+            patch(shown.id, (m) =>
+              m.card?.kind === "preview"
+                ? {
+                    ...m,
+                    card: {
+                      ...m.card,
+                      preview: {
+                        ...m.card.preview,
+                        rows: m.card.preview.rows.map(([k, v]) =>
+                          k === "Account name" ? ([k, who.name] as [string, string]) : [k, v],
+                        ),
+                      },
+                    },
+                  }
+                : m,
+            );
+          sayPrivately(`✓ That account belongs to ${who.name} (${bank}).`);
+          return;
+        }
+        checkedRecipient.current = "";
+        setPayment({
+          draft: {
+            ...current.draft,
+            destination: "",
+            recipientName: undefined,
+            recipientKey: undefined,
+          },
+          field: "destination",
+        });
+        setChatChoices([]);
+        say(
+          `${who.message || "The bank couldn’t find that account."} Check the number and bank, then send the 10-digit account number again. Nothing has been sent.`,
+        );
+      })
+      .catch(() => {
+        // Offline or a slow bank: the approval checks the name before any PIN.
+        checkedRecipient.current = "";
+      });
+    // Keyed on the payment alone: the transcript helpers are new functions
+    // every render, and re-running for them would re-check the same account.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payment]);
+
+  // Every bank VFD can pay, popular ones first — not just sixteen.
+  const askingForBank = payment?.field === "provider" && payment.draft.service === "transfer";
+  useEffect(() => {
+    if (!askingForBank) return;
+    let active = true;
+    void fetchBanks()
+      .then((list) => {
+        const current = paymentRef.current;
+        if (!active || current?.field !== "provider" || current.draft.service !== "transfer")
+          return;
+        if (list.length) setChatChoices(mergeBankChoices(TRANSFER_BANKS, list));
+      })
+      .catch(() => {
+        /* the popular list stays; any bank name can still be typed */
+      });
+    return () => {
+      active = false;
+    };
+  }, [askingForBank]);
+
   const prepareApproval = async (conversation: PaymentConversation) => {
     if (!user || preparing.current || approval) return;
     const draft = { ...conversation.draft };
+    if (user.status === "FROZEN") {
+      say(
+        "Your account is frozen, so no money can leave it. Contact support to unfreeze it — nothing has been sent.",
+      );
+      return;
+    }
     const waiting = blockingPending(user.phone);
     if (waiting) {
       say(
@@ -619,6 +751,7 @@ function ChatPage() {
 
   /** Tell the customer what became of a payment, in chat. */
   const reportOutcome = (outcome: PaymentOutcome, reference: string) => {
+    refreshBalance();
     if (outcome.state === "done") {
       setPayment(null);
       setChatChoices([]);
@@ -664,12 +797,14 @@ function ChatPage() {
     }
     if (!media && !payment && /^(?:check\s+)?(?:my\s+)?balance$/i.test(t)) {
       setText("");
+      setChatChoices([]);
       inputRef.current?.blur();
       void showBalance();
       return;
     }
     if (!media && !payment && /^(?:activity|transactions|history|recent activity)$/i.test(t)) {
       setText("");
+      setChatChoices([]);
       inputRef.current?.blur();
       void showActivity();
       return;
@@ -678,6 +813,7 @@ function ChatPage() {
       !media && !payment ? t.match(/^receipt\s+([a-z0-9-]{6,})$/i)?.[1] : undefined;
     if (receiptRef) {
       setText("");
+      setChatChoices([]);
       inputRef.current?.blur();
       void showReceipt(receiptRef.toUpperCase());
       return;
@@ -739,6 +875,13 @@ function ChatPage() {
       if (!payment) setChatChoices(Object.values(SERVICE_LABELS));
       return;
     }
+    // A payment that went wrong is a support case, never a new payment. A
+    // payment being prepared stays as it is, untouched.
+    if (isPaymentProblem(t)) {
+      setChatChoices(PROBLEM_STEPS);
+      nellaSays([{ text: PROBLEM_REPLY }]);
+      return;
+    }
     const service = payment && /^\d{10}$/.test(t) ? null : paymentService(t);
     if (service === "services") {
       setPayment(null);
@@ -783,6 +926,8 @@ function ChatPage() {
       return;
     }
     nellaSays(offlineReply(t).filter((part) => !part.card));
+    // Never a dead end: offer the things Nella can do.
+    setChatChoices(NEXT_STEPS);
   };
 
   const runQuickAction = (action: QuickAction) => {
@@ -847,24 +992,6 @@ function ChatPage() {
     objectUrlsRef.current.push(sent.url);
   };
 
-  const pickNarration = (msgId: string, pending: ApprovalCard, choice: string | null) => {
-    if (reply.busy.current) return;
-    patch(msgId, (m) =>
-      m.card?.kind === "narration" ? { ...m, card: { ...m.card, done: true } } : m,
-    );
-    if (choice)
-      commit([...msgsRef.current, { id: uid(), role: "user", text: choice, at: Date.now() }]);
-    nellaSays(
-      [
-        {
-          text: "Please check and approve:",
-          card: { ...pending, ...(choice ? { narration: choice } : {}) },
-        },
-      ],
-      500,
-    );
-  };
-
   if (!user) return <div className="min-h-screen bg-background" />;
   const previews = msgs.flatMap((message) =>
     message.card?.kind === "preview" ? [message.card.preview] : [],
@@ -916,7 +1043,7 @@ function ChatPage() {
         />
       )}
       <header className="relative z-10 grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 bg-background px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <span className="shrink-0">
+        <span className="min-w-0 shrink overflow-hidden">
           <img
             src={nellaLogo}
             alt="Nella"
@@ -933,14 +1060,34 @@ function ChatPage() {
           />
         </span>
         <Button
-          variant="ghost"
-          size="icon"
-          className="h-11 w-11 text-muted-foreground"
-          aria-label="Notifications"
-          title="Notifications"
-          onClick={() => setPanel("notifications")}
+          variant="plain"
+          size="none"
+          className="flex h-11 min-w-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-sm font-bold tabular-nums text-foreground hover:bg-accent"
+          aria-label={
+            balanceHidden
+              ? "Balance hidden. Show balance"
+              : `Balance ${balanceMinor === null ? "loading" : naira(balanceMinor / 100)}. Hide balance`
+          }
+          aria-pressed={!balanceHidden}
+          onClick={() => {
+            const next = !balanceHidden;
+            setBalanceHidden(next);
+            try {
+              localStorage.setItem("nella.balance.hidden", next ? "1" : "0");
+            } catch {
+              /* the choice lasts this session */
+            }
+            if (!next) refreshBalance();
+          }}
         >
-          <Bell />
+          <span className="min-w-0 truncate">
+            {balanceHidden ? "₦ ••••" : balanceMinor === null ? "₦ …" : naira(balanceMinor / 100)}
+          </span>
+          {balanceHidden ? (
+            <EyeOff className="h-4 w-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <Eye className="h-4 w-4 shrink-0 text-muted-foreground" />
+          )}
         </Button>
         <Button
           variant="plain"
@@ -995,11 +1142,15 @@ function ChatPage() {
           if (followsBottom.current) setNewMessages(false);
         }}
         className="chat-doodles mx-auto min-h-0 w-full max-w-2xl flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5"
-        onClick={() => setMenu(false)}
+        // Only an open profile menu closes here: a chip that opens a sheet
+        // bubbles to this handler, and closing everything would shut it again.
+        onClick={() => {
+          if (menu) setMenu(false);
+        }}
       >
         {empty ? (
-          <div className="flex min-h-full flex-col items-center justify-center pb-4 pt-5 text-center">
-            <NellaMascot className="chat-welcome-mascot mb-3 h-36 w-36 shrink-0" />
+          <div className="flex min-h-full flex-col items-center justify-center-safe pb-4 pt-5 text-center">
+            <NellaMascot className="chat-welcome-mascot mb-3 h-36 w-36 shrink-0 [@media(max-height:700px)]:h-24 [@media(max-height:700px)]:w-24" />
             <span className="mb-3 rounded-full bg-secondary px-3 py-1 text-[11px] font-semibold text-primary">
               YOUR MONEY, IN A CHAT
             </span>
@@ -1062,26 +1213,6 @@ function ChatPage() {
             aria-live="polite"
             className="space-y-5 py-5"
           >
-            {swipeTip && (
-              <div className="flex items-center justify-between gap-2 rounded-2xl bg-secondary px-4 py-2 text-xs text-secondary-foreground">
-                <span>Tip: swipe a message right to reply, or press and hold to react.</span>
-                <Button
-                  variant="ghost"
-                  size="none"
-                  className="h-11 px-3 text-xs font-semibold"
-                  onClick={() => {
-                    setSwipeTip(false);
-                    try {
-                      localStorage.setItem("nella.tip.swipe", "1");
-                    } catch {
-                      /* ignore */
-                    }
-                  }}
-                >
-                  Got it
-                </Button>
-              </div>
-            )}
             {msgs.length > visibleCount && (
               <Button
                 variant="outline"
@@ -1147,23 +1278,6 @@ function ChatPage() {
                                   send(`Change ${field === "destination" ? "number" : field}`);
                                 }
                               : undefined
-                          }
-                          onPickNarration={pickNarration}
-                          onCancelApproval={(id) =>
-                            patch(id, (x) => ({
-                              ...x,
-                              card: { ...(x.card as ApprovalCard), status: "cancelled" },
-                            }))
-                          }
-                          onReviewApproval={(card) =>
-                            reuse({
-                              service: card.service,
-                              provider: card.bank,
-                              destination: card.account,
-                              plan: "",
-                              amount: String(card.amount),
-                              narration: card.narration ?? "",
-                            })
                           }
                         />
                       </MessageGestures>
@@ -1448,6 +1562,26 @@ function ChatPage() {
             </div>
           </div>
         )}
+        {user.status === "FROZEN" && (
+          <div
+            role="status"
+            className="mb-2 flex items-center gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2"
+          >
+            <LockKeyhole className="h-4 w-4 shrink-0 text-destructive" />
+            <p className="min-w-0 flex-1 text-sm font-medium text-foreground">
+              Your account is frozen. No money can leave it until support unfreezes it.
+            </p>
+            <Button
+              variant="ghost"
+              size="none"
+              type="button"
+              className="h-11 shrink-0 px-2 text-xs font-semibold text-primary"
+              onClick={() => setPanel("support")}
+            >
+              Get help
+            </Button>
+          </div>
+        )}
         {offline && (
           <p
             role="status"
@@ -1629,7 +1763,11 @@ function ChatPage() {
               title={FEATURES.photoPayments ? "Add attachment" : "Money services"}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent"
             >
-              <Plus className="h-5 w-5" />
+              {FEATURES.photoPayments ? (
+                <Plus className="h-5 w-5" />
+              ) : (
+                <LayoutGrid className="h-5 w-5" />
+              )}
             </Button>
             <textarea
               ref={inputRef}
@@ -1670,18 +1808,7 @@ function ChatPage() {
             >
               <ArrowUp className="h-5 w-5" />
             </Button>
-          ) : !FEATURES.voiceNotes ? (
-            <Button
-              variant="plain"
-              size="none"
-              type="submit"
-              disabled
-              aria-label="Send message"
-              className="mb-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40"
-            >
-              <ArrowUp className="h-5 w-5" />
-            </Button>
-          ) : (
+          ) : !FEATURES.voiceNotes ? null : (
             <VoiceNoteControl
               mode={voiceMode}
               disabled={typing}
@@ -1716,7 +1843,7 @@ function QuickActionTile({
       disabled={disabled}
       className="flex min-h-20 w-full items-center justify-start gap-3 whitespace-normal rounded-xl border border-border bg-card px-3 py-3 text-left text-foreground hover:border-primary/40 hover:bg-accent disabled:opacity-50"
     >
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary-glow">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
         <Icon className="h-5 w-5" />
       </span>
       <span className="min-w-0 text-sm font-semibold">{action.label}</span>

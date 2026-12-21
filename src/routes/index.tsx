@@ -39,7 +39,8 @@ function SplashScreen() {
       setTimeout(() => navigate({ to: currentUser() ? "/chat" : "/auth", replace: true }), 260);
     };
     void initSession().then(() => {
-      if (!cancelled) t = setTimeout(go, currentUser() ? 1200 : 1900);
+      // A short beat so the brand does not flash, not a fixed wait on every launch.
+      if (!cancelled) t = setTimeout(go, currentUser() ? 150 : 600);
     });
     return () => {
       cancelled = true;

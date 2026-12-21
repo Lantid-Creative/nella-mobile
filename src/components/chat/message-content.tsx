@@ -2,26 +2,18 @@ import type { ComponentProps } from "react";
 import { ReceiptText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PaymentPreviewCard } from "@/components/nella-services";
-import { naira, type ApprovalCard, type ChatMsg } from "@/lib/chat-store";
-
-const NARRATIONS = ["Rent", "Food", "Family", "Business"];
+import { naira, type ChatMsg } from "@/lib/chat-store";
 
 /** One message's body: quote, media, text and any card. */
 export function MessageContent({
   m,
   account,
   onEditPreview,
-  onPickNarration,
-  onCancelApproval,
-  onReviewApproval,
 }: {
   m: ChatMsg;
   account: { accountNumber: string | null; bankName: string };
   /** Only for the latest preview while it is under review. */
   onEditPreview: ComponentProps<typeof PaymentPreviewCard>["onEdit"];
-  onPickNarration: (msgId: string, pending: ApprovalCard, choice: string | null) => void;
-  onCancelApproval: (msgId: string) => void;
-  onReviewApproval: (card: ApprovalCard) => void;
 }) {
   return (
     <div className="space-y-2">
@@ -95,91 +87,6 @@ export function MessageContent({
       )}
       {m.card?.kind === "preview" && (
         <PaymentPreviewCard receipt={m.card.preview} onEdit={onEditPreview} />
-      )}
-      {m.card?.kind === "narration" &&
-        !m.card.done &&
-        (() => {
-          const c = m.card;
-          return (
-            <div className="flex flex-wrap gap-2">
-              {NARRATIONS.map((n) => (
-                <Button
-                  variant="plain"
-                  size="none"
-                  key={n}
-                  onClick={() => onPickNarration(m.id, c.pending, n)}
-                  className="glass rounded-full border border-border px-4 py-2 text-sm font-semibold hover:bg-accent"
-                >
-                  {n}
-                </Button>
-              ))}
-              <Button
-                variant="plain"
-                size="none"
-                onClick={() => onPickNarration(m.id, c.pending, null)}
-                className="rounded-full px-4 py-2 text-sm text-muted-foreground hover:bg-accent"
-              >
-                Skip
-              </Button>
-            </div>
-          );
-        })()}
-      {m.card?.kind === "approval" && (
-        <div className="glass rounded-[28px] border border-border p-5">
-          <p className="mb-3 rounded-lg bg-muted px-3 py-2 text-[11px] font-semibold leading-relaxed text-foreground">
-            Check these details, then continue to the live quote and your PIN. Nothing has been
-            sent.
-          </p>
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            {m.card.service === "transfer"
-              ? "Send money"
-              : m.card.service === "airtime"
-                ? "Buy airtime"
-                : "Buy data"}
-          </p>
-          <p className="mt-1 break-all text-2xl font-extrabold tabular-nums text-foreground">
-            {naira(m.card.amount)}
-          </p>
-          <dl className="mt-4 space-y-2 text-sm">
-            <Row
-              k={m.card.service === "transfer" ? "Account number" : "Phone number"}
-              v={m.card.account}
-            />
-            <Row k={m.card.service === "transfer" ? "Bank" : "Network"} v={m.card.bank} />
-            {m.card.narration && <Row k="For" v={m.card.narration} />}
-          </dl>
-          {m.card.status === "pending" ? (
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              <Button
-                variant="plain"
-                size="none"
-                onClick={() => onCancelApproval(m.id)}
-                className="min-h-11 rounded-xl border border-border py-2.5 text-sm font-semibold hover:bg-accent"
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="plain"
-                size="none"
-                type="button"
-                onClick={() => {
-                  const card = m.card;
-                  if (card?.kind !== "approval") return;
-                  onReviewApproval(card);
-                }}
-                className="min-h-11 rounded-xl bg-primary py-2.5 text-sm font-bold text-primary-foreground"
-              >
-                Review &amp; pay
-              </Button>
-            </div>
-          ) : (
-            <p className="mt-4 text-sm font-medium text-foreground">
-              {m.card.status === "approved"
-                ? "Status unavailable · check your account before retrying"
-                : "Cancelled"}
-            </p>
-          )}
-        </div>
       )}
       {m.card?.kind === "receipt" && (
         <div className="rounded-[28px] bg-card p-5 text-card-foreground">

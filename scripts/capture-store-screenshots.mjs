@@ -236,6 +236,19 @@ async function stubApi(context) {
       },
     ],
     [/\/me$/, { ok: true, user: ACCOUNT }],
+    // The chat checks who an account belongs to as soon as it has the number.
+    [/\/transfer\/name-enquiry$/, { ok: true, name: "CHIDI OKONKWO", account: "0123456789" }],
+    [
+      /\/banks$/,
+      {
+        ok: true,
+        banks: [
+          { code: "076", name: "Polaris Bank" },
+          { code: "050", name: "Ecobank Nigeria" },
+          { code: "101", name: "Providus Bank" },
+        ],
+      },
+    ],
   ];
   await context.route(`${API}/**`, async (route) => {
     const url = route.request().url();

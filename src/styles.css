@@ -329,7 +329,7 @@ html[data-chat-keyboard] .chat-welcome-mascot {
   display: none;
 }
 .nella-profile {
-  height: calc(var(--app-height, 100dvh) * 0.55);
+  height: calc(var(--app-height, 100dvh) * 0.75);
 }
 .nella-profile-expanded {
   height: calc(var(--app-height, 100dvh) - 1rem);

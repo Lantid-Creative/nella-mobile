@@ -123,6 +123,15 @@ export function PaymentApproval({
   };
 
   const locked = busy || finished || expired;
+  const row = (key: string) => receipt.rows.find(([k]) => k === key)?.[1];
+  const total = row("Total");
+  const fee = row("Fee");
+  const name = row("Account name") ?? row("Recipient");
+  const to = name
+    ? [name, row("Bank") ?? row("Provider")].filter(Boolean).join(" · ")
+    : [row("Provider"), row("Phone number") ?? row("Meter number") ?? row("Smartcard number")]
+        .filter(Boolean)
+        .join(" · ");
   const status = checking
     ? "We couldn’t confirm your payment yet — checking with Nella. Don’t close the app or send it again."
     : busy
@@ -143,24 +152,22 @@ export function PaymentApproval({
           <LockKeyhole className="mb-3 h-6 w-6 text-primary" />
           <DialogTitle>Approve payment</DialogTitle>
           <DialogDescription className="mt-2">
-            Enter the 4-digit PIN you use for Nella.
+            Check who gets it, then enter your 4-digit Nella PIN.
           </DialogDescription>
         </div>
         <div className="border-y border-border py-4">
-          <p className="text-sm font-semibold">{receipt.title}</p>
-          <p className="mt-1 break-all text-2xl font-extrabold">{naira(receipt.amount)}</p>
-          <dl className="mt-3 space-y-2 text-sm">
-            {receipt.rows
-              .filter(([key]) => DETAIL_ROWS.includes(key))
-              .map(([key, value]) => (
-                <div key={key} className="flex justify-between gap-3">
-                  <dt className="text-muted-foreground">{key}</dt>
-                  <dd className="min-w-0 break-all text-right font-semibold">{value}</dd>
-                </div>
-              ))}
-          </dl>
+          <p className="text-xs font-semibold text-muted-foreground">{receipt.title} · you pay</p>
+          <p className="mt-1 break-all text-3xl font-extrabold tabular-nums">
+            {total ?? naira(receipt.amount)}
+          </p>
+          {to && <p className="mt-1 break-words text-sm font-semibold">To {to}</p>}
+          {fee && fee !== naira(0) && (
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {naira(receipt.amount)} + {fee} fee
+            </p>
+          )}
           {typeof expiresAt === "number" && !expired && !busy && (
-            <p className="mt-3 text-xs text-muted-foreground" aria-live="off">
+            <p className="mt-2 text-xs text-muted-foreground" aria-live="off">
               This quote holds for {countdownLabel(expiresAt - now)}
             </p>
           )}
@@ -209,6 +216,21 @@ export function PaymentApproval({
             Back to chat
           </Button>
         </form>
+        <details className="rounded-lg border border-border px-3">
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold">
+            Payment details
+          </summary>
+          <dl className="space-y-2 pb-3 text-sm">
+            {receipt.rows
+              .filter(([key]) => DETAIL_ROWS.includes(key))
+              .map(([key, value]) => (
+                <div key={key} className="flex justify-between gap-3">
+                  <dt className="text-muted-foreground">{key}</dt>
+                  <dd className="min-w-0 break-all text-right font-semibold">{value}</dd>
+                </div>
+              ))}
+          </dl>
+        </details>
       </DialogContent>
     </Dialog>
   );

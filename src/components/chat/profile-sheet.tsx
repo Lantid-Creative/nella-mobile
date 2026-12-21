@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import {
+  Bell,
   CircleHelp,
   History,
   LogOut,
@@ -7,6 +8,7 @@ import {
   ReceiptText,
   RotateCcw,
   Shield,
+  Smartphone,
   Sun,
   UsersRound,
   Wallet,
@@ -110,29 +112,50 @@ export function ProfileSheet({
             </div>
           </div>
           <div className="my-3 h-px bg-border" />
-          <div className="mb-2 flex min-h-11 items-center justify-between">
-            <span className="text-sm font-semibold">Appearance</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              className="h-11 w-11 rounded-full"
-              aria-label={theme.dark ? "Switch to light mode" : "Switch to dark mode"}
-              onClick={() => theme.setChoice(theme.dark ? "light" : "dark")}
+          <div className="mb-2 flex min-h-11 items-center justify-between gap-3">
+            <span className="text-sm font-semibold" id="appearance-label">
+              Appearance
+            </span>
+            <div
+              role="radiogroup"
+              aria-labelledby="appearance-label"
+              className="flex rounded-full border border-border p-0.5"
             >
-              {theme.dark ? <Sun /> : <Moon />}
-            </Button>
+              {(
+                [
+                  ["light", "Light", Sun],
+                  ["dark", "Dark", Moon],
+                  ["system", "Phone", Smartphone],
+                ] as const
+              ).map(([value, label, Icon]) => (
+                <Button
+                  key={value}
+                  type="button"
+                  variant="plain"
+                  size="none"
+                  role="radio"
+                  aria-checked={theme.choice === value}
+                  onClick={() => theme.setChoice(value)}
+                  className={`flex h-10 items-center gap-1 rounded-full px-3 text-xs font-semibold ${theme.choice === value ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                </Button>
+              ))}
+            </div>
           </div>
           <ProfileAction
             icon={Wallet}
             label="Account & funding"
             onClick={() => onOpen("account")}
           />
-          <ProfileAction
-            icon={Shield}
-            label="Complete account setup"
-            onClick={() => onOpen("onboarding")}
-          />
+          {!user.onboardingComplete && (
+            <ProfileAction
+              icon={Shield}
+              label="Complete account setup"
+              onClick={() => onOpen("onboarding")}
+            />
+          )}
           <ProfileAction
             icon={History}
             label="Activity & receipts"
@@ -144,6 +167,11 @@ export function ProfileSheet({
             onClick={() => onOpen("beneficiaries")}
           />
           <ProfileAction icon={Shield} label="Security & PIN" onClick={() => onOpen("security")} />
+          <ProfileAction
+            icon={Bell}
+            label="Alerts & notifications"
+            onClick={() => onOpen("notifications")}
+          />
           <ProfileAction
             icon={CircleHelp}
             label="Help & support"
