@@ -73,9 +73,9 @@ function PrivacyPage() {
           </li>
           <li>
             <strong className="text-foreground">On this phone.</strong> Your sign-in is kept in the
-            phone’s secure storage (Keychain or Keystore). The chat keeps only the plain conversation
-            on the phone — balances, receipts and full account numbers are not saved — and logging
-            out removes it.
+            phone’s secure storage (Keychain or Keystore). The chat keeps only the plain
+            conversation on the phone — balances, receipts and full account numbers are not saved —
+            and logging out removes it.
           </li>
         </ul>
       </section>
