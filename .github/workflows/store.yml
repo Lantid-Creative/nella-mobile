@@ -27,6 +27,10 @@ on:
         type: choice
         options: [release, listing, build]
         default: release
+      android_version_code:
+        description: "Optional Android versionCode override. Normally leave empty: android/version.properties is the source and must already be above Play's last upload."
+        type: string
+        required: false
   push:
     tags:
       - "ios-v*"
@@ -40,7 +44,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUN_VERSION: latest
+  # Pinned so a new Bun release cannot change the lockfile or the build mid-release.
+  BUN_VERSION: "1.4.5"
 
 jobs:
   ios:
@@ -189,10 +194,20 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
+      # versionCode comes from android/version.properties; Gradle refuses
+      # anything not above Play's last upload. Bump that file for every release.
       - name: Build the signed bundle
         if: inputs.mode != 'listing'
         working-directory: android
-        run: ./gradlew bundleRelease --no-daemon
+        env:
+          VERSION_CODE_OVERRIDE: ${{ inputs.android_version_code }}
+        run: |
+          grep -E '^version(Code|Name)=' version.properties
+          if [ -n "$VERSION_CODE_OVERRIDE" ]; then
+            ./gradlew bundleRelease --no-daemon -PversionCode="$VERSION_CODE_OVERRIDE"
+          else
+            ./gradlew bundleRelease --no-daemon
+          fi
 
       - name: Upload the listing only
         if: inputs.mode == 'listing'
