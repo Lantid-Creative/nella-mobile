@@ -19,6 +19,7 @@ import {
   readFileSync,
   readdirSync,
   statSync,
+  unlinkSync,
 } from "node:fs";
 import { extname, join, resolve, normalize } from "node:path";
 import { homedir } from "node:os";
@@ -171,23 +172,193 @@ const SEED = `
 
 const API = "https://usenella.com/api/mobile/v1";
 
+/* The account's money, kept consistent across every scene. */
+const CARD = {
+  id: "card_1",
+  last4: "4821",
+  expiry: "09/29",
+  brand: "Mastercard",
+  holder: "ADA OBI",
+  status: "active",
+  balanceKobo: 1250000,
+  design: "midnight",
+  currency: "NGN",
+};
+
+/**
+ * What Nella answers to each typed message. `POST /converse` is matched on the
+ * text the scene sends, so each scene gets the reply the live service would
+ * give it (types in src/lib/cards.ts, contract in docs/app-v2-contract.md).
+ */
+const CONVERSE = [
+  [
+    /card/i,
+    {
+      reply: "Here’s your Nella card.",
+      cards: [{ kind: "virtual_card", card: CARD, eligible: true }],
+      chips: ["Card transactions", "Fund my card"],
+    },
+  ],
+  [
+    /saving/i,
+    {
+      reply: "Your savings are growing nicely, Ada.",
+      cards: [
+        {
+          kind: "savings",
+          totalKobo: 18500000,
+          plans: [
+            {
+              id: "p1",
+              product: "Rent goal",
+              kind: "goal",
+              balanceKobo: 12000000,
+              interestKobo: 84000,
+              targetKobo: 30000000,
+            },
+            {
+              id: "p2",
+              product: "Locked 180 days",
+              kind: "locked",
+              balanceKobo: 5000000,
+              interestKobo: 120000,
+              ratePct: 3,
+              maturesAt: "2027-04-02T00:00:00.000Z",
+            },
+            {
+              id: "p3",
+              product: "Anytime",
+              kind: "anytime",
+              balanceKobo: 1500000,
+              interestKobo: 2100,
+            },
+          ],
+          autosave: { amountKobo: 200000, frequency: "weekly", active: true },
+        },
+      ],
+      chips: ["Add money", "Lock ₦50k for 6 months"],
+    },
+  ],
+  [
+    /spend|money go/i,
+    {
+      reply: "Here’s where your money went this month.",
+      cards: [
+        {
+          kind: "spending",
+          period: "month",
+          label: "December so far",
+          totalOutKobo: 14250000,
+          totalInKobo: 21000000,
+          categories: [
+            { name: "Family", amountKobo: 5000000, count: 2 },
+            { name: "Food", amountKobo: 4200000, count: 12 },
+            { name: "Transport", amountKobo: 2600000, count: 9 },
+            { name: "Bills", amountKobo: 2450000, count: 4 },
+          ],
+          topRecipients: [
+            { name: "Mama", amountKobo: 5000000 },
+            { name: "Chidi Okonkwo", amountKobo: 2500000 },
+          ],
+        },
+      ],
+      chips: ["Set a food budget", "Compare with November"],
+    },
+  ],
+  [
+    /ask|request/i,
+    {
+      reply: "Done — share this with Tunde and he can pay from any bank.",
+      cards: [
+        {
+          kind: "payment_request",
+          requests: [
+            {
+              id: "r1",
+              code: "K7PX3M2Q",
+              amountKobo: 500000,
+              note: "Suya money",
+              link: "https://usenella.com/r/K7PX3M2Q",
+              payerName: "Tunde",
+              status: "open",
+              createdAt: "2026-12-21T09:00:00.000Z",
+            },
+          ],
+        },
+      ],
+      chips: [],
+    },
+  ],
+  [
+    /send|transfer/i,
+    {
+      reply: "",
+      cards: [],
+      chips: [],
+      intent: {
+        name: "transfer",
+        slots: { amountNaira: 25000, accountNumber: "0123456789", bank: "GTBank" },
+        missing: [],
+        confidence: 0.95,
+      },
+    },
+  ],
+];
+
+/** A credit alert, as the inbox delivers it while the chat is open. */
+const CREDIT_ALERT = {
+  id: "i1",
+  at: "2026-12-21T08:05:00.000Z",
+  text: "💰 You received ₦150,000 from Bisi Ade.",
+  cards: [
+    {
+      kind: "receipt",
+      receipt: {
+        reference: "NLIN8AEB1150",
+        at: "2026-12-21T08:05:00.000Z",
+        direction: "in",
+        amountKobo: 15000000,
+        counterparty: "Bisi Ade",
+        bankName: "Kuda",
+        status: "success",
+      },
+    },
+  ],
+  chips: ["Balance"],
+};
+
 /** Answers the app's API calls so a shot never depends on the live service. */
-async function stubApi(context) {
+async function stubApi(context, scene) {
   const fixtures = [
     [
+      /\/converse$/,
+      (request) => {
+        const text = JSON.parse(request.postData() || "{}").text ?? "";
+        const hit = CONVERSE.find(([pattern]) => pattern.test(text));
+        return hit
+          ? hit[1]
+          : {
+              reply: "I can check your balance, send money, show your card, savings and more.",
+              cards: [],
+              chips: ["Balance", "My card", "Savings", "Send money"],
+            };
+      },
+    ],
+    [/\/inbox/, () => ({ items: scene.inbox ? [CREDIT_ALERT] : [] })],
+    [
       /\/balance$/,
-      {
+      () => ({
         ok: true,
         balanceMinor: 1990000,
         currency: "NGN",
         accountNumber: ACCOUNT.accountNumber,
         bankName: ACCOUNT.bankName,
-        asOf: "2026-11-19T09:00:00.000Z",
-      },
+        asOf: "2026-12-21T09:00:00.000Z",
+      }),
     ],
     [
-      /\/history\?/,
-      {
+      /\/history/,
+      () => ({
         ok: true,
         transactions: [
           {
@@ -197,139 +368,253 @@ async function stubApi(context) {
             amountMinor: 2500000,
             currency: "NGN",
             description: "Transfer to Chidi Okonkwo",
-            createdAt: "2026-11-18T10:12:00.000Z",
-          },
-          {
-            id: "2",
-            reference: "NLMWMTSG8AEB11",
-            type: "credit",
-            amountMinor: 15000000,
-            currency: "NGN",
-            description: "Transfer from Ada Obi",
-            createdAt: "2026-11-17T15:40:00.000Z",
+            createdAt: "2026-12-18T10:12:00.000Z",
           },
         ],
-        total: 2,
+        total: 1,
         page: 1,
         pageSize: 30,
         totalPages: 1,
-      },
+      }),
     ],
+    [/\/me$/, () => ({ ok: true, user: ACCOUNT })],
     [
-      /\/receipt\?/,
-      {
+      /\/beneficiaries/,
+      () => ({
         ok: true,
-        receipt: {
-          title: "Transfer to Chidi Okonkwo",
-          amount: 25000,
-          amountMinor: 2500000,
-          rows: [
-            ["Status", "Successful"],
-            ["Recipient account", "0123456789"],
-            ["Bank", "GTBank"],
-            ["Narration", "Rent"],
-            ["Fee", "₦0.00"],
-            ["Reference", "NLMWMTSG8AEB17"],
-            ["Date", "18 Nov 2026, 11:12"],
-          ],
-        },
-      },
+        beneficiaries: [{ name: "Chidi Okonkwo", account: "0123456789", bank: "GTBank" }],
+      }),
     ],
-    [/\/me$/, { ok: true, user: ACCOUNT }],
     // The chat checks who an account belongs to as soon as it has the number.
-    [/\/transfer\/name-enquiry$/, { ok: true, name: "CHIDI OKONKWO", account: "0123456789" }],
+    [/\/name-enquiry$/, () => ({ ok: true, name: "CHIDI OKONKWO", account: "0123456789" })],
+    [
+      /\/transfer\/quote$/,
+      () => ({
+        ok: true,
+        reference: "NLQT8AEB17XYZ",
+        toName: "CHIDI OKONKWO",
+        toAccount: "0123456789",
+        toBank: "GTBank",
+        amountMinor: 2500000,
+        feeMinor: 1000,
+        totalMinor: 2501000,
+        nellaFree: false,
+        duplicateWarn: null,
+        expiresIn: 180,
+      }),
+    ],
     [
       /\/banks$/,
-      {
+      () => ({
         ok: true,
         banks: [
+          { code: "058", name: "GUARANTY TRUST BANK" },
           { code: "076", name: "Polaris Bank" },
           { code: "050", name: "Ecobank Nigeria" },
-          { code: "101", name: "Providus Bank" },
         ],
-      },
+      }),
     ],
+    [
+      /\/card\/designs$/,
+      () => ({
+        designs: [
+          { style: "midnight", name: "Midnight" },
+          { style: "sunset", name: "Sunset" },
+          { style: "forest", name: "Forest" },
+        ],
+      }),
+    ],
+    [/\/card$/, () => ({ card: CARD, eligible: true })],
+    [
+      /\/security\/biometric\/challenge$/,
+      () => ({ challenge: "screenshot-challenge", expiresAt: "2030-01-01T00:00:00.000Z" }),
+    ],
+    [
+      /\/notifications\/prefs$/,
+      () => ({
+        credits: true,
+        payouts: true,
+        card: true,
+        reminders: true,
+        insights: true,
+        showAmounts: false,
+      }),
+    ],
+    [/\/signup\/start$/, () => ({ ok: true, sent: true })],
   ];
-  await context.route(`${API}/**`, async (route) => {
+  await context.route("https://usenella.com/**", async (route) => {
     const url = route.request().url();
-    const hit = fixtures.find(([pattern]) => pattern.test(url));
+    const hit = fixtures.find(([pattern]) => pattern.test(url.split("?")[0]) || pattern.test(url));
+    if (!hit) console.warn(`[screenshots]   unstubbed ${url.replace("https://usenella.com", "")}`);
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(hit ? hit[1] : { ok: false, message: "Not part of this screenshot." }),
+      body: JSON.stringify(
+        hit ? hit[1](route.request()) : { ok: false, message: "Not part of this screenshot." },
+      ),
     });
   });
+}
+
+/** Waits until the composer is ready for a thumb. */
+const ready = (page) => page.getByLabel("Message Nella").waitFor();
+
+/** Starts a payment by chat and answers the narration, ending at the review card. */
+async function payByChat(page) {
+  await ready(page);
+  await send(page, "Send ₦25,000 to Chidi 0123456789 GTBank");
+  await page.getByText(/this transfer for/i).waitFor();
+  await page.getByRole("button", { name: "Rent", exact: true }).click();
+  await page.getByRole("button", { name: "Approve payment", exact: true }).waitFor();
+  await page
+    .getByText(/Not sent/i)
+    .first()
+    .waitFor();
+  await frame(
+    page,
+    [page.getByText(/Check the details/).last(), page.getByText(/Payment breakdown/i).last()],
+    page.getByRole("button", { name: "Approve payment", exact: true }),
+  );
+}
+
+/**
+ * Frames the conversation the way a person would scroll it: the first of `tops`
+ * that still lets `bottom` show in full sits just under the date chip; when
+ * none fits (a small phone), the last of `tops` leads the frame instead.
+ */
+async function frame(page, tops, bottom) {
+  const handles = [];
+  for (const locator of [...tops, bottom]) handles.push(await locator.elementHandle());
+  await page.evaluate((elements) => {
+    const bottomElement = elements.pop();
+    const main = document.querySelector("main");
+    main.style.scrollBehavior = "auto";
+    const box = main.getBoundingClientRect();
+    const below = main.scrollTop + bottomElement.getBoundingClientRect().bottom - box.bottom + 12;
+    let target;
+    for (const element of elements) {
+      target = main.scrollTop + element.getBoundingClientRect().top - box.top - 48;
+      if (below <= target) break;
+    }
+    main.scrollTop = target;
+  }, handles);
+  await page.waitForTimeout(300);
 }
 
 const SCENES = [
   {
     name: "01-welcome",
-    path: "/auth",
-    signedOut: true,
+    path: "/chat",
     async play(page) {
-      await page.getByRole("heading", { name: /welcome back/i }).waitFor();
+      await ready(page);
+      await page.getByText(/Good (morning|afternoon|evening), Ada/).waitFor();
+      await page.getByText(/Ask me anything about your money/).waitFor();
+      // A short phone cannot fit the whole welcome: lead with Nella, not the footer.
+      await page.evaluate(() =>
+        document.querySelector("main")?.scrollTo({ top: 0, behavior: "instant" }),
+      );
     },
   },
   {
-    name: "02-chat",
+    name: "02-send-by-chat",
+    path: "/chat",
+    play: payByChat,
+  },
+  {
+    name: "03-approve",
     path: "/chat",
     async play(page) {
-      await page.getByLabel("Message Nella").waitFor();
+      await payByChat(page);
+      await page.getByRole("button", { name: "Approve payment", exact: true }).click();
+      await page.getByRole("dialog").waitFor();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    name: "04-card",
+    path: "/chat",
+    async play(page) {
+      await ready(page);
+      await send(page, "Show my Nella card");
+      const card = page.getByText("Your Nella card").first();
+      await card.waitFor();
+      await page.getByRole("button", { name: /show details/i }).waitFor();
+      await frame(
+        page,
+        [
+          page.getByText("Show my Nella card").last(),
+          page.getByText("Here’s your Nella card.").last(),
+          card,
+        ],
+        page.getByRole("button", { name: /close card/i }).last(),
+      );
+    },
+  },
+  {
+    name: "05-savings",
+    path: "/chat",
+    async play(page) {
+      await ready(page);
+      await send(page, "How are my savings doing?");
+      await page.getByText("Rent goal").first().waitFor();
+      await frame(
+        page,
+        [page.getByText("How are my savings doing?").last(), page.getByText("Your savings").last()],
+        page.getByText("Anytime").last(),
+      );
+    },
+  },
+  {
+    name: "06-spending",
+    path: "/chat",
+    async play(page) {
+      await ready(page);
+      await send(page, "Where did my money go this month?");
+      await page.getByText("December so far").first().waitFor();
+      await frame(
+        page,
+        [
+          page.getByText("Where did my money go this month?").last(),
+          page.getByText("December so far").last(),
+        ],
+        page.getByText("TOP RECIPIENTS", { exact: false }).last(),
+      );
+    },
+  },
+  {
+    name: "07-request",
+    path: "/chat",
+    async play(page) {
+      await ready(page);
+      await send(page, "Ask Tunde for ₦5,000 for suya");
+      await page.getByText("Payment request").first().waitFor();
+      await page.getByRole("button", { name: "Show QR code" }).click();
+      const qr = page.getByLabel(/QR code to pay/).first();
+      await qr.waitFor();
+      await frame(
+        page,
+        [
+          page.getByText("Ask Tunde for ₦5,000 for suya").last(),
+          page.getByText("Payment request").last(),
+          page.getByText(/Suya money/).last(),
+        ],
+        qr.locator(".."),
+      );
+    },
+  },
+  {
+    name: "08-snap",
+    path: "/chat",
+    inbox: true,
+    async play(page) {
+      await ready(page);
       await page
-        .getByText(/Good (morning|afternoon|evening)/)
+        .getByText(/You received ₦150,000/)
         .first()
         .waitFor();
-      await page
-        .getByText(/I'm Nella/)
-        .first()
-        .waitFor();
-    },
-  },
-  {
-    name: "03-transfer",
-    path: "/chat",
-    async play(page) {
-      await page.getByLabel("Message Nella").waitFor();
-      await send(page, "Send ₦25,000 to 0123456789 GTBank");
-      await page.getByText(/this transfer for/i).waitFor();
-    },
-  },
-  {
-    name: "04-review",
-    path: "/chat",
-    async play(page) {
-      await page.getByLabel("Message Nella").waitFor();
-      await send(page, "Send ₦25,000 to 0123456789 GTBank");
-      await page.getByText(/this transfer for/i).waitFor();
-      await page.getByRole("button", { name: "Rent", exact: true }).click();
-      await page
-        .getByText(/Not sent/i)
-        .first()
-        .waitFor();
-    },
-  },
-  {
-    name: "05-receipt",
-    path: "/chat",
-    async play(page) {
-      await page.getByLabel("Message Nella").waitFor();
-      await send(page, "receipt NLMWMTSG8AEB17");
-      await page.getByText(/Here's your receipt/i).waitFor();
-      await page
-        .getByText(/NLMWMTSG8AEB17/)
-        .first()
-        .waitFor();
-    },
-  },
-  {
-    name: "06-balance",
-    path: "/chat",
-    async play(page) {
-      await page.getByLabel("Message Nella").waitFor();
-      await send(page, "Check my balance");
-      await page.getByText(/₦19,900\.00/).waitFor();
-      await send(page, "activity");
-      await page.getByText(/Your last \d+ transactions?/i).waitFor();
+      await page.getByLabel("Snap or shortcuts").click();
+      await page.getByText("Pick a screenshot").waitFor();
+      await page.waitForTimeout(400);
     },
   },
 ];
@@ -418,6 +703,22 @@ if (!existsSync(DIST)) {
   process.exit(1);
 }
 
+// The store folders hold exactly the current scenes: a shot of a scene that no
+// longer exists would otherwise keep shipping with the listing.
+const expected = new Set(
+  Object.values(DEVICES).flatMap((device) => SCENES.map((scene) => device.file(scene.name))),
+);
+for (const dir of [APPLE_SHOTS, PLAY_SHOTS]) {
+  if (!existsSync(dir)) continue;
+  for (const name of readdirSync(dir)) {
+    const file = join(dir, name);
+    if (/^\d\d-.+\.png$/.test(name) && !expected.has(file)) {
+      unlinkSync(file);
+      console.log(`[screenshots] removed stale ${name}`);
+    }
+  }
+}
+
 const { server, origin } = await serve();
 const browser = await chromium.launch({ executablePath: chromePath() });
 
@@ -434,9 +735,12 @@ try {
         timezoneId: "Africa/Lagos",
         colorScheme: "dark",
       });
+      // A fixed mid-morning in Lagos: the greeting, timestamps and alerts agree
+      // with each other on every run, whatever time the shots are taken.
+      await context.clock.setFixedTime(new Date("2026-12-21T09:20:00.000Z"));
       if (!scene.signedOut) await context.addInitScript(SEED);
 
-      await stubApi(context);
+      await stubApi(context, scene);
       const page = await context.newPage();
       await page.goto(`${origin}${scene.path}`, { waitUntil: "networkidle" });
       await scene.play(page);

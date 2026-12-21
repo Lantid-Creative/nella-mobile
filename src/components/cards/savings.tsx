@@ -159,10 +159,12 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
             >
               <PlanIcon plan={plan} />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">{plan.product}</p>
+                <p className="line-clamp-2 text-sm font-semibold leading-tight [overflow-wrap:anywhere]">
+                  {plan.product}
+                </p>
                 <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
                   {plan.kind === "goal" && plan.targetKobo
-                    ? `${money(plan.balanceKobo)} of ${money(plan.targetKobo)}`
+                    ? `Target ${money(plan.targetKobo)}`
                     : plan.maturesAt
                       ? `Unlocks ${longDate(plan.maturesAt)}`
                       : "Withdraw any time"}

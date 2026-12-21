@@ -421,16 +421,18 @@ it in the console, or the two drift apart.
 - Android phone — 1080×1920
 - Play feature graphic 1024×500, icon 512×512
 
-It drives the real UI and captures six scenes per device:
+It drives the real UI and captures eight scenes per device (app v2):
 
-| File          | Scene                                                            |
-| ------------- | ---------------------------------------------------------------- |
-| `01-welcome`  | Sign in with phone and PIN                                       |
-| `02-chat`     | The chat greeting and the money quick actions                    |
-| `03-transfer` | A transfer being prepared, with the progress tracker             |
-| `04-review`   | The payment breakdown before approval                            |
-| `05-receipt`  | A receipt opened from its reference                              |
-| `06-balance`  | Wallet balance and the last transactions                         |
+| File              | Scene                                                        |
+| ----------------- | ------------------------------------------------------------ |
+| `01-welcome`      | The chat greeting                                            |
+| `02-send-by-chat` | A transfer asked for in words, ending at the review card     |
+| `03-approve`      | The approval sheet (PIN; biometrics on phones that offer it) |
+| `04-card`         | The virtual card in the chat with its controls               |
+| `05-savings`      | Savings plans, goal progress and interest                    |
+| `06-spending`     | Where the money went this month                              |
+| `07-request`      | A payment request with its link and QR code                  |
+| `08-snap`         | The + sheet: Snap, Photos and shortcuts                      |
 
 Each shot seeds a signed-in session in local storage and answers the API with
 fixtures in the script, so the pixels are the real UI and no request reaches
