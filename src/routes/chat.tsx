@@ -42,16 +42,14 @@ import {
   billBillers,
   billItems,
   currentUser,
-  executeBill,
-  executeTransfer,
   history as fetchHistory,
+  initSession,
+  me,
   nameEnquiry,
   quoteBill,
   quoteTransfer,
   receipt as fetchReceipt,
-  signOut,
   type BillCategory,
-  type ExecuteResult,
   type MobileBillItem,
   type PublicUser,
   type ReceiptPreview,
@@ -75,7 +73,7 @@ import {
 } from "@/hooks/use-chat-behavior";
 import { useServiceNavigation } from "@/hooks/use-service-navigation";
 import { useChatViewport } from "@/hooks/use-chat-viewport";
-import { STORAGE_NOTICE } from "@/lib/demo-storage";
+import { STORAGE_NOTICE } from "@/lib/local-store";
 import {
   answerPayment,
   startPayment,
@@ -83,6 +81,17 @@ import {
   type PaymentConversation,
 } from "@/lib/chat-payments";
 import { SERVICE_LABELS, type PaymentDraft } from "@/lib/app-provisions";
+import { logout } from "@/lib/logout";
+import { APP_RESUME_EVENT } from "@/lib/native";
+import { FEATURES } from "@/lib/features";
+import { pickBillItem, planChoiceLabel } from "@/lib/bill-items";
+import {
+  blockingPending,
+  executeSafely,
+  reconcilePending,
+  type PaymentKind,
+  type PaymentOutcome,
+} from "@/lib/payment-reconcile";
 import nellaLogo from "@/assets/nella-nav-logo.png";
 import nellaLogoDark from "@/assets/nella-footer-logo.png";
 import { useTheme } from "@/lib/theme";
@@ -115,7 +124,9 @@ const uid = () => crypto.randomUUID();
 type PendingApproval = {
   receipt: ReceiptPreview;
   reference: string;
-  execute: (pin: string) => Promise<ExecuteResult>;
+  kind: PaymentKind;
+  /** When the server's quote stops accepting a PIN (epoch ms). */
+  expiresAt: number | null;
 };
 
 type QuickAction = {
@@ -126,7 +137,9 @@ type QuickAction = {
 };
 
 const QUICK_ACTIONS: QuickAction[] = [
-  { label: "Snap to pay", prompt: "", icon: Camera, attachment: true },
+  ...(FEATURES.photoPayments
+    ? [{ label: "Snap to pay", prompt: "", icon: Camera, attachment: true }]
+    : []),
   {
     label: "Balance",
     prompt: "Check my balance",
@@ -159,6 +172,7 @@ function ChatPage() {
   const [photoCaption, setPhotoCaption] = useState("");
   const [offline, setOffline] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [swipeTip, setSwipeTip] = useState(false);
   const reply = usePendingReply();
   const typing = reply.pending;
@@ -172,7 +186,16 @@ function ChatPage() {
     setMenu,
   } = useServiceNavigation();
   const [payment, setPayment] = useState<PaymentConversation | null>(null);
+  const paymentRef = useRef(payment);
+  paymentRef.current = payment;
   const [approval, setApproval] = useState<PendingApproval | null>(null);
+  // True while a PIN has been sent and the answer is not in yet.
+  const approvalBusy = useRef(false);
+  // True while a quote is being fetched: a second "Approve payment" tap waits.
+  const preparing = useRef(false);
+  // Server plan choices on offer, by the label shown in chat.
+  const planOptions = useRef(new Map<string, MobileBillItem>());
+  const reportOutcomeRef = useRef<(outcome: PaymentOutcome, reference: string) => void>(() => {});
   const [chatChoices, setChatChoices] = useState<string[]>([]);
   const [profileFull, setProfileFull] = useState(false);
   const dragStart = useRef<number | null>(null);
@@ -241,16 +264,54 @@ function ChatPage() {
   };
 
   useEffect(() => {
-    const u = currentUser();
-    if (!u) {
-      navigate({ to: "/auth", replace: true });
-      return;
-    }
-    setUser(u);
-    const m = loadChat(u.phone);
-    msgsRef.current = m;
-    setMsgs(m);
+    let cancelled = false;
+    void initSession().then(() => {
+      if (cancelled) return;
+      const u = currentUser();
+      if (!u) {
+        navigate({ to: "/auth", replace: true });
+        return;
+      }
+      setUser(u);
+      const m = loadChat(u.phone);
+      msgsRef.current = m;
+      setMsgs(m);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [navigate]);
+
+  // On launch and every return to the foreground: refresh the account (name,
+  // tier, KYC) and settle any payment whose answer was lost.
+  const phone = user?.phone;
+  useEffect(() => {
+    if (!phone) return;
+    let active = true;
+    const refresh = () => {
+      void me()
+        .then((fresh) => {
+          if (active) setUser(fresh);
+        })
+        .catch(() => {
+          /* offline: keep what we have; an expired session redirects globally */
+        });
+      void reconcilePending(phone)
+        .then((settled) => {
+          if (!active || !settled) return;
+          reportOutcomeRef.current(settled.outcome, settled.record.reference);
+        })
+        .catch(() => {
+          /* try again on the next resume */
+        });
+    };
+    refresh();
+    window.addEventListener(APP_RESUME_EVENT, refresh);
+    return () => {
+      active = false;
+      window.removeEventListener(APP_RESUME_EVENT, refresh);
+    };
+  }, [phone]);
   useEffect(() => {
     const warning = () => setNotice(STORAGE_NOTICE);
     window.addEventListener("nella-storage-warning", warning);
@@ -289,15 +350,17 @@ function ChatPage() {
   );
 
   useEffect(() => {
+    // The approval sheet closes itself when the app is hidden — unless a
+    // payment is in flight, which must keep its sheet until it is answered.
     const hidden = () => {
       if (document.hidden) {
-        setApproval(null);
+        if (!approvalBusy.current) setApproval(null);
         setPhotoMenu(false);
         inputRef.current?.blur();
       }
     };
     const back = () => {
-      setApproval(null);
+      if (!approvalBusy.current) setApproval(null);
       setPendingPhoto(null);
       setPhotoCaption("");
     };
@@ -326,6 +389,8 @@ function ChatPage() {
     commit(msgsRef.current.map((m) => (m.id === id ? fn(m) : m)));
 
   const say = (text: string, card?: Card) => nellaSays([card ? { text, card } : { text }]);
+  /** Money answers: shown now, never written to the device. */
+  const sayPrivately = (text: string) => nellaSays([{ text, ephemeral: true }]);
 
   const showBalance = async () => {
     try {
@@ -359,7 +424,7 @@ function ChatPage() {
         });
         return `${t.type === "credit" ? "+" : "−"}${naira(t.amountMinor / 100)} · ${t.description} · ${when}`;
       });
-      say(
+      sayPrivately(
         `Your last ${page.transactions.length} transaction${page.transactions.length === 1 ? "" : "s"}:\n${lines.join("\n")}\n\nSend "receipt <reference>" for a full receipt, or open Activity & receipts.`,
       );
     } catch (error) {
@@ -400,49 +465,14 @@ function ChatPage() {
     );
   };
 
-  const pickBillItem = (items: MobileBillItem[], draft: PaymentDraft): MobileBillItem | null => {
-    const open = items.find((i) => !i.fixed || i.amountMinor <= 0);
-    if (draft.service === "airtime") return open || items[0] || null;
-    if (draft.service === "electricity") {
-      const want = /post/i.test(draft.plan) ? "postpaid" : "prepaid";
-      return (
-        items.find((i) => i.name.toLowerCase().includes(want)) ||
-        items.find((i) => i.code.toLowerCase().includes(want)) ||
-        items[0] ||
-        null
-      );
-    }
-    const plan = draft.plan.toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (!plan) return open || items[0] || null;
-    const exact = items.find((i) => i.name.toLowerCase().replace(/[^a-z0-9]/g, "") === plan);
-    if (exact) return exact;
-    const both = items.filter((i) => {
-      const name = i.name.toLowerCase().replace(/[^a-z0-9]/g, "");
-      return name.length >= 3 && (name.includes(plan) || plan.includes(name));
-    });
-    if (both.length === 1) return both[0]!;
-    // "1GB weekly" style: the size and the period decide the bundle.
-    const size = draft.plan.match(/(\d+(?:\.\d+)?)\s*(gb|mb)/i);
-    const period = draft.plan.match(/\b(daily|weekly|monthly|day|week|month)\b/i);
-    if (size || period) {
-      const wantSize = size ? `${size[1]}${size[2]!.toLowerCase() === "gb" ? "gb" : "mb"}` : "";
-      const wantPeriod = period
-        ? period[1]!
-            .toLowerCase()
-            .replace(/^day$/, "daily")
-            .replace(/^week$/, "weekly")
-            .replace(/^month$/, "monthly")
-        : "";
-      const scored = items.find((i) => {
-        const name = i.name.toLowerCase().replace(/\s+/g, "");
-        return (
-          (!wantSize || name.includes(wantSize)) &&
-          (!wantPeriod || name.includes(wantPeriod.slice(0, 5)))
-        );
-      });
-      if (scored) return scored;
-    }
-    return both[0] || null;
+  /** Offer the server's plans as chat choices; tapping one fixes plan and price. */
+  const offerPlans = (items: MobileBillItem[], draft: PaymentDraft, text: string) => {
+    const options = new Map<string, MobileBillItem>();
+    items.slice(0, 12).forEach((item) => options.set(planChoiceLabel(item), item));
+    planOptions.current = options;
+    setPayment({ draft: { ...draft, plan: "", planFixed: false }, field: "plan" });
+    setChatChoices([...options.keys()]);
+    say(text);
   };
 
   const loadPlanChoices = async (draft: PaymentDraft) => {
@@ -452,23 +482,35 @@ function ChatPage() {
       const biller = matchBiller(billers, draft.provider);
       if (!biller) return;
       const { items } = await billItems(biller.id);
-      const names = items
-        .filter((i) => i.fixed && i.amountMinor > 0)
-        .map((i) => i.name)
-        .slice(0, 10);
-      if (names.length) setChatChoices(names);
+      const fixed = items.filter((i) => i.fixed && i.amountMinor > 0).slice(0, 12);
+      // The customer may have answered while the list was loading.
+      if (!fixed.length || paymentRef.current?.field !== "plan") return;
+      const options = new Map<string, MobileBillItem>();
+      fixed.forEach((item) => options.set(planChoiceLabel(item), item));
+      planOptions.current = options;
+      setChatChoices([...options.keys()]);
     } catch {
       /* keep the typed plans as a fallback */
     }
   };
 
   const prepareApproval = async (conversation: PaymentConversation) => {
+    if (!user || preparing.current || approval) return;
     const draft = { ...conversation.draft };
+    const waiting = blockingPending(user.phone);
+    if (waiting) {
+      say(
+        `Your last payment (${waiting.reference}) is still being confirmed. To make sure nothing is sent twice, wait for it to settle or check Activity & receipts before paying again.`,
+      );
+      return;
+    }
     const amountMinor = Math.round(Number(draft.amount || 0) * 100);
-    if (!amountMinor || amountMinor < 10_000) {
+    // The server's minimum for every typed amount; a fixed plan has its own price.
+    if (!draft.planFixed && (!amountMinor || amountMinor < 10_000)) {
       say("The minimum is ₦100.00.");
       return;
     }
+    preparing.current = true;
     try {
       if (draft.service === "transfer") {
         const who = await nameEnquiry(draft.destination, draft.provider);
@@ -502,10 +544,12 @@ function ChatPage() {
             ["Reference", q.reference],
           ],
         };
+        if (q.duplicateWarn) say(q.duplicateWarn);
         setApproval({
           receipt,
           reference: q.reference,
-          execute: (pin) => executeTransfer(pin, q.reference),
+          kind: "transfer",
+          expiresAt: q.expiresIn > 0 ? Date.now() + q.expiresIn * 1000 : null,
         });
         return;
       }
@@ -518,12 +562,42 @@ function ChatPage() {
         return;
       }
       const { items } = await billItems(biller.id);
-      const item = pickBillItem(items, draft);
-      if (!item) {
+      const pick = pickBillItem(items, draft);
+      if (pick.kind === "none") {
         say("That option isn't available right now. Pick another.");
         return;
       }
+      if (pick.kind === "choose") {
+        offerPlans(
+          pick.items,
+          draft,
+          draft.plan
+            ? `More than one ${biller.name} option fits “${draft.plan}”. Which one do you want? Nothing has been paid.`
+            : `Which ${biller.name} option do you want? Nothing has been paid.`,
+        );
+        return;
+      }
+      const item = pick.item;
       const open = !item.fixed || item.amountMinor <= 0;
+      if (!open && item.amountMinor !== amountMinor) {
+        // A fixed plan costs what the provider says, not what was typed: show
+        // the real price before any PIN is asked for.
+        const turn = startPayment(draft.service, "", user.fullName ?? "", {
+          ...draft,
+          plan: item.name,
+          amount: String(item.amountMinor / 100),
+          planFixed: true,
+        });
+        setPayment(turn.state);
+        setChatChoices(turn.choices ?? []);
+        nellaSays([
+          {
+            text: `${item.name} costs ${naira(item.amountMinor / 100)}, so that’s the amount. ${turn.text}`,
+            ...(turn.preview ? { card: { kind: "preview" as const, preview: turn.preview } } : {}),
+          },
+        ]);
+        return;
+      }
       const q = await quoteBill({
         billerId: biller.id,
         paymentItem: item.code,
@@ -567,7 +641,8 @@ function ChatPage() {
       setApproval({
         receipt,
         reference: q.reference,
-        execute: (pin) => executeBill(pin, q.reference),
+        kind: "bill",
+        expiresAt: q.expiresIn > 0 ? Date.now() + q.expiresIn * 1000 : null,
       });
     } catch (error) {
       say(
@@ -575,17 +650,33 @@ function ChatPage() {
           ? error.message
           : "I couldn't price that payment. Nothing was sent — please try again.",
       );
+    } finally {
+      preparing.current = false;
     }
   };
 
-  const approved = (message: string) => {
+  /** Tell the customer what became of a payment, in chat. */
+  const reportOutcome = (outcome: PaymentOutcome, reference: string) => {
+    if (outcome.state === "done") {
+      setPayment(null);
+      setChatChoices([]);
+      sayPrivately(outcome.message);
+      void showReceipt(reference);
+      return;
+    }
+    if (outcome.state === "processing" || outcome.state === "unknown") {
+      setPayment(null);
+      setChatChoices([]);
+    }
+    sayPrivately(outcome.message);
+  };
+  reportOutcomeRef.current = reportOutcome;
+
+  const settled = (outcome: PaymentOutcome) => {
     const done = approval;
+    approvalBusy.current = false;
     setApproval(null);
-    setPayment(null);
-    setChatChoices([]);
-    say(message);
-    if (!done) return;
-    void showReceipt(done.reference);
+    if (done) reportOutcome(outcome, done.reference);
   };
 
   const send = (raw: string, media?: ChatMedia) => {
@@ -654,6 +745,29 @@ function ChatPage() {
     haptic();
     setText("");
     if (inputRef.current) inputRef.current.style.height = "auto";
+    // A plan tapped from the server's list: its exact name, and its own price
+    // when it is a fixed-price plan.
+    const chosenPlan = payment?.field === "plan" ? planOptions.current.get(t) : undefined;
+    if (payment && chosenPlan) {
+      planOptions.current = new Map();
+      const fixed = chosenPlan.fixed && chosenPlan.amountMinor > 0;
+      const turn = startPayment(payment.draft.service, "", user.fullName ?? "", {
+        ...payment.draft,
+        plan: chosenPlan.name,
+        ...(fixed
+          ? { amount: String(chosenPlan.amountMinor / 100), planFixed: true }
+          : { planFixed: false }),
+      });
+      setPayment(turn.state);
+      setChatChoices(turn.choices ?? []);
+      nellaSays([
+        {
+          text: turn.text,
+          ...(turn.preview ? { card: { kind: "preview" as const, preview: turn.preview } } : {}),
+        },
+      ]);
+      return;
+    }
     if (media) {
       nellaSays([
         {
@@ -684,6 +798,12 @@ function ChatPage() {
       if (turn) {
         setPayment(turn.state);
         setChatChoices(turn.choices ?? []);
+        planOptions.current = new Map();
+        if (
+          turn.state?.field === "plan" &&
+          (turn.state.draft.service === "data" || turn.state.draft.service === "cable")
+        )
+          void loadPlanChoices(turn.state.draft);
         nellaSays([
           {
             text: turn.text,
@@ -817,9 +937,20 @@ function ChatPage() {
       {approval && (
         <PaymentApproval
           receipt={approval.receipt}
-          onClose={() => setApproval(null)}
-          onApprove={approval.execute}
-          onApproved={approved}
+          expiresAt={approval.expiresAt}
+          onClose={() => {
+            if (!approvalBusy.current) setApproval(null);
+          }}
+          onApprove={(pin, onChecking) => {
+            approvalBusy.current = true;
+            return executeSafely(
+              { kind: approval.kind, reference: approval.reference, pin, phone: user.phone },
+              { onChecking },
+            ).finally(() => {
+              approvalBusy.current = false;
+            });
+          }}
+          onSettled={settled}
         />
       )}
       <header className="relative z-10 grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 bg-background px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
@@ -987,7 +1118,7 @@ function ChatPage() {
                 <div className="mt-2 rounded-xl bg-muted p-3">
                   <p className="text-sm font-semibold">Clear this chat?</p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    This removes the conversation saved in this browser.
+                    This removes the conversation saved on this phone.
                   </p>
                   <div className="mt-2 flex gap-2">
                     <Button
@@ -1033,7 +1164,7 @@ function ChatPage() {
                 <div className="mt-2 rounded-xl bg-muted p-3">
                   <p className="text-sm font-semibold">Log out of Nella?</p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    You can log back in with your PIN or biometrics.
+                    This clears the chat on this phone. Log back in with your phone number and PIN.
                   </p>
                   <div className="mt-2 flex gap-2">
                     <Button
@@ -1046,13 +1177,14 @@ function ChatPage() {
                     <Button
                       variant="destructive"
                       className="h-11 flex-1"
+                      disabled={loggingOut}
                       onClick={() => {
                         reply.cancel();
-                        if (!signOut()) {
-                          setNotice(STORAGE_NOTICE);
-                          return;
-                        }
-                        navigate({ to: "/auth", replace: true });
+                        setLoggingOut(true);
+                        void logout().finally(() => {
+                          setLoggingOut(false);
+                          navigate({ to: "/auth", replace: true });
+                        });
                       }}
                     >
                       Log out
@@ -1098,14 +1230,16 @@ function ChatPage() {
                 ))}
               </div>
             </section>
-            <Button
-              variant="ghost"
-              className="mt-2 h-11"
-              onClick={() => void startVoiceRecording()}
-            >
-              <Mic />
-              Voice note
-            </Button>
+            {FEATURES.voiceNotes && (
+              <Button
+                variant="ghost"
+                className="mt-2 h-11"
+                onClick={() => void startVoiceRecording()}
+              >
+                <Mic />
+                Voice note
+              </Button>
+            )}
             <Button variant="link" className="mt-2 h-11" onClick={() => setPanel("services")}>
               All money services
               <ArrowUp className="rotate-45" />
@@ -1873,11 +2007,13 @@ function ChatPage() {
               variant="plain"
               size="none"
               type="button"
-              onClick={() => setPhotoMenu((open) => !open)}
-              aria-label="Add attachment"
-              aria-expanded={photoMenu}
-              aria-controls="photo-options"
-              title="Add attachment"
+              onClick={() =>
+                FEATURES.photoPayments ? setPhotoMenu((open) => !open) : setPanel("services")
+              }
+              aria-label={FEATURES.photoPayments ? "Add attachment" : "Money services"}
+              aria-expanded={FEATURES.photoPayments ? photoMenu : undefined}
+              aria-controls={FEATURES.photoPayments ? "photo-options" : undefined}
+              title={FEATURES.photoPayments ? "Add attachment" : "Money services"}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent"
             >
               <Plus className="h-5 w-5" />
@@ -1917,6 +2053,17 @@ function ChatPage() {
               disabled={typing}
               aria-label="Send message"
               onPointerDown={(event) => event.preventDefault()}
+              className="mb-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40"
+            >
+              <ArrowUp className="h-5 w-5" />
+            </Button>
+          ) : !FEATURES.voiceNotes ? (
+            <Button
+              variant="plain"
+              size="none"
+              type="submit"
+              disabled
+              aria-label="Send message"
               className="mb-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40"
             >
               <ArrowUp className="h-5 w-5" />

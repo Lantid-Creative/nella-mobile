@@ -1,12 +1,13 @@
-// Browser-preview storage only; never an authentication authority for live services.
+// Non-secret device storage (localStorage) with a visible warning when a write fails.
+// Secrets (tokens, device id) never go here: they use secure-store.ts.
 export const STORAGE_NOTICE =
-  "Your browser couldn’t save this change. Keep this page open; changes may be lost when you leave.";
+  "Nella couldn’t save this change on this device. It may be lost when you close the app.";
 
 export function storageWarning() {
   window.dispatchEvent(new CustomEvent("nella-storage-warning", { detail: STORAGE_NOTICE }));
 }
 
-export function readDemoValue(key: string): unknown {
+export function readStoredValue(key: string): unknown {
   try {
     const value = localStorage.getItem(key);
     return value === null ? undefined : JSON.parse(value);
@@ -16,7 +17,7 @@ export function readDemoValue(key: string): unknown {
   }
 }
 
-export function writeDemoValue(key: string, value: unknown): boolean {
+export function writeStoredValue(key: string, value: unknown): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(value));
     return true;
@@ -26,7 +27,7 @@ export function writeDemoValue(key: string, value: unknown): boolean {
   }
 }
 
-export function removeDemoValue(key: string): boolean {
+export function removeStoredValue(key: string): boolean {
   try {
     localStorage.removeItem(key);
     return true;

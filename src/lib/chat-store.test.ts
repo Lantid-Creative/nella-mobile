@@ -1,0 +1,61 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { clearAllChats, loadChat, maskNumbers, saveChat, type ChatMsg } from "./chat-store";
+
+const at = 1_700_000_000_000;
+
+beforeEach(() => localStorage.clear());
+
+describe("chat transcript on the device", () => {
+  it("keeps plain conversation only: no cards, no money answers, numbers masked", () => {
+    const msgs: ChatMsg[] = [
+      { id: "1", role: "user", text: "send 5000 to 0123456789 gtb", at },
+      {
+        id: "2",
+        role: "nella",
+        text: "Here's your Nella wallet.",
+        card: { kind: "balance", amount: "₦9,000.00" },
+        at,
+      },
+      { id: "3", role: "nella", text: "Your last 2 transactions: …", ephemeral: true, at },
+      { id: "4", role: "nella", text: "What’s this transfer for?", at },
+    ];
+    expect(saveChat("8012345678", msgs)).toBe(true);
+    const saved = loadChat("8012345678");
+    expect(saved.map((m) => m.id)).toEqual(["1", "4"]);
+    expect(saved[0]?.text).toBe("send 5000 to ••••••6789 gtb");
+    expect(localStorage.getItem("nella.chat.v2.8012345678")).not.toContain("9,000");
+  });
+
+  it("cleans transcripts saved by older builds on load", () => {
+    localStorage.setItem(
+      "nella.chat.v2.8012345678",
+      JSON.stringify([
+        {
+          id: "a",
+          role: "nella",
+          text: "Here's your receipt.",
+          card: { kind: "receipt", title: "MONEY SENT", amount: 5, rows: [] },
+          at,
+        },
+        { id: "b", role: "user", text: "meter 45012345678", at },
+      ]),
+    );
+    const loaded = loadChat("8012345678");
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0]?.text).toBe("meter •••••••5678");
+  });
+
+  it("sign-out removes every transcript", () => {
+    saveChat("8012345678", [{ id: "1", role: "user", text: "hi", at }]);
+    saveChat("8099999999", [{ id: "1", role: "user", text: "hi", at }]);
+    localStorage.setItem("nella.theme", "dark");
+    clearAllChats();
+    expect(loadChat("8012345678")).toEqual([]);
+    expect(localStorage.getItem("nella.chat.v2.8099999999")).toBeNull();
+    expect(localStorage.getItem("nella.theme")).toBe("dark");
+  });
+
+  it("masks long digit runs only", () => {
+    expect(maskNumbers("₦5,000 to 0123456789")).toBe("₦5,000 to ••••••6789");
+  });
+});

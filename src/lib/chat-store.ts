@@ -1,12 +1,18 @@
-// The chat's local transcript (19 Nov 2026).
+// The chat's local transcript (19 Nov 2026, Dec 2026).
 //
-// Messages are the customer's own history on this phone: the transcript is
-// kept so the conversation survives a restart, but nothing here authorises
-// money. A receipt card only ever comes from the server's receipt, and an
-// approval card is a set of details awaiting a quote — never a payment.
+// Messages are the customer's own history on this phone: the conversation
+// survives a restart, but nothing here authorises money. A receipt card only
+// ever comes from the server's receipt, and an approval card is a set of
+// details awaiting a quote — never a payment.
+//
+// What survives a restart is plain conversation only. Cards (balances,
+// receipts, previews, approvals) and money answers (marked `ephemeral`) stay
+// in memory for this session and are never written to the device, and long
+// digit runs (account, meter and phone numbers) are masked in what is kept.
+// Nella's server is the record of every payment; Activity shows it again.
 import type { ReceiptPreview } from "./app-provisions";
 import { z } from "zod";
-import { readDemoValue, writeDemoValue, STORAGE_NOTICE } from "./demo-storage";
+import { readStoredValue, writeStoredValue, STORAGE_NOTICE } from "./local-store";
 
 export type ApprovalCard = {
   kind: "approval";
@@ -42,10 +48,48 @@ export type ChatMsg = {
   media?: ChatMedia | undefined;
   replyTo?: { id: string; role: "user" | "nella"; text: string } | undefined;
   reactions?: string[] | undefined;
+  /** Balances, activity, receipts and payment results: this session only. */
+  ephemeral?: boolean | undefined;
   at: number;
 };
 
-const chatKey = (phone: string) => `nella.chat.v2.${phone}`;
+const CHAT_PREFIX = "nella.chat.";
+const chatKey = (phone: string) => `${CHAT_PREFIX}v2.${phone}`;
+
+/** "0123456789" → "••••••6789": numbers that identify accounts never rest on the device. */
+export const maskNumbers = (text: string): string =>
+  text.replace(/\d{7,}/g, (digits) => "•".repeat(digits.length - 4) + digits.slice(-4));
+
+/** Only plain conversation is written down; see the note at the top. */
+export function persistableMessages(msgs: ChatMsg[]): ChatMsg[] {
+  return msgs.flatMap((message) => {
+    if (message.ephemeral || message.card) return [];
+    const { media: originalMedia, ...rest } = message;
+    const kept: ChatMsg = { ...rest };
+    if (kept.text !== undefined) kept.text = maskNumbers(kept.text);
+    if (kept.replyTo) kept.replyTo = { ...kept.replyTo, text: maskNumbers(kept.replyTo.text) };
+    if (originalMedia) {
+      const { previewUrl: _previewUrl, ...media } = originalMedia;
+      media.label = originalMedia.kind === "image" ? "Image attachment" : "Voice attachment";
+      kept.media = media;
+    }
+    return [kept];
+  });
+}
+
+/** Remove every saved transcript on this device (sign-out). */
+export function clearAllChats(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(CHAT_PREFIX)) keys.push(key);
+    }
+    keys.forEach((key) => localStorage.removeItem(key));
+  } catch {
+    /* storage unavailable: nothing was saved */
+  }
+}
 
 const approvalSchema = z.object({
   kind: z.literal("approval"),
@@ -130,14 +174,15 @@ const LEGACY_CHAT_COPY: Record<string, string> = {
 };
 
 export const loadChat = (phone: string) => {
-  const raw = readDemoValue(chatKey(phone));
+  const raw = readStoredValue(chatKey(phone));
   const messages: ChatMsg[] = Array.isArray(raw)
     ? raw.flatMap((value) => {
         const parsed = messageSchema.safeParse(value);
         return parsed.success ? [parsed.data] : [];
       })
     : [];
-  return messages.map((message): ChatMsg => {
+  // Older builds saved cards and full numbers: drop and mask them on the way in.
+  return persistableMessages(messages).map((message): ChatMsg => {
     if (!message.media) {
       if (message.text === undefined) return message;
       const migratedText = LEGACY_CHAT_COPY[message.text];
@@ -154,15 +199,8 @@ export const loadChat = (phone: string) => {
   });
 };
 
-export const saveChat = (phone: string, msgs: ChatMsg[]) => {
-  const persistentMessages = msgs.map((message) => {
-    if (!message.media) return message;
-    const { previewUrl: _previewUrl, ...media } = message.media;
-    media.label = message.media.kind === "image" ? "Image attachment" : "Voice attachment";
-    return { ...message, media };
-  });
-  return writeDemoValue(chatKey(phone), persistentMessages);
-};
+export const saveChat = (phone: string, msgs: ChatMsg[]) =>
+  writeStoredValue(chatKey(phone), persistableMessages(msgs));
 
 export { STORAGE_NOTICE };
 

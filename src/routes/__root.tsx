@@ -13,6 +13,8 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { themeBootScript, useThemeSync } from "../lib/theme";
 import { useNativeShell } from "../hooks/use-native-shell";
+import { useAppSession } from "../hooks/use-app-session";
+import { AppLock } from "../components/app-lock";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
 function NotFoundComponent() {
@@ -130,11 +132,13 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   useThemeSync();
   useNativeShell();
+  useAppSession();
 
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
+      <AppLock />
     </QueryClientProvider>
   );
 }

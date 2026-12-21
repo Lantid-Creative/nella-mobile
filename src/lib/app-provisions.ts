@@ -58,12 +58,14 @@ export type PaymentDraft = {
   provider: string;
   narration: string;
   plan: string;
+  /** The plan was picked from the provider's list and its price is the amount. */
+  planFixed?: boolean | undefined;
 };
 export function validatePaymentDraft(draft: PaymentDraft): string | null {
   const amount = Number(draft.amount);
   if (!Number.isFinite(amount) || amount <= 0) return "Enter an amount greater than zero.";
-  if ((draft.service === "transfer" || draft.service === "electricity") && amount < 100)
-    return "The minimum amount is ₦100.";
+  // The server's ₦100 minimum applies to every amount the customer types.
+  if (!draft.planFixed && amount < 100) return "The minimum amount is ₦100.";
   if (!draft.provider.trim()) return "Choose a bank or provider.";
   if (draft.service === "transfer" && !/^\d{10}$/.test(draft.destination))
     return "Enter a 10-digit account number.";

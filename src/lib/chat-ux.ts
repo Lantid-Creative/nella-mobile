@@ -68,3 +68,9 @@ export const filterChoices = (choices: string[], query: string) => {
 export const haptic = (ms = 8) => {
   void nativeHaptic(ms);
 };
+
+/** "2:59" for the quote countdown. */
+export function countdownLabel(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}

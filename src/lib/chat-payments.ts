@@ -118,7 +118,8 @@ function next(draft: PaymentDraft, sender: string, narrationDone = false): Turn 
     "provider",
     "destination",
     ...(["data", "cable", "electricity"].includes(draft.service) ? ["plan" as const] : []),
-    "amount",
+    // A plan picked from the provider's list already carries its price.
+    ...(draft.planFixed ? [] : ["amount" as const]),
   ];
   const field =
     fields.find((key) => !draft[key]) ??
@@ -218,6 +219,11 @@ export function answerPayment(
       choices: choices(state),
     };
   const draft = { ...state.draft };
+  // A new plan drops the old plan’s fixed price: ask for (or re-price) it again.
+  if (state.field === "plan" && draft.planFixed) {
+    draft.planFixed = false;
+    draft.amount = "";
+  }
   if (state.field !== "narration") {
     const extracted = parsePaymentRequest(draft.service, text, customerPhone);
     const details = state.editing
@@ -233,8 +239,7 @@ export function answerPayment(
         draft.amount &&
         (!Number.isFinite(Number(draft.amount)) || Number(draft.amount) <= 0
           ? "Please send an amount greater than zero."
-          : (draft.service === "transfer" || draft.service === "electricity") &&
-              Number(draft.amount) < 100
+          : Number(draft.amount) < 100
             ? "The minimum amount is ₦100."
             : "");
       if (amountError)
@@ -252,9 +257,12 @@ export function answerPayment(
       .match(/^(?:₦|NGN|naira)?\s*(\d+(?:\.\d{1,2})?)\s*(k)?(?:\s*naira)?$/i);
     const amount = match?.[1] ? Number(match[1]) * (match[2] ? 1000 : 1) : NaN;
     if (!Number.isFinite(amount) || amount <= 0) error = "Please send an amount greater than zero.";
-    else if ((draft.service === "transfer" || draft.service === "electricity") && amount < 100)
-      error = "The minimum amount is ₦100.";
-    else draft.amount = String(amount);
+    else if (amount < 100) error = "The minimum amount is ₦100.";
+    else {
+      draft.amount = String(amount);
+      // A typed amount replaces a plan's fixed price; the quote checks it again.
+      draft.planFixed = false;
+    }
   } else if (state.field === "destination") {
     const number = text.replace(/[\s-]/g, "");
     const valid =

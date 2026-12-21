@@ -19,11 +19,13 @@ import {
 } from "lucide-react";
 import type { PaymentField } from "@/lib/chat-payments";
 import {
-  biometricsAvailable,
-  disableBiometrics,
-  enableBiometrics,
-  hasBiometrics,
-} from "@/lib/biometrics";
+  lockEnabled,
+  lockSupport,
+  setLockEnabled,
+  verifyDeviceOwner,
+  type LockSupport,
+} from "@/lib/app-lock";
+import { isNativeShell } from "@/lib/native";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { NellaMascot } from "@/components/nella-mascot";
@@ -269,7 +271,7 @@ function PanelBody({
           title="Keep your PIN private"
           text="Nella never asks for your PIN in chat, by email or on a call. Your PIN is only entered in the secure approval sheet when you pay."
         />
-        <BiometricSetting user={user} />
+        <AppLockSetting user={user} />
         <div className="divide-y divide-border">
           {["Forgot payment PIN", "Change payment PIN", "Freeze my account"].map((label) => (
             <Action key={label} label={label} onClick={() => setSecurityStep(label)} />
@@ -772,41 +774,44 @@ function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => voi
   );
 }
 
-function BiometricSetting({ user }: { user: PublicUser }) {
-  const [available, setAvailable] = useState(false);
-  const [enabled, setEnabled] = useState(false);
+function AppLockSetting({ user }: { user: PublicUser }) {
+  const [support, setSupport] = useState<LockSupport | null>(null);
+  const [enabled, setEnabled] = useState(() => lockEnabled(user.phone));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   useEffect(() => {
     let active = true;
-    void biometricsAvailable().then((ok) => {
-      if (active) {
-        setAvailable(ok);
-        setEnabled(hasBiometrics(user.phone));
-      }
+    void lockSupport().then((result) => {
+      if (active) setSupport(result);
     });
     return () => {
       active = false;
     };
-  }, [user.phone]);
+  }, []);
+  // The browser build has no app lock: say nothing rather than offer it.
+  if (!isNativeShell()) return null;
   const toggle = async () => {
     setBusy(true);
     setMessage("");
     try {
       if (enabled) {
-        disableBiometrics(user.phone);
+        setLockEnabled(user.phone, false);
         setEnabled(false);
-        setMessage("Biometric unlock is off. Your PIN still works.");
-      } else {
-        await enableBiometrics(user.phone, user.fullName ?? "Nella");
-        setEnabled(true);
-        setMessage(
-          "Biometric unlock is on. Next time you open Nella, use your fingerprint, face or phone unlock to sign in.",
-        );
+        setMessage("App lock is off. Nella opens without asking for your device unlock.");
+        return;
       }
-    } catch (error) {
+      // Prove it works before relying on it.
+      if (!(await verifyDeviceOwner("Turn on app lock for Nella."))) {
+        setMessage("App lock was not turned on.");
+        return;
+      }
+      if (!setLockEnabled(user.phone, true)) {
+        setMessage("Nella couldn’t save this setting on this phone.");
+        return;
+      }
+      setEnabled(true);
       setMessage(
-        error instanceof Error ? error.message : "Biometric setup failed. Your PIN still works.",
+        "App lock is on. Nella asks for your biometrics or screen lock when it opens and after 5 minutes away.",
       );
     } finally {
       setBusy(false);
@@ -817,26 +822,24 @@ function BiometricSetting({ user }: { user: PublicUser }) {
       <div className="flex items-center gap-3">
         <ScanFace className="h-6 w-6 shrink-0 text-primary" />
         <div className="min-w-0">
-          <p className="text-sm font-bold">Biometric unlock</p>
+          <p className="text-sm font-bold">App lock</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {available
-              ? "Open the app with your fingerprint, face or your phone's unlock method. Payments still need your PIN."
-              : "This device doesn't offer biometric unlock here."}
+            {support === null
+              ? "Checking this phone…"
+              : support.available
+                ? "Ask for your phone’s biometrics or screen lock when Nella opens. Payments still need your Nella PIN, and you can always sign in with your phone number and PIN instead."
+                : support.reason}
           </p>
         </div>
       </div>
-      {available && (
+      {support?.available && (
         <Button
           variant={enabled ? "outline" : "default"}
           className="mt-3 h-11 w-full"
           disabled={busy}
           onClick={() => void toggle()}
         >
-          {busy
-            ? "Waiting for your device…"
-            : enabled
-              ? "Turn off biometric unlock"
-              : "Set up biometric unlock"}
+          {busy ? "Waiting for your phone…" : enabled ? "Turn off app lock" : "Turn on app lock"}
         </Button>
       )}
       {message && (

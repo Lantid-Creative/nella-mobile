@@ -1,10 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LockKeyhole, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { naira } from "@/lib/chat-store";
+import { countdownLabel } from "@/lib/chat-ux";
 import type { ReceiptPreview } from "@/lib/app-provisions";
-import type { ExecuteResult } from "@/lib/api";
+import { UNKNOWN_MESSAGE, type PaymentOutcome } from "@/lib/payment-reconcile";
 
 const DETAIL_ROWS = [
   "Recipient account",
@@ -25,28 +26,48 @@ const DETAIL_ROWS = [
 
 export function PaymentApproval({
   receipt,
+  expiresAt,
   onClose,
   onApprove,
-  onApproved,
+  onSettled,
 }: {
   receipt: ReceiptPreview;
+  /** When the server's quote stops accepting a PIN (epoch ms), if known. */
+  expiresAt?: number | null | undefined;
   onClose: () => void;
-  onApprove: (pin: string) => Promise<ExecuteResult>;
-  onApproved: (message: string) => void;
+  /** Executes with the PIN; `onChecking` fires when the answer was lost and checks begin. */
+  onApprove: (pin: string, onChecking: () => void) => Promise<PaymentOutcome>;
+  /** The payment went through, or is being confirmed: the sheet closes. */
+  onSettled: (outcome: PaymentOutcome) => void;
 }) {
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [finished, setFinished] = useState(false);
   const [shake, setShake] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  // Read by the lifecycle listeners, which must not close the sheet mid-payment.
+  const busyRef = useRef(false);
+  const expired = typeof expiresAt === "number" && now >= expiresAt;
+
+  useEffect(() => {
+    if (typeof expiresAt !== "number") return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [expiresAt]);
+
   const close = () => {
-    if (busy) return;
+    if (busyRef.current) return;
     setPin("");
     setError("");
     onClose();
   };
   useEffect(() => {
+    // Leaving the app clears the PIN; a payment already in flight keeps its
+    // sheet so its answer (or the check for it) is never lost.
     const visibility = () => {
-      if (document.hidden) {
+      if (document.hidden && !busyRef.current) {
         setPin("");
         setError("");
         onClose();
@@ -54,7 +75,7 @@ export function PaymentApproval({
     };
     const leave = () => {
       setPin("");
-      onClose();
+      if (!busyRef.current) onClose();
     };
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", leave);
@@ -65,17 +86,20 @@ export function PaymentApproval({
   }, [onClose]);
 
   const submitPin = async (value: string) => {
-    if (busy) return;
+    if (busyRef.current || finished || expired) return;
+    busyRef.current = true;
     setPin("");
     setBusy(true);
     setError("");
     try {
-      const result = await onApprove(value);
-      if (result.ok) {
-        onApproved(result.message);
+      const outcome = await onApprove(value, () => setChecking(true));
+      if (outcome.state !== "failed") {
+        busyRef.current = false;
+        onSettled(outcome);
         return;
       }
-      setError(result.message || "That payment was not approved. Nothing was sent.");
+      setError(outcome.message);
+      if (!outcome.retryable) setFinished(true);
       setShake((n) => n + 1);
       try {
         navigator.vibrate?.([30, 40, 30]);
@@ -83,9 +107,13 @@ export function PaymentApproval({
         /* unsupported */
       }
     } catch {
-      setError("Couldn’t reach Nella. Check your connection — nothing was sent twice.");
+      // Never guess: an unexpected fault is reported as "not confirmed yet".
+      busyRef.current = false;
+      onSettled({ state: "unknown", message: UNKNOWN_MESSAGE });
     } finally {
+      busyRef.current = false;
       setBusy(false);
+      setChecking(false);
     }
   };
 
@@ -93,6 +121,15 @@ export function PaymentApproval({
     event.preventDefault();
     if (/^\d{4}$/.test(pin)) void submitPin(pin);
   };
+
+  const locked = busy || finished || expired;
+  const status = checking
+    ? "We couldn’t confirm your payment yet — checking with Nella. Don’t close the app or send it again."
+    : busy
+      ? "Sending your payment…"
+      : expired
+        ? "This quote expired after 3 minutes, so nothing was sent. Go back and approve again for a fresh quote."
+        : "Your PIN approves this payment. Nella never asks for it in chat.";
 
   return (
     <Dialog
@@ -122,6 +159,11 @@ export function PaymentApproval({
                 </div>
               ))}
           </dl>
+          {typeof expiresAt === "number" && !expired && !busy && (
+            <p className="mt-3 text-xs text-muted-foreground" aria-live="off">
+              This quote holds for {countdownLabel(expiresAt - now)}
+            </p>
+          )}
         </div>
         <form onSubmit={submit} className="space-y-4">
           <label className="block text-sm font-semibold">
@@ -132,7 +174,7 @@ export function PaymentApproval({
               inputMode="numeric"
               autoComplete="off"
               maxLength={4}
-              disabled={busy}
+              disabled={locked}
               value={pin}
               onChange={(event) => {
                 const value = event.target.value.replace(/\D/g, "").slice(0, 4);
@@ -145,21 +187,25 @@ export function PaymentApproval({
               autoFocus
             />
           </label>
-          <p className="text-xs text-muted-foreground">
-            {busy
-              ? "Sending your payment…"
-              : "Your PIN approves this payment. Nella never asks for it in chat."}
+          <p role="status" className="text-xs text-muted-foreground">
+            {status}
           </p>
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
           )}
-          <Button type="submit" disabled={busy || pin.length !== 4} className="h-12 w-full">
+          <Button type="submit" disabled={locked || pin.length !== 4} className="h-12 w-full">
             <ShieldCheck />
             {busy ? "Processing…" : "Confirm payment"}
           </Button>
-          <Button type="button" variant="outline" className="h-11 w-full" onClick={close}>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 w-full"
+            disabled={busy}
+            onClick={close}
+          >
             Back to chat
           </Button>
         </form>
