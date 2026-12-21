@@ -162,9 +162,11 @@ export function startPayment(
   if (!seed) {
     const details = parsePaymentRequest(service, raw, customerPhone);
     Object.assign(draft, details);
-    // A legacy parser may mistake a data-plan size for money; only keep an
-    // amount explicitly identified by the conversational parser.
+    // A legacy parser may mistake a data-plan size for money, or take the
+    // first bank in its list when a message names two; only keep the amount
+    // and provider the conversational parser identified.
     draft.amount = details.amount ?? "";
+    draft.provider = details.provider ?? "";
   }
   return next(draft, sender);
 }

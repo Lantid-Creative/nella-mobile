@@ -1,24 +1,114 @@
 import { normalisePhone } from "./chat-store";
 import type { MoneyService, PaymentDraft } from "./app-provisions";
 
-const bankAliases: [string, RegExp][] = [
-  ["GTBank", /\b(?:gtb|gtbank|gt bank|guaranty trust(?: bank)?)\b/i],
-  ["Access Bank", /\baccess(?: bank)?\b/i],
-  ["Zenith Bank", /\bzenith(?: bank)?\b/i],
-  ["UBA", /\b(?:uba|united bank for africa)\b/i],
-  ["First Bank", /\b(?:first ?bank|fbn)\b/i],
-  ["OPay", /\bopay\b/i],
-  ["Moniepoint", /\bmoniepoint\b/i],
-  ["PalmPay", /\bpalmpay\b/i],
-  ["Kuda", /\bkuda\b/i],
-  ["Wema Bank", /\bwema(?: bank)?\b/i],
-  ["VFD", /\bvfd\b/i],
-  ["Fidelity", /\bfidelity(?: bank)?\b/i],
-  ["Sterling", /\bsterling(?: bank)?\b/i],
-  ["Union", /\bunion(?: bank)?\b/i],
-  ["Stanbic", /\bstanbic(?: ibtc)?\b/i],
-  ["FCMB", /\bfcmb\b/i],
+// Bank names. "strong" patterns only ever mean the bank; "weak" ones are
+// everyday words ("access", "union", "first") that only count as a bank when
+// they sit where a bank goes: next to the account number, or after to/at/in.
+const banks: { name: string; strong: RegExp; weak?: RegExp }[] = [
+  { name: "GTBank", strong: /\b(?:gtb|gtbank|gt bank|guaranty trust(?: bank)?)\b/gi },
+  { name: "Access Bank", strong: /\baccess bank\b/gi, weak: /\baccess\b/gi },
+  { name: "Zenith Bank", strong: /\bzenith(?: bank)?\b/gi },
+  { name: "UBA", strong: /\b(?:uba|united bank for africa)\b/gi },
+  { name: "First Bank", strong: /\b(?:first ?bank|fbn)\b/gi, weak: /\bfirst\b/gi },
+  { name: "OPay", strong: /\bopay\b/gi },
+  { name: "Moniepoint", strong: /\bmoniepoint\b/gi },
+  { name: "PalmPay", strong: /\bpalmpay\b/gi },
+  { name: "Kuda", strong: /\bkuda\b/gi },
+  { name: "Wema Bank", strong: /\bwema(?: bank)?\b/gi },
+  { name: "VFD", strong: /\bvfd\b/gi },
+  { name: "Fidelity", strong: /\bfidelity(?: bank)?\b/gi },
+  { name: "Sterling", strong: /\bsterling(?: bank)?\b/gi },
+  { name: "Union", strong: /\bunion bank\b/gi, weak: /\bunion\b/gi },
+  { name: "Stanbic", strong: /\bstanbic(?: ibtc)?\b/gi },
+  { name: "FCMB", strong: /\bfcmb\b/gi },
 ];
+
+type Found = { name: string; text: string; index: number };
+
+function matchesOf(pattern: RegExp, raw: string): { text: string; index: number }[] {
+  return [...raw.matchAll(new RegExp(pattern.source, pattern.flags))].map((m) => ({
+    text: m[0],
+    index: m.index ?? 0,
+  }));
+}
+
+/**
+ * The one bank the message names, or null when it names none or more than
+ * one ("send 5000 to union 0123456789 for first bank stuff" is ambiguous:
+ * Nella asks rather than guess).
+ */
+export function findBank(raw: string, account?: string): Found | null {
+  const accountAt = account ? raw.indexOf(account) : -1;
+  const found: Found[] = [];
+  for (const bank of banks) {
+    const strong = matchesOf(bank.strong, raw);
+    strong.forEach((m) => found.push({ name: bank.name, ...m }));
+    if (!bank.weak) continue;
+    for (const m of matchesOf(bank.weak, raw)) {
+      if (strong.some((s) => m.index >= s.index && m.index < s.index + s.text.length)) continue;
+      const before = raw.slice(Math.max(0, m.index - 6), m.index).toLowerCase();
+      const end = m.index + m.text.length;
+      const accountEnd = accountAt + (account?.length ?? 0);
+      const nextToAccount =
+        accountAt >= 0 &&
+        ((end <= accountAt && /^\s*$/.test(raw.slice(end, accountAt))) ||
+          (m.index >= accountEnd && /^\s*$/.test(raw.slice(accountEnd, m.index))));
+      if (nextToAccount || /\b(?:to|at|in|via)\s+$/.test(before) || raw.trim() === m.text)
+        found.push({ name: bank.name, ...m });
+    }
+  }
+  const names = new Set(found.map((f) => f.name));
+  if (names.size !== 1) return null;
+  return found.sort((a, b) => a.index - b.index)[0] ?? null;
+}
+
+/** "5,000" / "500.000" (dot thousands) / "1.5" → a number, or NaN. */
+function toNumber(digits: string): number {
+  const text = digits.replace(/,/g, "");
+  if (/^\d{1,3}(?:\.\d{3})+$/.test(text)) return Number(text.replace(/\./g, ""));
+  return Number(text);
+}
+
+const NUM = String.raw`(\d{1,3}(?:[,.]\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)`;
+
+function scaled(value: string, suffix: string | undefined): number {
+  const base = toNumber(value);
+  const unit = suffix?.toLowerCase();
+  return unit === "k" ? base * 1000 : unit === "m" ? base * 1_000_000 : base;
+}
+
+/**
+ * The amount of money in a message, or undefined. Order of trust:
+ *  1. a currency marker (₦, N, NGN, naira) or a k/m suffix — the largest one;
+ *  2. a number right after send/transfer/pay/buy/recharge/amount/for/of/with,
+ *     unless it counts things ("2 bags") or is a data size;
+ *  3. a reply that is only a number.
+ * "for 2 bags of rice 5000 naira" is 5000, never 2.
+ */
+export function findAmount(text: string): number | undefined {
+  const marked: number[] = [];
+  const patterns = [
+    new RegExp(String.raw`(?:₦|\bNGN|\bN(?=\s?\d))\s?${NUM}\s*([km])?\b`, "gi"),
+    new RegExp(String.raw`(?<![\w.,])${NUM}\s*([km])?\s*(?:naira|ngn)\b`, "gi"),
+    new RegExp(String.raw`(?<![\w.,])${NUM}\s*([km])\b`, "gi"),
+  ];
+  for (const pattern of patterns)
+    for (const m of text.matchAll(pattern)) {
+      const value = scaled(m[1] ?? "", m[2]);
+      if (Number.isFinite(value) && value > 0) marked.push(value);
+    }
+  if (marked.length) return Math.max(...marked);
+  const keyword = text.match(
+    new RegExp(
+      String.raw`\b(?:send|transfer|pay|buy|recharge|amount(?:\s+of)?|worth(?:\s+of)?|for|of|with)\s+${NUM}(?![\d.,]*\s*(?:gb|mb)\b)(?!\s*(?:bags?|pieces?|items?|people|days?|months?|years?)\b)`,
+      "i",
+    ),
+  );
+  if (keyword?.[1]) return toNumber(keyword[1]);
+  const alone = text.match(new RegExp(String.raw`^\s*${NUM}\s*$`));
+  if (alone?.[1]) return toNumber(alone[1]);
+  return undefined;
+}
 
 /** Extract only explicit editable details; never guess a network, plan or approval. */
 export function parsePaymentRequest(
@@ -27,9 +117,17 @@ export function parsePaymentRequest(
   customerPhone?: string,
 ): Partial<PaymentDraft> {
   const details: Partial<PaymentDraft> = {};
+  const number = raw.match(
+    service === "transfer"
+      ? /\b\d{10}\b/
+      : service === "airtime" || service === "data"
+        ? /(?:\+?234[789][01]\d{8}|\b0[789][01]\d{8})\b/
+        : /\b\d{6,20}\b/,
+  )?.[0];
+  const bank = service === "transfer" ? findBank(raw, number) : null;
   const provider =
     service === "transfer"
-      ? bankAliases.find(([, pattern]) => pattern.test(raw))?.[0]
+      ? bank?.name
       : raw.match(
           service === "airtime" || service === "data"
             ? /\b(MTN|Airtel|Glo|9mobile)\b/i
@@ -38,13 +136,6 @@ export function parsePaymentRequest(
               : /\b(Ikeja|Eko|Abuja|Ibadan) Electric\b/i,
         )?.[0];
   if (provider) details.provider = provider;
-  const number = raw.match(
-    service === "transfer"
-      ? /\b\d{10}\b/
-      : service === "airtime" || service === "data"
-        ? /(?:\+?234[789][01]\d{8}|\b0[789][01]\d{8})\b/
-        : /\b\d{6,20}\b/,
-  )?.[0];
   if (number) {
     const phone = normalisePhone(number);
     if (service === "airtime" || service === "data") {
@@ -64,19 +155,13 @@ export function parsePaymentRequest(
         ? raw.match(/\b\d+(?:\.\d+)?\s*(?:GB|MB)\b/i)?.[0]
         : undefined;
   if (plan) details.plan = plan;
-  // Remove recipient and plan numbers before looking for money. Bare numbers are
-  // amounts only with payment context, currency or an unambiguous standalone reply.
+  // Remove recipient, plan and provider before looking for money, so an
+  // account number, a phone number or "2GB" is never read as an amount.
   const remainder = raw
-    .replace(number ?? /$^/, "")
-    .replace(plan ?? /$^/, "")
-    .replace(provider ?? /$^/, "")
-    .replace(/,/g, "");
-  const amount =
-    remainder.match(
-      /(?:₦|\bNGN\s*|\bnaira\s*|\b(?:send|transfer|pay|buy|recharge|amount|for|of)\s+)(\d+(?:\.\d{1,2})?)\s*(k)?\b/i,
-    ) ??
-    remainder.match(/\b(\d+(?:\.\d{1,2})?)\s*(k)?\s*(?:naira|airtime|recharge)\b/i) ??
-    remainder.match(/^\s*(\d+(?:\.\d{1,2})?)\s*(k)?\s*$/i);
-  if (amount?.[1]) details.amount = String(Number(amount[1]) * (amount[2] ? 1000 : 1));
+    .replace(number ?? /$^/, " ")
+    .replace(plan ?? /$^/, " ")
+    .replace(bank?.text ?? provider ?? /$^/, " ");
+  const amount = findAmount(remainder);
+  if (amount !== undefined) details.amount = String(amount);
   return details;
 }
