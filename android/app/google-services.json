@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "786888721860",
+    "project_id": "nella-app-lantid",
+    "storage_bucket": "nella-app-lantid.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:786888721860:android:f86fef51f3181846d9d091",
+        "android_client_info": {
+          "package_name": "creative.lantid.nella"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAH3c7zHZVPwLpCt5U94g2h_-TZmwHY3zw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -10,6 +10,23 @@ app posted to `POST /api/mobile/v1/devices/push`. A tap opens `/chat`, and the
 app fires `nella-push-open` so the chat re-polls `GET /inbox`; a push that
 arrives while the app is open fires `nella-push-received` (in-app toast).
 
+## Status (22 Dec 2026)
+
+- Firebase project **Nella** (`nella-app-lantid`) exists, with the Android app
+  and the iOS app registered as `creative.lantid.nella`. Analytics is off.
+- `android/app/google-services.json` and `ios/App/App/GoogleService-Info.plist`
+  are **committed**: the repository is private and both files are identifier
+  bundles, not secrets (Google: Firebase config keys are safe to ship in apps).
+  So step 1 below is done; an Android release build picks push up as is.
+- Server: service account `nella-fcm@nella-app-lantid.iam.gserviceaccount.com`
+  holds only `roles/firebasecloudmessaging.admin`; its key is in
+  `FCM_SERVICE_ACCOUNT_JSON` in `/etc/nella.env` and `/etc/nella-dev.env`, and
+  both services mint FCM tokens with it. So step 2 is done; no key file is
+  kept anywhere else.
+- Still to do: iOS section 4 (APNs key from Apple, Xcode capabilities,
+  FirebaseMessaging package, add the plist to the App target, then flip
+  `IOS_PUSH_READY` in `src/lib/push.ts`). Needs a Mac and the Apple account.
+
 ## 1. Firebase project (once)
 
 1. <https://console.firebase.google.com> → **Add project** → name it `Nella`
@@ -25,11 +42,8 @@ arrives while the app is open fires `nella-push-received` (in-app toast).
      that file exists, and sets the resource `nella_push_configured` from its
      presence. The app asks the native `NellaShell.pushStatus()` before
      registering, so a build without the file never crashes.
-   - The file holds no secret (it is an identifier bundle), but the
-     repository is public-ish via Lovable: keep it out of git and have CI
-     write it from a secret, like `keystore.properties`
-     (`gh secret set GOOGLE_SERVICES_JSON < android/app/google-services.json`
-     and a workflow step that writes it before `gradlew bundleRelease`).
+   - The file holds no secret (it is an identifier bundle) and is committed
+     (the repository is private; see Status above).
 4. Rebuild: `npm run cap:sync && cd android && ./gradlew bundleRelease`.
 
 ## 2. Server credentials (once)
