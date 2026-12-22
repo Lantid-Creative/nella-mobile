@@ -20,7 +20,7 @@
 //   proof = base64url(HMAC-SHA256(secret, `${challenge}|${purpose}|${reference}`))
 //
 // The HMAC key is the secret's 32 raw bytes (the base64url string decoded).
-import { apiRequest } from "./api";
+import { ApiError, apiRequest } from "./api";
 import type { Approval, ApprovalPurpose } from "./cards";
 import { isNativeShell } from "./native";
 import { secureGet, secureRemove, secureSet } from "./secure-store";
@@ -318,10 +318,25 @@ export async function unlockBiometric(
     key: {
       keyId: stored.keyId,
       sign: async (purpose, reference) => {
-        const { challenge } = await request<{ challenge: string; expiresAt?: string }>(
-          `${BASE}/challenge`,
-          { method: "POST", body: JSON.stringify({}) },
-        );
+        const res = await request<{
+          ok?: boolean;
+          challenge?: unknown;
+          code?: unknown;
+          message?: unknown;
+        }>(`${BASE}/challenge`, { method: "POST", body: JSON.stringify({}) });
+        const challenge = typeof res?.challenge === "string" ? res.challenge : "";
+        if (!challenge) {
+          // HTTP 200 {ok:false, code:"not_enrolled"}: the server no longer knows this
+          // phone's key (PIN changed, reset, freeze). Forget it and use the PIN.
+          if (res?.code === "not_enrolled") await forgetKey(phone);
+          throw new ApiError(
+            409,
+            typeof res?.code === "string" ? res.code : "no_challenge",
+            typeof res?.message === "string" && res.message
+              ? res.message
+              : "Biometric approval isn’t available right now. Use your PIN.",
+          );
+        }
         const proof = await computeProof(stored.secret, challenge, purpose, reference);
         return { biometric: { keyId: stored.keyId, challenge, proof } };
       },

@@ -193,4 +193,17 @@ describe("api session", () => {
     expect(localStorage.getItem("nella.auth.v1")).toBeNull();
     expect(calls("/auth/logout")).toBe(1);
   });
+
+  it("never signs in from a reply that granted no session", async () => {
+    for (const body of [
+      { ok: false, code: "bad_pin", message: "Wrong PIN. 4 tries left." },
+      { ok: true, user: USER },
+      {},
+    ]) {
+      route(() => json(body));
+      await expect(signIn("2348012345678", "1234")).rejects.toBeInstanceOf(ApiError);
+      expect(currentUser()).toBeNull();
+      expect(localStorage.getItem("nella.auth.v1")).toBeNull();
+    }
+  });
 });

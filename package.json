@@ -33,6 +33,8 @@
     "@aparajita/capacitor-secure-storage": "8.0.1",
     "@capacitor/android": "8",
     "@capacitor/app": "8",
+    "@capacitor/browser": "8",
+    "@capacitor/camera": "8",
     "@capacitor/core": "8",
     "@capacitor/filesystem": "8",
     "@capacitor/haptics": "8",

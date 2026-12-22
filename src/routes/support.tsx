@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { Mail, MessageCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { LegalPage } from "@/components/legal-page";
 import { SUPPORT_EMAIL } from "@/lib/store-links";
 
@@ -22,19 +24,27 @@ function SupportPage() {
   return (
     <LegalPage title="Help" updated="19 November 2026">
       <p>
-        The fastest way to reach a person is WhatsApp on{" "}
-        <a
-          href={WHATSAPP}
-          className="text-primary hover:underline"
-          target="_blank"
-          rel="noreferrer"
-        >
-          +234 807 957 4994
-        </a>
-        . You can also email <span className="text-foreground">{SUPPORT_EMAIL}</span>. For a payment
-        question, include the reference from your receipt and what happened — never your PIN, OTP or
-        bank password.
+        The fastest way to reach a person is WhatsApp. For a payment question, include the reference
+        from your receipt and what happened — never your PIN, OTP or bank password.
       </p>
+      <div className="-mt-2 grid gap-2">
+        <Button className="h-12 w-full rounded-2xl text-[15px] font-bold" asChild>
+          <a href={WHATSAPP} target="_blank" rel="noreferrer">
+            <MessageCircle />
+            WhatsApp +234 807 957 4994
+          </a>
+        </Button>
+        <Button
+          variant="outline"
+          className="h-12 w-full rounded-2xl text-[15px] font-semibold text-foreground"
+          asChild
+        >
+          <a href={`mailto:${SUPPORT_EMAIL}`}>
+            <Mail />
+            {SUPPORT_EMAIL}
+          </a>
+        </Button>
+      </div>
 
       <section>
         <h2>If a payment looks wrong</h2>
@@ -67,8 +77,9 @@ function SupportPage() {
       <section>
         <h2>Opening an account</h2>
         <p>
-          New accounts are opened with our team rather than from inside the app. Message us on
-          WhatsApp and we will take you through the identity checks the bank requires.
+          Tap <strong className="text-foreground">Open an account</strong> on the log-in screen — it
+          takes about two minutes. You can also message us on WhatsApp and we will take you through
+          the identity checks the bank requires.
         </p>
       </section>
 

@@ -56,11 +56,14 @@ const config: CapacitorConfig = {
       splashFullScreen: true,
       splashImmersive: false,
     },
-    // A push that arrives while Nella is open becomes an in-app toast
-    // (src/lib/push.ts fires "nella-push-received"), not a system banner.
+    // A push that arrives while Nella is open becomes an in-app toast or
+    // banner (src/lib/push.ts fires "nella-push-received"), never a second
+    // system banner. "sound" alone lets iOS play the push's own sound (money
+    // and security alerts have one; the morning insight has none) without a
+    // banner; Android ignores it and src/lib/push.ts gives a haptic instead.
     // Android needs google-services.json first — see docs/push-setup.md.
     PushNotifications: {
-      presentationOptions: [],
+      presentationOptions: ["sound"],
     },
     Keyboard: {
       // The chat composer manages its own viewport, so the web view must not

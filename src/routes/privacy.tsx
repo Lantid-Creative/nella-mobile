@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { externalClick } from "@/lib/open-external";
 import { LegalPage } from "@/components/legal-page";
 import { PRIVACY_URL, SUPPORT_EMAIL } from "@/lib/store-links";
 
@@ -25,7 +26,7 @@ function PrivacyPage() {
         <>
           This page explains what the Nella app collects and why. Nella’s full privacy policy lives
           at{" "}
-          <a href={PRIVACY_URL} className="text-primary hover:underline">
+          <a href={PRIVACY_URL} onClick={externalClick} className="font-semibold text-primary">
             {new URL(PRIVACY_URL).hostname}
             {new URL(PRIVACY_URL).pathname}
           </a>{" "}
@@ -68,8 +69,8 @@ function PrivacyPage() {
           <li>
             <strong className="text-foreground">Technical information.</strong> Your device type,
             app version, IP address, a random per-install device id that your sign-in is bound to,
-            and the times you sign in, so we can keep the service secure and diagnose faults. If
-            you allow notifications, we also keep the push token for this phone to send you account
+            and the times you sign in, so we can keep the service secure and diagnose faults. If you
+            allow notifications, we also keep the push token for this phone to send you account
             alerts. The app does not use advertising identifiers.
           </li>
           <li>

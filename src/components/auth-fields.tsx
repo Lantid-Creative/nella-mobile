@@ -6,7 +6,7 @@
 //   autofill and the keyboard's delete key all just work.
 // - DobFields: day / month / year boxes instead of the Android date picker,
 //   which opens on today's year and makes people scroll back decades.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { formatPhone } from "@/lib/mobile-ux";
 import { cn } from "@/lib/utils";
 
@@ -40,6 +40,7 @@ export function PhoneField({
         aria-describedby={describedBy}
         className="h-full min-w-0 flex-1 bg-transparent px-3 text-lg font-semibold tracking-wide tabular-nums text-foreground outline-none placeholder:font-medium placeholder:text-muted-foreground/70"
         inputMode="tel"
+        enterKeyHint="next"
         autoComplete="tel-national"
         autoFocus={autoFocus}
         placeholder="707 443 0088"
@@ -75,6 +76,7 @@ export function DigitBoxes({
   autoFocus = true,
   autoComplete = "off",
   invalid = false,
+  inputRef,
 }: {
   label: string;
   length: number;
@@ -85,8 +87,11 @@ export function DigitBoxes({
   autoFocus?: boolean;
   autoComplete?: string;
   invalid?: boolean;
+  /** For callers that move focus back here themselves (e.g. after a wrong PIN). */
+  inputRef?: RefObject<HTMLInputElement | null>;
 }) {
-  const ref = useRef<HTMLInputElement>(null);
+  const ownRef = useRef<HTMLInputElement>(null);
+  const ref = inputRef ?? ownRef;
   const [focused, setFocused] = useState(autoFocus);
   const boxes = useMemo(() => Array.from({ length }, (_, i) => value[i] ?? ""), [length, value]);
   return (
@@ -97,6 +102,7 @@ export function DigitBoxes({
         aria-invalid={invalid || undefined}
         className="absolute inset-0 z-10 h-full w-full cursor-text opacity-0"
         inputMode="numeric"
+        enterKeyHint="done"
         pattern="\d*"
         type={secret ? "password" : "text"}
         autoComplete={autoComplete}
@@ -184,6 +190,7 @@ export function DobFields({ value, onChange }: { value: string; onChange: (iso: 
           aria-label="Day of birth"
           className={box}
           inputMode="numeric"
+          enterKeyHint="next"
           autoComplete="bday-day"
           autoFocus
           placeholder="DD"
@@ -203,6 +210,7 @@ export function DobFields({ value, onChange }: { value: string; onChange: (iso: 
           aria-label="Month of birth"
           className={box}
           inputMode="numeric"
+          enterKeyHint="next"
           autoComplete="bday-month"
           placeholder="MM"
           maxLength={2}
@@ -221,6 +229,7 @@ export function DobFields({ value, onChange }: { value: string; onChange: (iso: 
           aria-label="Year of birth"
           className={box}
           inputMode="numeric"
+          enterKeyHint="next"
           autoComplete="bday-year"
           placeholder="YYYY"
           maxLength={4}

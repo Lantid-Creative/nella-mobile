@@ -2,6 +2,7 @@ import { useState, type ComponentProps } from "react";
 import { AlertCircle, ChevronRight, RefreshCw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CardView } from "@/components/cards";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { NellaMascot } from "@/components/nella-mascot";
 import { MessageGestures, toggleReaction } from "@/components/message-gestures";
 import type { CardContext } from "@/lib/cards";
@@ -111,7 +112,9 @@ export function ChatThread({
                       }))
                     }
                   >
-                    <MessageContent m={m} account={account} onEditPreview={editPreviewFor(m)} />
+                    <ErrorBoundary name="chat_message" resetKey={m} variant="inline">
+                      <MessageContent m={m} account={account} onEditPreview={editPreviewFor(m)} />
+                    </ErrorBoundary>
                   </MessageGestures>
                 </div>
               )}
@@ -120,7 +123,9 @@ export function ChatThread({
               <div className="nc-cards mt-2 space-y-3 pl-9">
                 {cards.map((card, i) => (
                   <div key={`${m.id}-${i}`} className="message-enter w-full">
-                    <CardView card={card} ctx={ctx} />
+                    <ErrorBoundary name={`chat_card:${card.kind}`} resetKey={card}>
+                      <CardView card={card} ctx={ctx} />
+                    </ErrorBoundary>
                   </div>
                 ))}
               </div>

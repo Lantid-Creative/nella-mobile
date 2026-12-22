@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, LockKeyhole, MessageCircle } from "lucide-react";
 import { currentUser, initSession, signIn, takeSignedOutReason, ApiError } from "@/lib/api";
@@ -147,7 +147,7 @@ function AuthPage() {
             href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I need help logging in.")}`}
             target="_blank"
             rel="noreferrer"
-            className="flex h-10 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-white/90 backdrop-blur"
+            className="flex h-11 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-white/90 backdrop-blur"
           >
             <MessageCircle className="h-4 w-4" /> Help
           </a>
@@ -188,7 +188,7 @@ function AuthPage() {
                 <Button
                   type="button"
                   variant="ghost"
-                  className="h-10 shrink-0 rounded-full px-3 text-sm font-semibold text-primary"
+                  className="h-11 shrink-0 rounded-full px-3 text-sm font-semibold text-primary"
                   onClick={notYou}
                   disabled={busy}
                 >
@@ -214,7 +214,7 @@ function AuthPage() {
                 <span className="text-sm font-semibold">PIN</span>
                 <button
                   type="button"
-                  className="h-8 text-xs font-semibold text-muted-foreground underline-offset-4 hover:underline"
+                  className="-my-2 -mr-2 h-11 rounded-full px-3 text-xs font-semibold text-primary"
                   onClick={() => setShowPin(!showPin)}
                 >
                   {showPin ? "Hide" : "Show"}
@@ -249,7 +249,7 @@ function AuthPage() {
                   href={`${WHATSAPP}?text=${encodeURIComponent("I need help resetting my Nella PIN.")}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex h-10 items-center text-sm font-bold text-primary underline-offset-4 hover:underline"
+                  className="flex h-11 items-center rounded-full px-4 text-sm font-bold text-primary"
                 >
                   Forgot PIN?
                 </a>
@@ -296,7 +296,7 @@ function AuthPage() {
             href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I'd like to open an account.")}`}
             target="_blank"
             rel="noreferrer"
-            className="mx-auto mt-1 inline-flex h-10 items-center text-xs font-semibold text-muted-foreground underline-offset-4 hover:underline"
+            className="mx-auto mt-1 inline-flex h-11 items-center rounded-full px-4 text-sm font-semibold text-muted-foreground"
           >
             or open one on WhatsApp
           </a>
@@ -305,19 +305,22 @@ function AuthPage() {
             <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
               <LockKeyhole className="h-3.5 w-3.5" /> Nella never asks for your PIN in chat
             </p>
-            <p className="mt-1.5 flex items-center justify-center gap-2 text-[11px] text-muted-foreground">
-              <a href="/privacy" className="underline underline-offset-2">
+            <nav
+              aria-label="About Nella"
+              className="mt-1 flex items-center justify-center text-xs font-semibold text-muted-foreground"
+            >
+              <Link to="/privacy" className="flex h-11 items-center px-3">
                 Privacy
-              </a>
+              </Link>
               <span aria-hidden>·</span>
-              <a href="/terms" className="underline underline-offset-2">
+              <Link to="/terms" className="flex h-11 items-center px-3">
                 Terms
-              </a>
+              </Link>
               <span aria-hidden>·</span>
-              <a href="/support" className="underline underline-offset-2">
-                Support
-              </a>
-            </p>
+              <Link to="/support" className="flex h-11 items-center px-3">
+                Help
+              </Link>
+            </nav>
           </footer>
         </div>
       </section>

@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LockKeyhole, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  SheetGrabber,
+} from "@/components/ui/dialog";
 import { BiometricIcon } from "./biometric-icon";
 import { biometricLabel, unlockBiometric, type BiometricKind } from "@/lib/biometric-approval";
 import type { Approval, CardContext } from "@/lib/cards";
@@ -90,6 +96,7 @@ export function ApprovalSheet({
       }}
     >
       <DialogContent className="nella-approval left-0 top-auto bottom-0 max-h-[calc(var(--app-height,100dvh)-1rem)] overflow-y-auto translate-x-0 translate-y-0 rounded-t-3xl px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-6 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
+        <SheetGrabber className="absolute left-1/2 top-0 h-6 w-32 -translate-x-1/2" />
         <div className="pr-12">
           <LockKeyhole className="mb-3 h-6 w-6 text-primary" />
           <DialogTitle>{request.title}</DialogTitle>

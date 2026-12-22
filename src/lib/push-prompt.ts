@@ -11,8 +11,9 @@
 
 const TITLE = "Want me to tell you when money moves?";
 const BODY =
-  "I'll ping you when money lands, when a payment goes through, and when a bill is due. " +
-  "Amounts stay hidden on your lock screen unless you choose to show them.";
+  "I'll ping you when money lands, when a payment goes through, when a bill is due, " +
+  "and if someone signs in to your account. Amounts and names stay off your lock screen " +
+  "unless you choose to show them.";
 
 /** Resolves true when the customer wants notifications. */
 export function askPushPrePrompt(): Promise<boolean> {

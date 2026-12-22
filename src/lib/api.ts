@@ -145,6 +145,34 @@ let device: string | null = null;
 let ready: Promise<void> | null = null;
 let writes: Promise<unknown> = Promise.resolve();
 
+const text = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+const finite = (v: unknown, fallback = 0): number => {
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return typeof n === "number" && Number.isFinite(n) ? n : fallback;
+};
+const record = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+/**
+ * The account as the screens expect it, whatever an older app version saved
+ * or an older server sent (missing kycStep, fullName "" instead of null…).
+ */
+export function readPublicUser(value: unknown): PublicUser {
+  const v = record(value);
+  const fullName = text(v["fullName"]).trim();
+  const accountNumber = text(v["accountNumber"]).trim();
+  return {
+    phone: text(v["phone"]),
+    fullName: fullName || null,
+    tier: finite(v["tier"], 1),
+    status: text(v["status"]),
+    accountNumber: accountNumber || null,
+    bankName: text(v["bankName"]) || "VFD Microfinance Bank",
+    onboardingComplete: v["onboardingComplete"] === true,
+    kycStep: finite(v["kycStep"], 0),
+  };
+}
+
 function isStoredSession(value: unknown): value is StoredSession {
   if (!value || typeof value !== "object") return false;
   const v = value as Partial<StoredSession>;
@@ -201,7 +229,8 @@ export function initSession(): Promise<void> {
       const raw = await secureGet(SESSION_KEY);
       const parsed: unknown = raw ? JSON.parse(raw) : null;
       // Unless something signed in while we were loading.
-      if (!session) session = isStoredSession(parsed) ? parsed : null;
+      if (!session)
+        session = isStoredSession(parsed) ? { ...parsed, user: readPublicUser(parsed.user) } : null;
     } catch {
       /* unreadable: signed out */
     }
@@ -329,9 +358,9 @@ function refreshSession(): Promise<boolean> {
       });
       // Signed out (or someone else signed in) while this was in flight.
       if (session !== current) return session !== null;
+      const grant = requireGrant(rotated);
       saveSession({
-        accessToken: rotated.accessToken,
-        refreshToken: rotated.refreshToken,
+        ...grant,
         expiresAt: Date.now() + rotated.expiresIn * 1000,
         user: current.user,
       });
@@ -396,6 +425,34 @@ export interface SignInResult {
   user: PublicUser;
 }
 
+/**
+ * A session is only ever saved from a reply that really granted one: anything
+ * else (an `ok:false` refusal sent with HTTP 200, a proxy page, an empty body)
+ * is refused here instead of signing the customer into an empty account.
+ */
+function requireGrant(res: unknown): { accessToken: string; refreshToken: string } {
+  const r = (res ?? {}) as {
+    ok?: unknown;
+    accessToken?: unknown;
+    refreshToken?: unknown;
+    message?: unknown;
+    code?: unknown;
+  };
+  const errMsg =
+    typeof r.message === "string" && r.message.trim()
+      ? r.message
+      : "Couldn’t sign you in. Check your number and PIN, then try again.";
+  if (
+    r.ok === false ||
+    typeof r.accessToken !== "string" ||
+    !r.accessToken ||
+    typeof r.refreshToken !== "string" ||
+    !r.refreshToken
+  )
+    throw new ApiError(401, typeof r.code === "string" ? r.code : "bad_credentials", errMsg);
+  return { accessToken: r.accessToken, refreshToken: r.refreshToken };
+}
+
 export async function signIn(phone: string, pin: string): Promise<SignInResult> {
   await initSession();
   const res = await call<{
@@ -409,14 +466,15 @@ export async function signIn(phone: string, pin: string): Promise<SignInResult> 
     headers: { "x-nella-device": deviceId() },
     body: JSON.stringify({ phone, pin, deviceId: deviceId() }),
   });
+  const grant = requireGrant(res);
   signedOutReason = null;
+  const user = readPublicUser(res.user);
   saveSession({
-    accessToken: res.accessToken,
-    refreshToken: res.refreshToken,
-    expiresAt: Date.now() + res.expiresIn * 1000,
-    user: res.user,
+    ...grant,
+    expiresAt: Date.now() + finite(res.expiresIn, 1800) * 1000,
+    user,
   });
-  return { user: res.user };
+  return { user };
 }
 
 /** End the session here and on the server. Resolves once the local copy is gone. */
@@ -440,9 +498,10 @@ export async function signOut(): Promise<void> {
 
 /** Re-read the account (name, tier, KYC) after sign-in, on launch and on resume. */
 export async function me(): Promise<PublicUser> {
-  const res = await authed<{ ok: true; user: PublicUser }>("/api/mobile/v1/me");
-  if (session) saveSession({ ...session, user: res.user });
-  return res.user;
+  const res = await authed<{ ok: true; user: unknown }>("/api/mobile/v1/me");
+  const user = readPublicUser(res?.user);
+  if (session) saveSession({ ...session, user });
+  return user;
 }
 
 // ---------------------------------------------------------------------------
@@ -468,14 +527,47 @@ export async function history(
   pageSize: number;
   totalPages: number;
 }> {
-  return authed(`/api/mobile/v1/history?page=${page}&pageSize=${pageSize}`);
+  const res = record(
+    await authed<unknown>(`/api/mobile/v1/history?page=${page}&pageSize=${pageSize}`),
+  );
+  const transactions = (Array.isArray(res["transactions"]) ? res["transactions"] : []).flatMap(
+    (raw): Transaction[] => {
+      const t = record(raw);
+      const id = text(t["id"]) || String(finite(t["id"], 0) || "");
+      const reference = text(t["reference"]) || id;
+      if (!reference) return [];
+      return [
+        {
+          id: id || reference,
+          reference,
+          type: t["type"] === "credit" ? "credit" : "debit",
+          amountMinor: finite(t["amountMinor"]),
+          currency: text(t["currency"]) || "NGN",
+          description: text(t["description"]) || (t["type"] === "credit" ? "Credit" : "Debit"),
+          createdAt: text(t["createdAt"]),
+        },
+      ];
+    },
+  );
+  return {
+    transactions,
+    total: finite(res["total"], transactions.length),
+    page: finite(res["page"], page),
+    pageSize: finite(res["pageSize"], pageSize),
+    totalPages: finite(res["totalPages"], 1),
+  };
 }
 
 export async function beneficiaries(): Promise<Beneficiary[]> {
-  const res = await authed<{ ok: true; beneficiaries: Beneficiary[] }>(
-    "/api/mobile/v1/beneficiaries",
-  );
-  return res.beneficiaries;
+  // The server lists {accountNo, bank, name, kind}; older builds sent `account`.
+  const res = record(await authed<unknown>("/api/mobile/v1/beneficiaries"));
+  const list = Array.isArray(res["beneficiaries"]) ? res["beneficiaries"] : [];
+  return list.flatMap((raw): Beneficiary[] => {
+    const b = record(raw);
+    const account = text(b["account"]) || text(b["accountNo"]);
+    if (!account) return [];
+    return [{ name: text(b["name"]) || "Saved recipient", account, bank: text(b["bank"]) }];
+  });
 }
 
 export async function removeBeneficiary(account: string, bank: string): Promise<void> {
@@ -483,14 +575,48 @@ export async function removeBeneficiary(account: string, bank: string): Promise<
   await authed(`/api/mobile/v1/beneficiaries?${query}`, { method: "DELETE" });
 }
 
+/**
+ * A refusal the customer can read. Some server paths pass an internal word
+ * through ("rails", "timeout"); those never reach the screen.
+ */
+export function readableRefusal(value: unknown, fallback: string): string {
+  const words = typeof value === "string" ? value.trim() : "";
+  return words && !/^[a-z0-9_]+$/.test(words) ? words : fallback;
+}
+
 export async function nameEnquiry(
   account: string,
   bank: string,
 ): Promise<{ ok: true; name: string; account: string } | { ok: false; message: string }> {
-  return authed("/api/mobile/v1/transfer/name-enquiry", {
-    method: "POST",
-    body: JSON.stringify({ account, bank }),
-  });
+  const res = record(
+    await authed<unknown>("/api/mobile/v1/transfer/name-enquiry", {
+      method: "POST",
+      body: JSON.stringify({ account, bank }),
+    }),
+  );
+  const name = text(res["name"]).trim();
+  if (res["ok"] === true && name)
+    return { ok: true, name, account: text(res["account"]) || account };
+  return {
+    ok: false,
+    message: readableRefusal(res["message"], "The bank couldn’t confirm that account right now."),
+  };
+}
+
+/** Transfer quote refusals carry `reason`; make sure it is words and the figures are numbers or null. */
+export function readTransferQuote(value: unknown): TransferQuote {
+  const v = record(value);
+  if (v["ok"] === true) return v as unknown as TransferQuote;
+  const orNull = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n : null);
+  return {
+    ok: false,
+    reason: readableRefusal(
+      v["reason"] ?? v["message"],
+      "Nella couldn’t prepare that transfer right now. Nothing was sent — please try again.",
+    ),
+    shortByMinor: orNull(v["shortByMinor"]),
+    maxSendableMinor: orNull(v["maxSendableMinor"]),
+  };
 }
 
 export async function quoteTransfer(input: {
@@ -499,10 +625,12 @@ export async function quoteTransfer(input: {
   toBank: string;
   narration?: string;
 }): Promise<TransferQuote> {
-  return authed("/api/mobile/v1/transfer/quote", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+  return readTransferQuote(
+    await authed<unknown>("/api/mobile/v1/transfer/quote", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  );
 }
 
 /** How long to wait for an execute before treating the answer as lost. */
@@ -522,10 +650,21 @@ export async function executeTransfer(pin: string, reference: string): Promise<E
 export type BillCategory = "airtime" | "data" | "electricity" | "cable";
 
 export async function billBillers(category: BillCategory): Promise<MobileBiller[]> {
-  const res = await authed<{ ok: true; billers: MobileBiller[] }>(
-    `/api/mobile/v1/bills/billers?category=${category}`,
-  );
-  return res.billers;
+  const res = record(await authed<unknown>(`/api/mobile/v1/bills/billers?category=${category}`));
+  return (Array.isArray(res["billers"]) ? res["billers"] : []).flatMap((raw): MobileBiller[] => {
+    const b = record(raw);
+    const id = text(b["id"]);
+    return id
+      ? [
+          {
+            id,
+            name: text(b["name"]) || id,
+            division: text(b["division"]),
+            product: text(b["product"]),
+          },
+        ]
+      : [];
+  });
 }
 
 export async function billItems(billerId: string): Promise<{
@@ -533,7 +672,36 @@ export async function billItems(billerId: string): Promise<{
   items: MobileBillItem[];
   openAmount: boolean;
 }> {
-  return authed(`/api/mobile/v1/bills/items?billerId=${encodeURIComponent(billerId)}`);
+  const res = record(
+    await authed<unknown>(`/api/mobile/v1/bills/items?billerId=${encodeURIComponent(billerId)}`),
+  );
+  const b = record(res["biller"]);
+  const items = (Array.isArray(res["items"]) ? res["items"] : []).flatMap(
+    (raw): MobileBillItem[] => {
+      const i = record(raw);
+      const code = text(i["code"]);
+      return code
+        ? [
+            {
+              code,
+              name: text(i["name"]) || code,
+              amountMinor: finite(i["amountMinor"]),
+              fixed: i["fixed"] === true,
+            },
+          ]
+        : [];
+    },
+  );
+  return {
+    biller: {
+      id: text(b["id"]) || billerId,
+      name: text(b["name"]),
+      division: text(b["division"]),
+      product: text(b["product"]),
+    },
+    items,
+    openAmount: res["openAmount"] === true,
+  };
 }
 
 export async function quoteBill(input: {
@@ -558,10 +726,23 @@ export async function executeBill(pin: string, reference: string): Promise<Execu
 // Receipts
 
 export async function receipt(reference: string): Promise<ReceiptPreview> {
-  const res = await authed<{ ok: true; receipt: ReceiptPreview }>(
-    `/api/mobile/v1/receipt?reference=${encodeURIComponent(reference)}`,
+  const res = record(
+    await authed<unknown>(`/api/mobile/v1/receipt?reference=${encodeURIComponent(reference)}`),
   );
-  return res.receipt;
+  const r = record(res["receipt"]);
+  const amountMinor = finite(r["amountMinor"], Number.NaN);
+  const amount = finite(r["amount"], Number.isFinite(amountMinor) ? amountMinor / 100 : 0);
+  const rows = (Array.isArray(r["rows"]) ? r["rows"] : []).flatMap((row): [string, string][] =>
+    Array.isArray(row) && typeof row[0] === "string"
+      ? [[row[0], typeof row[1] === "string" ? row[1] : String(row[1] ?? "")]]
+      : [],
+  );
+  return {
+    title: text(r["title"]) || "Receipt",
+    amount,
+    amountMinor: Number.isFinite(amountMinor) ? amountMinor : Math.round(amount * 100),
+    rows,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -646,12 +827,12 @@ export async function adoptSession(res: {
   user: PublicUser;
 }): Promise<void> {
   await initSession();
+  const grant = requireGrant(res);
   signedOutReason = null;
   saveSession({
-    accessToken: res.accessToken,
-    refreshToken: res.refreshToken,
-    expiresAt: Date.now() + res.expiresIn * 1000,
-    user: res.user,
+    ...grant,
+    expiresAt: Date.now() + finite(res.expiresIn, 1800) * 1000,
+    user: readPublicUser(res.user),
   });
 }
 

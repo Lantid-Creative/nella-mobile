@@ -27,6 +27,20 @@ import type {
   SupportThread,
   VirtualCardCard,
 } from "./cards";
+import {
+  cardFromBody,
+  isObj,
+  list,
+  normalizeCard,
+  num,
+  readCardTxn,
+  readCryptoDeposit,
+  readPaymentRequest,
+  readReceiptLine,
+  readScheduledItem,
+  readSupportThread,
+  str,
+} from "./card-normalize";
 
 const V1 = "/api/mobile/v1";
 /** How long to wait for an execute before treating the answer as lost. */
@@ -55,11 +69,9 @@ const qs = (params: Record<string, string | undefined | null>) => {
   return parts.length ? `?${parts.join("&")}` : "";
 };
 
-type Kinded<C extends { kind: string }> = Omit<C, "kind"> & { kind?: C["kind"] };
-
-function withKind<C extends { kind: string }>(kind: C["kind"], value: Kinded<C>): C {
-  return { ...value, kind } as unknown as C;
-}
+// Every card body goes through card-normalize: the server wraps some cards
+// as {ok, card:{...}} and sends others at the top level, and a missing list or
+// null number must never reach a component that draws it.
 
 // ---------------------------------------------------------------------------
 // Shared result shapes
@@ -108,12 +120,26 @@ export interface Payee {
   bankName: string;
 }
 
-export function createPayee(input: {
+export async function createPayee(input: {
   name: string;
   accountNumber: string;
   bankCode: string;
 }): Promise<SimpleResult & { payee?: Payee }> {
-  return post("/beneficiaries", input);
+  // The server sends the saved payee's fields flat: {ok, id, name, accountNumberMasked, bankName}.
+  const res = await post<SimpleResult & Record<string, unknown>>("/beneficiaries", input);
+  const out: SimpleResult & { payee?: Payee } = { ok: res.ok === true };
+  if (typeof res.message === "string") out.message = res.message;
+  if (typeof res.code === "string") out.code = res.code;
+  const source = isObj(res["payee"]) ? res["payee"] : res;
+  if (out.ok && str(source["id"])) {
+    out.payee = {
+      id: str(source["id"]),
+      name: str(source["name"]) || "Saved recipient",
+      accountNumberMasked: str(source["accountNumberMasked"]),
+      bankName: str(source["bankName"]),
+    };
+  }
+  return out;
 }
 
 export function renamePayee(id: string, name: string): Promise<SimpleResult> {
@@ -136,12 +162,20 @@ export interface HistoryPage {
 
 /** Search payments in plain words ("transfers to Ada last week"). */
 export async function searchHistory(q: string, cursor?: string | null): Promise<HistoryPage> {
-  const res = await get<Partial<HistoryPage>>(`/history${qs({ q, cursor })}`);
-  return { ...res, items: Array.isArray(res.items) ? res.items : [] };
+  // The server answers {transactions, ..., card: {kind:"receipts", title, items, totalKobo?}}.
+  const res = await get<unknown>(`/history${qs({ q, cursor })}`);
+  const body = isObj(res) ? res : {};
+  const source = isObj(body["card"]) ? body["card"] : body;
+  const page: HistoryPage = { items: list(source["items"], readReceiptLine) };
+  const title = str(source["title"]);
+  if (title) page.title = title;
+  if (typeof source["totalKobo"] === "number") page.totalKobo = num(source["totalKobo"]);
+  if (typeof body["nextCursor"] === "string") page.nextCursor = body["nextCursor"];
+  return page;
 }
 
 export async function statement(from: string, to: string): Promise<StatementCard> {
-  return withKind("statement", await get<Kinded<StatementCard>>(`/statement${qs({ from, to })}`));
+  return cardFromBody(await get<unknown>(`/statement${qs({ from, to })}`), "statement");
 }
 
 export const statementPdfPath = (from: string, to: string) =>
@@ -162,7 +196,7 @@ export async function statementPdf(from: string, to: string): Promise<Blob> {
 }
 
 export async function spending(period: SpendingCard["period"]): Promise<SpendingCard> {
-  return withKind("spending", await get<Kinded<SpendingCard>>(`/spending${qs({ period })}`));
+  return cardFromBody(await get<unknown>(`/spending${qs({ period })}`), "spending");
 }
 
 export function categorise(reference: string, category: string): Promise<SimpleResult> {
@@ -170,11 +204,7 @@ export function categorise(reference: string, category: string): Promise<SimpleR
 }
 
 export async function budgets(): Promise<BudgetsCard> {
-  const res = await get<Kinded<BudgetsCard>>("/budgets");
-  return withKind<BudgetsCard>("budgets", {
-    ...res,
-    items: Array.isArray(res.items) ? res.items : [],
-  });
+  return cardFromBody(await get<unknown>("/budgets"), "budgets");
 }
 
 export function setBudget(category: string, limitNaira: number): Promise<SimpleResult> {
@@ -186,23 +216,21 @@ export function deleteBudget(category: string): Promise<SimpleResult> {
 }
 
 export async function insightToday(): Promise<InsightCard | null> {
-  const res = await get<Kinded<InsightCard> | { card?: Kinded<InsightCard> | null } | null>(
-    "/insights/today",
-  );
-  if (!res) return null;
-  const card = "card" in res ? res.card : "title" in res ? res : null;
-  return card ? withKind<InsightCard>("insight", card) : null;
+  const res = await get<unknown>("/insights/today");
+  if (!isObj(res)) return null;
+  const card = "card" in res ? res["card"] : "title" in res ? res : null;
+  return (normalizeCard(card, "insight") as InsightCard | null) ?? null;
 }
 
 export async function limits(): Promise<LimitsCard> {
-  return withKind<LimitsCard>("limits", await get<Kinded<LimitsCard>>("/limits"));
+  return cardFromBody(await get<unknown>("/limits"), "limits");
 }
 
 // ---------------------------------------------------------------------------
 // Referrals
 
 export async function referrals(): Promise<ReferralCard> {
-  return withKind<ReferralCard>("referral", await get<Kinded<ReferralCard>>("/referrals"));
+  return cardFromBody(await get<unknown>("/referrals"), "referral");
 }
 
 export function withdrawReferral(): Promise<SimpleResult> {
@@ -213,8 +241,8 @@ export function withdrawReferral(): Promise<SimpleResult> {
 // Support
 
 export async function supportThread(): Promise<SupportThread | null> {
-  const res = await get<{ thread?: SupportThread | null }>("/support/thread");
-  return res.thread ?? null;
+  const res = await get<unknown>("/support/thread");
+  return isObj(res) ? readSupportThread(res["thread"]) : null;
 }
 
 export async function sendSupportMessage(input: {
@@ -222,8 +250,8 @@ export async function sendSupportMessage(input: {
   reference?: string;
   category?: string;
 }): Promise<SupportThread | null> {
-  const res = await post<{ thread?: SupportThread | null }>("/support/messages", input);
-  return res.thread ?? null;
+  const res = await post<unknown>("/support/messages", input);
+  return isObj(res) ? readSupportThread(res["thread"]) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -246,8 +274,7 @@ export interface CardDesign {
 }
 
 export async function getCard(): Promise<VirtualCardCard> {
-  const res = await get<Kinded<VirtualCardCard>>("/card");
-  return withKind<VirtualCardCard>("virtual_card", { ...res, card: res.card ?? null });
+  return cardFromBody(await get<unknown>("/card"), "virtual_card");
 }
 
 export function cardIssueQuote(): Promise<QuoteResult> {
@@ -259,8 +286,23 @@ export function cardIssueExecute(reference: string, approval: Approval): Promise
 }
 
 /** The full card details. Keep them in component state only; never log or post them. */
-export function revealCard(approval: Approval): Promise<CardSecrets | Refusal> {
-  return post("/card/reveal", { approval });
+export async function revealCard(approval: Approval): Promise<CardSecrets | Refusal> {
+  const res = await post<unknown>("/card/reveal", { approval });
+  if (isRefusal(res))
+    return { ...res, message: str(res.message) || "Card details couldn’t be shown." };
+  const v = isObj(res) ? res : {};
+  const pan = str(v["pan"]);
+  if (!pan) return { ok: false, message: "Card details couldn’t be shown. Please try again." };
+  const secrets: CardSecrets = {
+    pan,
+    cvv: str(v["cvv"]),
+    expiry: str(v["expiry"]),
+    holder: str(v["holder"]),
+    hideAfterSec: num(v["hideAfterSec"], 60),
+  };
+  const pin = str(v["pin"]);
+  if (pin) secrets.pin = pin;
+  return secrets;
 }
 
 export function cardFundQuote(amountNaira: number): Promise<QuoteResult> {
@@ -279,17 +321,47 @@ export function cardWithdrawExecute(reference: string, approval: Approval): Prom
   return post("/card/withdraw/execute", { reference, approval }, EXECUTE_TIMEOUT_MS);
 }
 
-export function freezeCard(
+export async function freezeCard(
   frozen: boolean,
   reason?: string,
 ): Promise<SimpleResult & { status?: "active" | "frozen" }> {
-  return post("/card/freeze", reason ? { frozen, reason } : { frozen });
+  // The server answers {ok, changed, message, card: VirtualCardCard}; the status lives on card.card.
+  const res = await post<SimpleResult & { card?: unknown; status?: unknown }>(
+    "/card/freeze",
+    reason ? { frozen, reason } : { frozen },
+  );
+  const inner =
+    isObj(res.card) && isObj(res.card["card"]) ? res.card["card"]["status"] : res.status;
+  const { card: _card, status: _status, ...rest } = res;
+  return inner === "active" || inner === "frozen" ? { ...rest, status: inner } : rest;
 }
 
 export async function cardDesigns(): Promise<CardDesign[]> {
-  const res = await get<{ designs?: CardDesign[] } | CardDesign[]>("/card/designs");
-  const list = Array.isArray(res) ? res : res.designs;
-  return Array.isArray(list) ? list : [];
+  // Server: {styles:[{id, name, variants:[{id, name}]}], current}. Each variant is one
+  // design ("style:variant"). An older shape ({designs:[{style, name, colors}]}) still reads.
+  const res = await get<unknown>("/card/designs");
+  const body: Record<string, unknown> = isObj(res) ? res : {};
+  if (Array.isArray(res) || Array.isArray(body["designs"])) {
+    return list(Array.isArray(res) ? res : body["designs"], (d) => {
+      const style = str(d["style"]);
+      if (!style) return null;
+      const colors = Array.isArray(d["colors"])
+        ? d["colors"].filter((c): c is string => typeof c === "string")
+        : [];
+      return { style, name: str(d["name"]) || style, ...(colors.length ? { colors } : {}) };
+    });
+  }
+  return list(body["styles"], (s) => {
+    const id = str(s["id"]);
+    if (!id) return null;
+    const variants = list(s["variants"], (v) => (str(v["id"]) ? v : null));
+    return variants.length
+      ? variants.map((v) => ({
+          style: `${id}:${str(v["id"])}`,
+          name: str(v["name"]) || str(v["id"]),
+        }))
+      : [{ style: id, name: str(s["name"]) || id }];
+  }).flat();
 }
 
 export function setCardDesign(style: string): Promise<SimpleResult> {
@@ -297,15 +369,26 @@ export function setCardDesign(style: string): Promise<SimpleResult> {
 }
 
 export async function cardTransactions(q?: string): Promise<CardTxn[]> {
-  const res = await get<{ items?: CardTxn[] }>(`/card/transactions${qs({ q })}`);
-  return Array.isArray(res.items) ? res.items : [];
+  const res = await get<unknown>(`/card/transactions${qs({ q })}`);
+  return isObj(res) ? list(res["items"], readCardTxn) : [];
 }
 
 /** Close the card for good. PIN only: biometric is refused for this. */
-export function terminateCard(
+export async function terminateCard(
   approval: Approval,
 ): Promise<SimpleResult & { refundedKobo?: number }> {
-  return post("/card/terminate", { confirm: true, approval }, EXECUTE_TIMEOUT_MS);
+  // The server reports the money swept back to the wallet as `sweptKobo`.
+  const res = await post<SimpleResult & { sweptKobo?: unknown; refundedKobo?: unknown }>(
+    "/card/terminate",
+    { confirm: true, approval },
+    EXECUTE_TIMEOUT_MS,
+  );
+  const refunded = num(res.refundedKobo ?? res.sweptKobo, Number.NaN);
+  const out: SimpleResult & { refundedKobo?: number } = { ok: res.ok === true };
+  if (typeof res.message === "string") out.message = res.message;
+  if (typeof res.code === "string") out.code = res.code;
+  if (Number.isFinite(refunded)) out.refundedKobo = refunded;
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -321,17 +404,34 @@ export interface SavingsProduct {
 }
 
 export async function getSavings(): Promise<SavingsCard> {
-  const res = await get<Kinded<SavingsCard>>("/savings");
-  return withKind<SavingsCard>("savings", {
-    ...res,
-    plans: Array.isArray(res.plans) ? res.plans : [],
-  });
+  return cardFromBody(await get<unknown>("/savings"), "savings");
 }
 
 export async function savingsProducts(): Promise<SavingsProduct[]> {
-  const res = await get<{ products?: SavingsProduct[] } | SavingsProduct[]>("/savings/products");
-  const list = Array.isArray(res) ? res : res.products;
-  return Array.isArray(list) ? list : [];
+  // Server: {products:[{id, name, category:"flexible"|"locked", minimumKobo, durationDays?,
+  // rates?:[{upToKobo, ratePct}]}]}. Older shape: {kind, ratePct, days, minNaira}.
+  const res = await get<unknown>("/savings/products");
+  const raw = Array.isArray(res) ? res : isObj(res) ? res["products"] : [];
+  return list(raw, (p): SavingsProduct | null => {
+    const id = str(p["id"]);
+    if (!id) return null;
+    const kindRaw = p["kind"] ?? p["category"];
+    const kind: SavingsProduct["kind"] =
+      kindRaw === "locked" ? "locked" : kindRaw === "goal" ? "goal" : "anytime";
+    const product: SavingsProduct = { id, name: str(p["name"]) || id, kind };
+    const firstRate =
+      Array.isArray(p["rates"]) && isObj(p["rates"][0]) ? p["rates"][0]["ratePct"] : undefined;
+    const rate = num(p["ratePct"] ?? firstRate, Number.NaN);
+    if (Number.isFinite(rate)) product.ratePct = rate;
+    const days = num(p["days"] ?? p["durationDays"], Number.NaN);
+    if (Number.isFinite(days) && days > 0) product.days = days;
+    const min =
+      p["minNaira"] !== undefined
+        ? num(p["minNaira"], Number.NaN)
+        : num(p["minimumKobo"], Number.NaN) / 100;
+    if (Number.isFinite(min)) product.minNaira = min;
+    return product;
+  });
 }
 
 export function savingsQuote(input: {
@@ -370,12 +470,21 @@ export type CryptoPair = NonNullable<CryptoCard["pairs"]>[number];
 export type CryptoDeposit = NonNullable<CryptoCard["deposit"]>;
 
 export async function cryptoPairs(): Promise<{ pairs: CryptoPair[]; needsNin?: boolean }> {
-  const res = await get<{ pairs?: CryptoPair[]; needsNin?: boolean }>("/crypto/pairs");
-  return { ...res, pairs: Array.isArray(res.pairs) ? res.pairs : [] };
+  const res = await get<unknown>("/crypto/pairs");
+  const card = normalizeCard(isObj(res) ? res : {}, "crypto") as CryptoCard;
+  return { pairs: card.pairs ?? [], ...(card.needsNin ? { needsNin: true } : {}) };
 }
 
-export function cryptoDeposit(pair: string): Promise<CryptoDeposit | Refusal> {
-  return post("/crypto/deposit", { pair });
+export async function cryptoDeposit(pair: string): Promise<CryptoDeposit | Refusal> {
+  const res = await post<unknown>("/crypto/deposit", { pair });
+  if (isRefusal(res))
+    return { ...res, message: str(res.message) || "That address couldn’t be created." };
+  return (
+    readCryptoDeposit(res) ?? {
+      ok: false,
+      message: "That address couldn’t be created. Please try again.",
+    }
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -386,13 +495,13 @@ export async function createRequest(input: {
   note: string;
   payers?: string[];
 }): Promise<PaymentRequest[]> {
-  const res = await post<{ requests?: PaymentRequest[] }>("/requests", input);
-  return Array.isArray(res.requests) ? res.requests : [];
+  const res = await post<unknown>("/requests", input);
+  return isObj(res) ? list(res["requests"], readPaymentRequest) : [];
 }
 
 export async function listRequests(): Promise<PaymentRequest[]> {
-  const res = await get<{ requests?: PaymentRequest[] }>("/requests");
-  return Array.isArray(res.requests) ? res.requests : [];
+  const res = await get<unknown>("/requests");
+  return isObj(res) ? list(res["requests"], readPaymentRequest) : [];
 }
 
 export function cancelRequest(id: string): Promise<SimpleResult> {
@@ -407,8 +516,8 @@ export function payRequest(code: string, approval: Approval): Promise<ExecuteRes
 // Scheduled and recurring transfers
 
 export async function listScheduled(): Promise<ScheduledItem[]> {
-  const res = await get<{ items?: ScheduledItem[] }>("/scheduled");
-  return Array.isArray(res.items) ? res.items : [];
+  const res = await get<unknown>("/scheduled");
+  return isObj(res) ? list(res["items"], readScheduledItem) : [];
 }
 
 export function cancelScheduled(id: string): Promise<SimpleResult> {
@@ -421,16 +530,27 @@ export function cancelScheduled(id: string): Promise<SimpleResult> {
 export type BillCategoryV2 = BillCategory | "betting" | "internet" | "education";
 
 export async function billBillersV2(category: BillCategoryV2): Promise<MobileBiller[]> {
-  const res = await get<{ billers?: MobileBiller[] }>(`/bills/billers${qs({ category })}`);
-  return Array.isArray(res.billers) ? res.billers : [];
+  const res = await get<unknown>(`/bills/billers${qs({ category })}`);
+  return isObj(res)
+    ? list(res["billers"], (b) =>
+        str(b["id"])
+          ? {
+              id: str(b["id"]),
+              name: str(b["name"]) || str(b["id"]),
+              division: str(b["division"]),
+              product: str(b["product"]),
+            }
+          : null,
+      )
+    : [];
 }
 
 // ---------------------------------------------------------------------------
 // Profile
 
 export async function profileEmail(): Promise<string | null> {
-  const res = await get<{ email?: string | null }>("/profile/email");
-  return res.email ?? null;
+  const res = await get<unknown>("/profile/email");
+  return isObj(res) && typeof res["email"] === "string" && res["email"] ? res["email"] : null;
 }
 
 export function setProfileEmail(email: string | null): Promise<SimpleResult> {

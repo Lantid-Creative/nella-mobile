@@ -89,7 +89,7 @@ export function SpendingCard({ card: initial, ctx }: { card: SpendingData; ctx: 
             aria-selected={data.period === p.id}
             onClick={() => switchPeriod(p.id)}
             className={cn(
-              "h-8 flex-1 rounded-full text-xs font-semibold transition-colors",
+              "tap-44 h-8 flex-1 rounded-full text-xs font-semibold transition-colors",
               data.period === p.id
                 ? "bg-background text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground",
@@ -278,7 +278,7 @@ function CategoryPayments({
                 <button
                   type="button"
                   onClick={() => setPicking(picking === i.reference ? null : i.reference)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold hover:bg-accent"
+                  className="tap-44 inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold hover:bg-accent"
                 >
                   <Tag aria-hidden className="h-3 w-3" />
                   That was…
@@ -292,7 +292,7 @@ function CategoryPayments({
                       type="button"
                       disabled={saving}
                       onClick={() => move(i.reference, c)}
-                      className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-semibold hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+                      className="tap-44 rounded-full bg-muted px-2.5 py-1 text-[11px] font-semibold hover:bg-primary/10 hover:text-primary disabled:opacity-50"
                     >
                       {c}
                     </button>
@@ -411,7 +411,7 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
                       setEditing(b.category);
                       setValue(String(b.limitKobo / 100));
                     }}
-                    className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"
+                    className="tap-44 grid h-7 w-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"
                   >
                     <Pencil aria-hidden className="h-3.5 w-3.5" />
                   </button>
@@ -420,7 +420,7 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
                     aria-label={`Delete ${b.category} budget`}
                     disabled={busy === b.category}
                     onClick={() => void remove(b.category)}
-                    className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-destructive"
+                    className="tap-44 grid h-7 w-7 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-destructive"
                   >
                     <Trash2 aria-hidden className="h-3.5 w-3.5" />
                   </button>
@@ -450,7 +450,7 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
                 aria-checked={newCategory === c}
                 onClick={() => setNewCategory(c)}
                 className={cn(
-                  "rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                  "tap-44 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
                   newCategory === c
                     ? "border-primary bg-primary/10 text-primary"
                     : "border-border bg-background",
@@ -529,7 +529,7 @@ function LimitEditor({
           inputMode="decimal"
           value={value}
           onChange={(e) => onChange(e.target.value.replace(/[^\d.,]/g, ""))}
-          className={cn(FIELD, "h-10 pl-7 text-sm")}
+          className={cn(FIELD, "h-11 pl-7 text-base")}
         />
       </label>
       <Button

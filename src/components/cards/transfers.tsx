@@ -144,7 +144,7 @@ export function ScheduledCard({ card, ctx }: { card: ScheduledData; ctx: CardCon
                     <button
                       type="button"
                       onClick={() => setConfirming(i.id)}
-                      className="rounded-full px-2 py-1 text-[11px] font-semibold text-destructive hover:bg-destructive/5"
+                      className="tap-44 rounded-full px-2 py-1 text-[11px] font-semibold text-destructive hover:bg-destructive/5"
                     >
                       Cancel
                     </button>
@@ -269,7 +269,7 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
               load(r.from, r.to);
             }}
             className={cn(
-              "rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+              "tap-44 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
               active === r.id && !custom
                 ? "border-primary bg-primary/10 text-primary"
                 : "border-border hover:bg-accent",
@@ -284,7 +284,7 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
           aria-checked={custom}
           onClick={() => setCustom((c) => !c)}
           className={cn(
-            "rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+            "tap-44 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
             custom ? "border-primary bg-primary/10 text-primary" : "border-border hover:bg-accent",
           )}
         >
@@ -306,7 +306,7 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
               value={from}
               max={to}
               onChange={(e) => setFrom(e.target.value)}
-              className={cn(FIELD, "mt-1 h-10 px-2 text-sm")}
+              className={cn(FIELD, "mt-1 h-11 px-2 text-base")}
             />
           </label>
           <label className="text-[11px] font-semibold">
@@ -316,7 +316,7 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
               value={to}
               min={from}
               onChange={(e) => setTo(e.target.value)}
-              className={cn(FIELD, "mt-1 h-10 px-2 text-sm")}
+              className={cn(FIELD, "mt-1 h-11 px-2 text-base")}
             />
           </label>
           <Button type="submit" className="h-10 rounded-xl" disabled={loading}>
@@ -434,7 +434,7 @@ export function PayeesCard({ card, ctx }: { card: PayeesData; ctx: CardContext }
                       maxLength={60}
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      className={cn(FIELD, "h-10 text-sm")}
+                      className={cn(FIELD, "h-11 text-base")}
                     />
                   </label>
                   <Button
@@ -475,7 +475,7 @@ export function PayeesCard({ card, ctx }: { card: PayeesData; ctx: CardContext }
                     type="button"
                     aria-label={`Pay ${p.name}`}
                     onClick={() => ctx.say(`send money to ${p.name}`)}
-                    className="inline-flex h-8 items-center gap-1 rounded-full bg-primary px-3 text-[11px] font-bold text-primary-foreground hover:bg-primary/90"
+                    className="tap-44 inline-flex h-8 items-center gap-1 rounded-full bg-primary px-3 text-[11px] font-bold text-primary-foreground hover:bg-primary/90"
                   >
                     <Send aria-hidden className="h-3 w-3" /> Pay
                   </button>
@@ -487,7 +487,7 @@ export function PayeesCard({ card, ctx }: { card: PayeesData; ctx: CardContext }
                       setName(p.name);
                       setDeleting(null);
                     }}
-                    className="grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent"
+                    className="tap-44 grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent"
                   >
                     <Pencil aria-hidden className="h-3.5 w-3.5" />
                   </button>
@@ -495,7 +495,7 @@ export function PayeesCard({ card, ctx }: { card: PayeesData; ctx: CardContext }
                     type="button"
                     aria-label={`Remove ${p.name}`}
                     onClick={() => setDeleting(deleting === p.id ? null : p.id)}
-                    className="grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-destructive"
+                    className="tap-44 grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-destructive"
                   >
                     <Trash2 aria-hidden className="h-3.5 w-3.5" />
                   </button>

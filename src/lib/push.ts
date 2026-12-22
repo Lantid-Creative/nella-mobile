@@ -1,20 +1,32 @@
-// Push notifications (Dec 2026, app v2).
+// Push notifications (Dec 2026, app v2; push audit 22 Dec 2026).
 //
 // Every proactive message the server writes to the inbox (credit alerts,
-// payout results, card spends, reminders, support replies) is also pushed
-// through FCM when this device has registered a token. This module owns that
-// device side:
+// payout results, card spends, requests, reminders, insights, support
+// replies, security alerts) is also pushed when this device has registered a
+// token. This module owns that device side:
 //
-//  - ask for permission once, after a friendly pre-prompt (Android 13+ shows
-//    the POST_NOTIFICATIONS dialog only when we request it);
-//  - register, and POST the token to /devices/push — again whenever the OS
-//    hands us a new token, and on every sign-in (the server upserts);
-//  - a tap on a notification goes to /chat and fires PUSH_OPEN_EVENT so the
-//    chat re-polls the inbox; a push that lands while Nella is open fires
-//    PUSH_RECEIVED_EVENT for an in-app toast instead of a system banner;
-//  - unregisterPush() tells the server to forget the token on sign-out.
+//  - ask for permission after a friendly pre-prompt, at a calm moment (no
+//    sheet, dialog or app lock open, nobody typing, a few seconds into the
+//    chat) — never cold at launch; Android 13+ shows the POST_NOTIFICATIONS
+//    dialog only when we request it. "Not now" is asked once more a week
+//    later (notification-route.ts); Settings → Notifications can always turn
+//    it on, or open the phone's settings once the system said no;
+//  - create the Android channels (money, security, requests/reminders,
+//    insights) before anything arrives, so each push gets the right sound;
+//  - register, and POST the token to /devices/push — on every launch and
+//    sign-in, and whenever the OS hands us a new token (the server upserts);
+//  - a tap opens the chat, which re-polls the inbox so that push's receipt,
+//    request or card is the newest message; a security alert opens Settings →
+//    Security once the app lock (if on) has been passed;
+//  - a push that lands while Nella is open is a toast in the chat (or a
+//    banner on any other screen) with a light haptic, never a duplicate
+//    system notification;
+//  - opening Nella clears its notifications from the tray: the chat already
+//    shows every one of them. No icon badge is used;
+//  - unregisterPush() tells the server to forget the token on sign-out (the
+//    server also drops it when the session is revoked, if this call is lost).
 //
-// Push bodies never carry amounts unless the customer opted in
+// Push text never carries amounts or names unless the customer opted in
 // (notification prefs `showAmounts`), and never PINs or account numbers.
 //
 // The browser build has no push: everything here is a no-op off the native
@@ -24,17 +36,30 @@
 // server sends iPhone pushes straight to Apple (nella src/lib/apns.ts), so the
 // app needs no Firebase SDK there.
 import { apiRequest } from "./api";
-import { isNativeShell } from "./native";
+import { isNativeShell, onAppStateChange } from "./native";
 import { askPushPrePrompt } from "./push-prompt";
+import { showNotificationBanner } from "./notification-banner";
+import {
+  PUSH_CHANNELS as CHANNEL_LIST,
+  calmMoment,
+  parsePromptRecord,
+  shouldPrePrompt,
+} from "./notification-route";
 
 /** Fired on window when the customer taps a Nella notification. detail = data. */
 export const PUSH_OPEN_EVENT = "nella-push-open";
-/** Fired on window when a push arrives while Nella is in the foreground. */
+/**
+ * Fired on window when a push arrives while Nella is in the foreground.
+ * Cancelable: a screen that shows it itself (the chat's toast) calls
+ * preventDefault(), otherwise a banner is shown.
+ */
 export const PUSH_RECEIVED_EVENT = "nella-push-received";
 
 export interface PushOpenDetail {
   inboxId?: string;
   route?: string;
+  kind?: string;
+  open?: string;
   [key: string]: unknown;
 }
 
@@ -44,10 +69,12 @@ export interface PushReceivedDetail {
   data: PushOpenDetail;
 }
 
-/** Android channels. The server picks one per message (docs/push-setup.md). */
+/** Android channel ids. The server picks one per message (nella src/lib/push-style.ts). */
 export const PUSH_CHANNELS = {
   money: "nella_money",
+  security: "nella_security",
   updates: "nella_updates",
+  insights: "nella_insights",
 } as const;
 
 /** iPhone push: the app has the aps-environment entitlement and the server speaks APNs. */
@@ -58,10 +85,14 @@ const TOKEN_KEY = "nella.push.token.v1";
 
 type Platform = "android" | "ios";
 
+/** What the phone allows, for the Notifications settings row. */
+export type PushPermission = "granted" | "denied" | "prompt" | "unavailable";
+
 let listenersReady: Promise<void> | null = null;
 let currentToken: string | null = null;
 let pendingOpen: PushOpenDetail | null = null;
 let navigateTo: (to: string) => void = defaultNavigate;
+let prePromptRunning = false;
 
 function defaultNavigate(to: string) {
   if (typeof window === "undefined") return;
@@ -92,13 +123,24 @@ function writeFlag(key: string, value: string | null) {
   }
 }
 
+type PushPlugin = (typeof import("@capacitor/push-notifications"))["PushNotifications"];
+let pushPlugin: () => Promise<PushPlugin> = () =>
+  import("@capacitor/push-notifications").then((m) => m.PushNotifications);
+
+function shellPlugin() {
+  return import("@capacitor/core").then(({ registerPlugin }) =>
+    registerPlugin<{
+      pushStatus(): Promise<{ configured: boolean }>;
+      openNotificationSettings(): Promise<void>;
+    }>("NellaShell"),
+  );
+}
+
 /** Whether the native project can push at all (Firebase configured, iOS ready). */
 async function pushAvailable(p: Platform): Promise<boolean> {
   if (p === "ios") return IOS_PUSH_READY;
   try {
-    const { registerPlugin } = await import("@capacitor/core");
-    const shell = registerPlugin<{ pushStatus(): Promise<{ configured: boolean }> }>("NellaShell");
-    const { configured } = await shell.pushStatus();
+    const { configured } = await (await shellPlugin()).pushStatus();
     return configured === true;
   } catch {
     return false;
@@ -130,10 +172,45 @@ async function sendToken(token: string, p: Platform): Promise<void> {
   }
 }
 
+/** Nella's notifications still in the tray / Notification Centre go: the chat shows them all. */
+async function clearDelivered(): Promise<void> {
+  try {
+    const PushNotifications = await pushPlugin();
+    await PushNotifications.removeAllDeliveredNotifications();
+  } catch {
+    /* nothing to clear */
+  }
+}
+
+function openFromNotification(detail: PushOpenDetail) {
+  // Held until the chat takes it, in case the tap cold-started the app and
+  // nothing is listening yet. The chat opens Settings → Security for a
+  // security alert, after the app lock.
+  pendingOpen = detail;
+  navigateTo("/chat");
+  window.dispatchEvent(new CustomEvent(PUSH_OPEN_EVENT, { detail }));
+}
+
+async function foregroundHaptic(): Promise<void> {
+  try {
+    const { Haptics, NotificationType } = await import("@capacitor/haptics");
+    await Haptics.notification({ type: NotificationType.Success });
+  } catch {
+    /* no haptics on this phone */
+  }
+}
+
 async function ensureListeners(p: Platform): Promise<void> {
   if (listenersReady) return listenersReady;
   listenersReady = (async () => {
-    const { PushNotifications } = await import("@capacitor/push-notifications");
+    const PushNotifications = await pushPlugin();
+    // Channels first: a push that arrives before they exist would land on
+    // FCM's fallback channel with the wrong sound.
+    if (p === "android") {
+      for (const channel of CHANNEL_LIST) {
+        await PushNotifications.createChannel({ ...channel }).catch(() => {});
+      }
+    }
     await PushNotifications.addListener("registration", ({ value }) => {
       if (value) void sendToken(value, p);
     });
@@ -146,33 +223,21 @@ async function ensureListeners(p: Platform): Promise<void> {
         body: n.body ?? "",
         data: toDetail(n.data),
       };
-      window.dispatchEvent(new CustomEvent(PUSH_RECEIVED_EVENT, { detail }));
+      if (!detail.title && !detail.body) return;
+      if (detail.data.kind !== "insights") void foregroundHaptic();
+      const event = new CustomEvent(PUSH_RECEIVED_EVENT, { detail, cancelable: true });
+      const unhandled = window.dispatchEvent(event);
+      if (unhandled) {
+        showNotificationBanner(detail.title, detail.body, () => openFromNotification(detail.data));
+      }
     });
     await PushNotifications.addListener("pushNotificationActionPerformed", ({ notification }) => {
-      const detail = toDetail(notification.data);
-      // Held until the chat takes it, in case the tap cold-started the app
-      // and nothing is listening yet.
-      pendingOpen = detail;
-      navigateTo("/chat");
-      window.dispatchEvent(new CustomEvent(PUSH_OPEN_EVENT, { detail }));
+      openFromNotification(toDetail(notification.data));
     });
-    if (p === "android") {
-      await PushNotifications.createChannel({
-        id: PUSH_CHANNELS.money,
-        name: "Money alerts",
-        description: "Money in, money out, card spends and payment results",
-        importance: 4,
-        visibility: 0,
-        vibration: true,
-      });
-      await PushNotifications.createChannel({
-        id: PUSH_CHANNELS.updates,
-        name: "Updates and reminders",
-        description: "Bill reminders, insights and replies from support",
-        importance: 3,
-        visibility: 0,
-      });
-    }
+    // Back in the app: whatever Nella put in the tray meanwhile is in the chat.
+    onAppStateChange((active) => {
+      if (active) void clearDelivered();
+    });
   })().catch((err) => {
     listenersReady = null;
     throw err;
@@ -187,9 +252,9 @@ export interface InitPushOptions {
 
 /**
  * Set up push for the signed-in customer. Safe to call on every launch and
- * after every sign-in: the pre-prompt shows at most once per install, and a
- * refusal is respected (the customer can turn notifications on in the
- * phone's settings later). Never throws.
+ * after every sign-in: the pre-prompt waits for a calm moment and shows at
+ * most twice per install, a week apart; a refusal of the system dialog is
+ * respected (Settings → Notifications explains how to turn it on). Never throws.
  */
 export async function initPush(options: InitPushOptions = {}): Promise<void> {
   if (!isNativeShell()) return;
@@ -199,13 +264,23 @@ export async function initPush(options: InitPushOptions = {}): Promise<void> {
   try {
     if (!(await pushAvailable(p))) return;
     await ensureListeners(p);
-    const { PushNotifications } = await import("@capacitor/push-notifications");
+    void clearDelivered();
+    const PushNotifications = await pushPlugin();
     let status = (await PushNotifications.checkPermissions()).receive;
     if (status === "prompt" || status === "prompt-with-rationale") {
-      if (readFlag(ASKED_KEY)) return;
-      writeFlag(ASKED_KEY, new Date().toISOString());
-      if (!(await askPushPrePrompt())) return;
-      status = (await PushNotifications.requestPermissions()).receive;
+      if (prePromptRunning) return;
+      const record = parsePromptRecord(readFlag(ASKED_KEY));
+      if (!shouldPrePrompt(record)) return;
+      prePromptRunning = true;
+      try {
+        // Not over the app lock, a sheet or a half-typed message.
+        if (!(await calmMoment())) return;
+        writeFlag(ASKED_KEY, JSON.stringify({ count: record.count + 1, at: Date.now() }));
+        if (!(await askPushPrePrompt())) return;
+        status = (await PushNotifications.requestPermissions()).receive;
+      } finally {
+        prePromptRunning = false;
+      }
     }
     if (status !== "granted") return;
     // The 'registration' listener posts the token (also when it rotates).
@@ -215,9 +290,69 @@ export async function initPush(options: InitPushOptions = {}): Promise<void> {
   }
 }
 
+/** What the phone currently allows Nella to do, for the settings row. */
+export async function pushPermission(): Promise<PushPermission> {
+  if (!isNativeShell()) return "unavailable";
+  const p = platform();
+  if (!p) return "unavailable";
+  try {
+    if (!(await pushAvailable(p))) return "unavailable";
+    const PushNotifications = await pushPlugin();
+    const status = (await PushNotifications.checkPermissions()).receive;
+    if (status === "granted") return "granted";
+    if (status === "denied") return "denied";
+    return "prompt";
+  } catch {
+    return "unavailable";
+  }
+}
+
+/** The phone's own notification settings for Nella (after the system dialog said no). */
+export async function openPhoneNotificationSettings(): Promise<void> {
+  const p = isNativeShell() ? platform() : null;
+  try {
+    if (p === "android") {
+      await (await shellPlugin()).openNotificationSettings();
+    } else if (p === "ios") {
+      // Capacitor hands a non-web URL to iOS, which opens Settings → Nella.
+      window.location.href = "app-settings:";
+    }
+  } catch {
+    /* an older build without the native method: nothing to open */
+  }
+}
+
+/**
+ * The settings row's "Turn on": the customer asked, so the system dialog is
+ * shown straight away (no pre-prompt); once the system has said no, the
+ * phone's settings are opened instead. Resolves with the new state.
+ */
+export async function enablePushFromSettings(): Promise<PushPermission> {
+  const now = await pushPermission();
+  if (now === "unavailable") return now;
+  if (now === "denied") {
+    await openPhoneNotificationSettings();
+    return now;
+  }
+  const p = platform();
+  if (!p) return "unavailable";
+  try {
+    await ensureListeners(p);
+    const PushNotifications = await pushPlugin();
+    const status =
+      now === "granted" ? "granted" : (await PushNotifications.requestPermissions()).receive;
+    if (status !== "granted") return status === "denied" ? "denied" : "prompt";
+    await PushNotifications.register();
+    return "granted";
+  } catch {
+    return now;
+  }
+}
+
 /**
  * The last notification tap, if the chat has not taken it yet. The chat calls
- * this on mount so a tap that cold-started the app still re-polls the inbox.
+ * this on mount so a tap that cold-started the app still re-polls the inbox
+ * (and opens Settings → Security for a security alert).
  */
 export function takePendingPushOpen(): PushOpenDetail | null {
   const value = pendingOpen;
@@ -228,7 +363,8 @@ export function takePendingPushOpen(): PushOpenDetail | null {
 /**
  * Sign-out: ask the server to stop pushing to this device, and clear any
  * Nella notifications still on screen. Must run while the session is still
- * valid (before signOut()). Never throws.
+ * valid (before signOut()). The chat history stays on the phone; only the
+ * pushes stop. Never throws.
  */
 export async function unregisterPush(): Promise<void> {
   if (!isNativeShell()) return;
@@ -244,17 +380,17 @@ export async function unregisterPush(): Promise<void> {
         timeoutMs: 6_000,
       });
     } catch {
-      /* offline or already signed out: the server drops dead tokens itself */
+      /* offline or already signed out: the server drops it with the session */
     }
   }
   const p = platform();
   if (!p || !(await pushAvailable(p))) return;
-  try {
-    const { PushNotifications } = await import("@capacitor/push-notifications");
-    await PushNotifications.removeAllDeliveredNotifications();
-  } catch {
-    /* nothing to clear */
-  }
+  await clearDelivered();
+}
+
+/** Test hook: stand in for the native plugin. */
+export function __setPushPluginForTests(plugin: unknown): void {
+  pushPlugin = async () => plugin as PushPlugin;
 }
 
 /** Test hook. */
@@ -262,5 +398,6 @@ export function __resetPushForTests(): void {
   listenersReady = null;
   currentToken = null;
   pendingOpen = null;
+  prePromptRunning = false;
   navigateTo = defaultNavigate;
 }

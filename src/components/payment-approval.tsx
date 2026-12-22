@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { DigitBoxes } from "@/components/auth-fields";
 import { LockKeyhole, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  SheetGrabber,
+} from "@/components/ui/dialog";
 import { BiometricIcon } from "@/components/chat/biometric-icon";
 import { naira } from "@/lib/chat-store";
 import { countdownLabel } from "@/lib/chat-ux";
@@ -230,6 +237,7 @@ export function PaymentApproval({
       }}
     >
       <DialogContent className="nella-approval left-0 top-auto bottom-0 max-h-[calc(var(--app-height,100dvh)-1rem)] overflow-y-auto translate-x-0 translate-y-0 rounded-t-3xl px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-6 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
+        <SheetGrabber className="absolute left-1/2 top-0 h-6 w-32 -translate-x-1/2" />
         <div className="pr-12">
           <LockKeyhole className="mb-3 h-6 w-6 text-primary" />
           <DialogTitle>{when ? "Approve scheduled payment" : "Approve payment"}</DialogTitle>
@@ -307,28 +315,26 @@ export function PaymentApproval({
             {note && (
               <p className="rounded-xl bg-secondary px-3 py-2 text-sm text-foreground">{note}</p>
             )}
-            <label className="block text-sm font-semibold">
-              4-digit PIN
-              <input
-                ref={pinRef}
-                aria-label="4-digit PIN"
-                type="password"
-                inputMode="numeric"
-                autoComplete="off"
-                maxLength={4}
-                disabled={locked}
-                value={pin}
-                onChange={(event) => {
-                  const value = event.target.value.replace(/\D/g, "").slice(0, 4);
-                  setPin(value);
-                  setError("");
-                  if (value.length === 4) void submitPin(value);
-                }}
-                key={shake}
-                className={`${shake ? "pin-shake " : ""}mt-2 h-14 w-full rounded-xl border border-input bg-card px-4 text-center text-xl tracking-[0.6em] tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring`}
-                autoFocus={!canBiometric}
-              />
-            </label>
+            <div className="space-y-3">
+              <p className="text-center text-sm font-semibold">Enter your 4-digit PIN</p>
+              <div key={shake} className={shake ? "pin-shake" : undefined}>
+                <DigitBoxes
+                  label="4-digit PIN"
+                  length={4}
+                  secret
+                  inputRef={pinRef}
+                  value={pin}
+                  disabled={locked}
+                  invalid={Boolean(error)}
+                  autoFocus={!canBiometric}
+                  onChange={(value) => {
+                    setPin(value);
+                    setError("");
+                    if (value.length === 4) void submitPin(value);
+                  }}
+                />
+              </div>
+            </div>
             <p role="status" className="text-xs text-muted-foreground">
               {status}
             </p>

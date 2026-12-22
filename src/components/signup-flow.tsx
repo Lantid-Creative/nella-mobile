@@ -27,6 +27,9 @@ import {
   type SignupStep,
 } from "@/lib/signup";
 import { Button } from "@/components/ui/button";
+import { useBackHandler } from "@/hooks/use-back-handler";
+import { externalClick } from "@/lib/open-external";
+import { PRIVACY_URL, TERMS_URL } from "@/lib/store-links";
 import { NellaMascot } from "@/components/nella-mascot";
 import { DigitBoxes, DobFields, PhoneField } from "@/components/auth-fields";
 import { rememberAccount } from "@/lib/remembered-account";
@@ -133,6 +136,13 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
     if (step === "pinConfirm") setPinConfirm("");
     go(prev);
   };
+
+  // Android back: the previous step (back to log in from the first), or into
+  // the chat once the account is open; never out of the app mid-sign-up.
+  useBackHandler(true, () => {
+    if (opened) onDone();
+    else back();
+  });
 
   const sendCode = async () => {
     setBusy(true);
@@ -416,6 +426,7 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
               aria-label="Home address"
               className={cn(field, "h-28 resize-none py-3 text-base font-medium leading-relaxed")}
               autoComplete="street-address"
+              autoCapitalize="words"
               autoFocus
               maxLength={200}
               placeholder="12 Adeola Odeku Street, Victoria Island, Lagos"
@@ -535,11 +546,12 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
           {step === "phone" && (
             <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
               By continuing you agree to Nella's{" "}
-              <a href="/terms" className="underline underline-offset-2">
+              {/* Opened over the app (in-app browser) so the answers typed so far stay put. */}
+              <a href={TERMS_URL} onClick={externalClick} className="font-semibold text-primary">
                 Terms
               </a>{" "}
               and{" "}
-              <a href="/privacy" className="underline underline-offset-2">
+              <a href={PRIVACY_URL} onClick={externalClick} className="font-semibold text-primary">
                 Privacy notice
               </a>
               . Your account is held with VFD Microfinance Bank, licensed by the CBN.
@@ -685,6 +697,7 @@ function ElevenDigits({
         aria-label={label}
         className={cn(field, "text-center tracking-[0.2em] tabular-nums")}
         inputMode="numeric"
+        enterKeyHint="next"
         autoComplete="off"
         autoFocus
         placeholder="11 digits"

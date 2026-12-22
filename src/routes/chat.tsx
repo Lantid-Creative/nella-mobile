@@ -48,6 +48,7 @@ import { NellaMascot } from "@/components/nella-mascot";
 import { greeting, paymentSteps } from "@/lib/chat-ux";
 import { quoteText } from "@/components/message-gestures";
 import { NellaCamera } from "@/components/nella-camera";
+import { hasNativeCamera, takeNativePhoto } from "@/lib/native-camera";
 import { draftFromPreview } from "@/lib/preview-workspace";
 import { PaymentApproval, type BiometricOutcome } from "@/components/payment-approval";
 import { NellaServices } from "@/components/nella-services";
@@ -142,8 +143,10 @@ import {
   PUSH_RECEIVED_EVENT,
   takePendingPushOpen,
   unregisterPush,
+  type PushOpenDetail,
   type PushReceivedDetail,
 } from "@/lib/push";
+import { afterUnlock, pushOpenTarget } from "@/lib/notification-route";
 import { initDeepLinks } from "@/lib/deep-links";
 
 export const Route = createFileRoute("/chat")({
@@ -454,25 +457,44 @@ function ChatPage() {
   }, [phone]);
   useEffect(() => {
     if (!phone) return;
+    // A notification tap: the poll brings that push's receipt/request/card in
+    // as the newest message; a security alert opens Settings → Security, but
+    // only once the app lock (if on) has been passed.
+    let cancelOpen = () => {};
+    const openTarget = (detail: PushOpenDetail | null) => {
+      if (pushOpenTarget(detail) !== "security") return;
+      cancelOpen();
+      cancelOpen = afterUnlock(() => setSettings("security"));
+    };
     // A tap that cold-started the app is covered by this first poll.
-    takePendingPushOpen();
+    openTarget(takePendingPushOpen());
     pollNow();
     const every = window.setInterval(() => {
       if (!document.hidden) pollNow();
     }, 60_000);
+    const opened = (event: Event) => {
+      const detail = takePendingPushOpen() ?? (event as CustomEvent<PushOpenDetail>).detail;
+      pollNow();
+      openTarget(detail);
+    };
     const received = (event: Event) => {
       const detail = (event as CustomEvent<PushReceivedDetail>).detail;
-      if (detail?.title || detail?.body)
+      // Under an open sheet the chat toast cannot be seen: push.ts shows its
+      // banner on top instead (the event is left unhandled).
+      if ((detail?.title || detail?.body) && !document.querySelector('[aria-modal="true"]')) {
         setToast({ title: detail.title || "Nella", body: detail.body || "" });
+        event.preventDefault();
+      }
       pollNow();
     };
     window.addEventListener(APP_RESUME_EVENT, pollNow);
-    window.addEventListener(PUSH_OPEN_EVENT, pollNow);
+    window.addEventListener(PUSH_OPEN_EVENT, opened);
     window.addEventListener(PUSH_RECEIVED_EVENT, received);
     return () => {
+      cancelOpen();
       window.clearInterval(every);
       window.removeEventListener(APP_RESUME_EVENT, pollNow);
-      window.removeEventListener(PUSH_OPEN_EVENT, pollNow);
+      window.removeEventListener(PUSH_OPEN_EVENT, opened);
       window.removeEventListener(PUSH_RECEIVED_EVENT, received);
     };
   }, [phone, pollNow]);
@@ -1505,10 +1527,30 @@ function ChatPage() {
   // ---------------------------------------------------------------------
   // Snap and photos
 
+  /** Inside the app, use the phone's own camera app and photo picker. */
+  const nativePhoto = async (source: "camera" | "library") => {
+    const result = await takeNativePhoto(source);
+    if (result.kind === "photo") acceptPhoto(result.file, result.url);
+    else if (result.kind === "denied")
+      setNotice(
+        source === "camera"
+          ? "Nella can’t use your camera. Allow it in your phone’s Settings › Apps › Nella."
+          : "Nella can’t open your photos. Allow it in your phone’s Settings › Apps › Nella.",
+      );
+    else if (result.kind === "failed") setNotice("Couldn’t get that photo. Try again.");
+  };
+
   const openCamera = () => {
     if (!FEATURES.photoPayments) return;
-    if (typeof navigator.mediaDevices?.getUserMedia === "function") setCameraOpen(true);
+    if (hasNativeCamera()) void nativePhoto("camera");
+    else if (typeof navigator.mediaDevices?.getUserMedia === "function") setCameraOpen(true);
     else cameraInputRef.current?.click();
+  };
+
+  const openLibrary = () => {
+    if (!FEATURES.photoPayments) return;
+    if (hasNativeCamera()) void nativePhoto("library");
+    else galleryInputRef.current?.click();
   };
 
   const acceptPhoto = (file: File, url?: string) => {
@@ -1826,7 +1868,9 @@ function ChatPage() {
           aria-expanded={menu}
           className="glass flex h-11 w-11 items-center justify-center rounded-full border border-border text-foreground hover:bg-accent"
         >
-          <span className="text-sm font-bold text-primary">{first.slice(0, 1)}</span>
+          <span className="text-sm font-bold text-primary">
+            {user.fullName ? first.slice(0, 1).toUpperCase() : "N"}
+          </span>
         </Button>
         <ProfileSheet
           menu={menu}
@@ -2188,7 +2232,7 @@ function ChatPage() {
           voice={FEATURES.voiceNotes}
           photos={FEATURES.photoPayments}
           onCamera={openCamera}
-          onLibrary={() => galleryInputRef.current?.click()}
+          onLibrary={openLibrary}
           shortcuts={SHORTCUTS}
           onShortcut={(prompt) => send(prompt)}
           transcribe={transcribe}

@@ -142,7 +142,7 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
                   type="button"
                   aria-label={`Share request for ${r.payerName || r.payerPhone || "this person"}`}
                   onClick={() => void share(r)}
-                  className="grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent"
+                  className="tap-44 grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent"
                 >
                   <Share2 aria-hidden className="h-3.5 w-3.5" />
                 </button>

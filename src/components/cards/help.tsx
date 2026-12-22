@@ -214,7 +214,7 @@ export function SupportCard({ card }: { card: SupportData; ctx: CardContext }) {
             type="button"
             aria-label="Refresh conversation"
             onClick={() => void refresh()}
-            className="grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent"
+            className="tap-44 grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent"
           >
             <RefreshCw aria-hidden className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
           </button>
@@ -288,7 +288,7 @@ export function SupportCard({ card }: { card: SupportData; ctx: CardContext }) {
               }
             }}
             placeholder={thread ? "Reply…" : "Describe the problem"}
-            className="max-h-28 min-h-10 w-full resize-none rounded-2xl border border-input bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-ring/25"
+            className="max-h-28 min-h-10 w-full resize-none rounded-2xl border border-input bg-background px-3 py-2 text-base outline-none focus:border-primary focus:ring-2 focus:ring-ring/25"
           />
         </label>
         <button

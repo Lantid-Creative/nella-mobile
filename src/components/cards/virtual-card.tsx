@@ -83,7 +83,9 @@ const STYLES: Record<string, string> = {
 
 export function cardBackground(design: string, colors?: string[]): string {
   if (colors && colors.length >= 2) return `linear-gradient(135deg, ${colors.join(", ")})`;
-  return STYLES[design.toLowerCase()] ?? STYLES["nella"]!;
+  // The server names a design "style:variant" (e.g. "curve:sunset"); the variant picks the colours.
+  const key = (design || "").toLowerCase();
+  return STYLES[key] ?? STYLES[key.split(":").pop() ?? ""] ?? STYLES["nella"]!;
 }
 
 const groupPan = (pan: string) =>
@@ -394,8 +396,10 @@ function TxnSearch({
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          type="search"
+          enterKeyHint="search"
           placeholder="Search, e.g. netflix"
-          className="h-10 w-full rounded-full border border-input bg-background pl-9 pr-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-ring/25"
+          className="h-10 w-full rounded-full border border-input bg-background pl-9 pr-3 text-base outline-none focus:border-primary focus:ring-2 focus:ring-ring/25"
         />
       </label>
       {error ? (
@@ -605,7 +609,7 @@ export function VirtualCardCard({
             type="button"
             onClick={() => setFlipped((f) => !f)}
             aria-label={flipped ? "Show the front of the card" : "Flip the card"}
-            className="grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="tap-44 grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <RotateCw aria-hidden className="h-4 w-4" />
           </button>

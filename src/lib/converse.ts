@@ -117,20 +117,37 @@ export async function converse(
 }
 
 /** The most the server takes for a voice note or a photo. */
-export const MAX_UPLOAD_BYTES = 3.5 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 3_500_000;
+
+/**
+ * Voice and snap answer a reading failure with HTTP 200 {ok:false, code, message}
+ * ("I could not hear speech…"). Surface it like any other refusal instead of
+ * treating it as an empty transcript or an empty photo.
+ */
+function mediaRefusal(res: unknown, fallback: string): ApiError | null {
+  if (!res || typeof res !== "object" || (res as { ok?: unknown }).ok !== false) return null;
+  const v = res as { code?: unknown; message?: unknown };
+  return new ApiError(
+    422,
+    typeof v.code === "string" ? v.code : "unreadable",
+    typeof v.message === "string" && v.message ? v.message : fallback,
+  );
+}
 
 /** Voice note → transcript. The transcript is only ever a draft for the customer to send. */
 export async function transcribe(audio: Blob): Promise<string> {
   if (audio.size > MAX_UPLOAD_BYTES)
     throw new ApiError(413, "too_large", "That voice note is too long. Keep it under a minute.");
   const type = (audio.type || "audio/webm").split(";")[0] || "audio/webm";
-  const res = await apiRequest<{ transcript?: unknown }>(`${BASE}/converse/voice`, {
+  const res = await apiRequest<{ ok?: unknown; transcript?: unknown }>(`${BASE}/converse/voice`, {
     method: "POST",
     body: audio,
     headers: { "content-type": type.startsWith("audio/") ? type : "audio/webm" },
     timeoutMs: 30_000,
   });
-  return typeof res.transcript === "string" ? res.transcript.trim() : "";
+  const refused = mediaRefusal(res, "I couldn’t hear that. Try again, or type it instead.");
+  if (refused) throw refused;
+  return typeof res?.transcript === "string" ? res.transcript.trim() : "";
 }
 
 export type SnapFound = { amount?: number; accountNumber?: string; bank?: string };
@@ -173,6 +190,11 @@ export async function snap(image: Blob, caption = ""): Promise<SnapResult> {
     headers: { "content-type": type },
     timeoutMs: 30_000,
   });
+  const refused = mediaRefusal(
+    res,
+    "I couldn’t read that photo. Try again with the details in view.",
+  );
+  if (refused) throw refused;
   return readSnap(res);
 }
 

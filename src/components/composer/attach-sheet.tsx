@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Camera, ImagePlus, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useBackHandler } from "@/hooks/use-back-handler";
 
 export type Shortcut = { label: string; prompt: string; icon: LucideIcon; hint?: string };
 
@@ -27,6 +28,8 @@ export function AttachSheet({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Android back closes the menu first.
+  useBackHandler(true, onClose);
   useEffect(() => {
     const outside = (event: PointerEvent) => {
       const target = event.target as Node | null;
@@ -40,7 +43,10 @@ export function AttachSheet({
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", key);
     window.addEventListener("popstate", onClose);
-    ref.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    // Focus for keyboards and screen readers, without a focus ring after a tap.
+    ref.current
+      ?.querySelector<HTMLElement>("button")
+      ?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
     return () => {
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", key);

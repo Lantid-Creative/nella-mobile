@@ -10,8 +10,16 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  SheetGrabber,
+  useSheetDrag,
+} from "@/components/ui/dialog";
 import { BiometricIcon } from "@/components/chat/biometric-icon";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { ApiError, type PublicUser } from "@/lib/api";
 import { profileEmail, setProfileEmail } from "@/lib/api-v2";
 import {
@@ -36,6 +44,7 @@ import {
   type NotificationPrefs,
 } from "./settings-api";
 import { ToggleRow } from "./toggle-row";
+import { PhoneNotifications } from "./phone-notifications";
 
 export type SettingsSection = "security" | "notifications" | "language" | "email";
 
@@ -69,10 +78,12 @@ export function SettingsSheet({
   onFreeze: () => void;
   onLanguage: (lang: Lang) => void;
 }) {
+  const drag = useSheetDrag();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="nella-profile nella-profile-expanded bottom-0 left-0 top-auto flex flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-3xl p-0 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
-        <div className="shrink-0 px-5 pt-6">
+        <SheetGrabber />
+        <div {...drag} className="shrink-0 px-5 pt-3 sm:pt-6">
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription>How Nella keeps your money safe and talks to you.</DialogDescription>
           <div
@@ -88,7 +99,7 @@ export function SettingsSheet({
                 variant="plain"
                 size="none"
                 onClick={() => onSection(s.key)}
-                className={`h-10 flex-1 rounded-full px-3 text-xs font-semibold ${section === s.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`}
+                className={`h-11 flex-1 rounded-full px-3 text-xs font-semibold ${section === s.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`}
               >
                 {s.label}
               </Button>
@@ -99,12 +110,14 @@ export function SettingsSheet({
           role="tabpanel"
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4"
         >
-          {section === "security" && <SecuritySettings user={user} onFreeze={onFreeze} />}
-          {section === "notifications" && <NotificationSettings />}
-          {section === "language" && (
-            <LanguageSettings phone={user.phone} onLanguage={onLanguage} />
-          )}
-          {section === "email" && <EmailSettings />}
+          <ErrorBoundary name={`settings:${section}`} resetKey={section} variant="panel">
+            {section === "security" && <SecuritySettings user={user} onFreeze={onFreeze} />}
+            {section === "notifications" && <NotificationSettings />}
+            {section === "language" && (
+              <LanguageSettings phone={user.phone} onLanguage={onLanguage} />
+            )}
+            {section === "email" && <EmailSettings />}
+          </ErrorBoundary>
           <Button variant="outline" className="mt-6 h-11 w-full" onClick={onClose}>
             Close
           </Button>
@@ -522,6 +535,7 @@ function NotificationSettings() {
   if (!prefs) return <p className="text-sm text-muted-foreground">Loading…</p>;
   return (
     <>
+      <PhoneNotifications />
       <Group title="Tell me about" icon={<Bell className="h-3.5 w-3.5" />}>
         {PREF_ROWS.map((row) => (
           <ToggleRow
@@ -536,8 +550,8 @@ function NotificationSettings() {
       </Group>
       <Group title="Privacy" icon={<ShieldCheck className="h-3.5 w-3.5" />}>
         <ToggleRow
-          label="Show amounts on lock screen"
-          description="Off: alerts say “You received money” without the figure, so people near your phone can’t see it."
+          label="Show amounts and names in alerts"
+          description="Off: alerts just say “You received money” — no amount, no names — so people near your phone can’t see them. Security alerts always come through."
           checked={prefs.showAmounts}
           disabled={saving}
           onChange={(v) => update("showAmounts", v)}
@@ -667,6 +681,8 @@ function EmailSettings() {
           type="email"
           inputMode="email"
           autoComplete="email"
+          autoCapitalize="none"
+          enterKeyHint="done"
           placeholder="you@example.com"
           aria-label="Email address"
           disabled={saved === undefined || busy}

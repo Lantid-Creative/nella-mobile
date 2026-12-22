@@ -50,3 +50,28 @@ export async function shareFileNative(
     return "failed";
   }
 }
+
+/**
+ * Share plain text (account details, a payment link) through the system share
+ * sheet. Android's WebView has no Web Share API, so without this the app could
+ * only copy. Null off the native app.
+ */
+export async function shareTextNative(
+  text: string,
+  title?: string,
+  url?: string,
+): Promise<NativeShareResult | null> {
+  if (!isNativeShell()) return null;
+  try {
+    const { Share } = await import("@capacitor/share");
+    await Share.share({
+      text,
+      ...(title ? { title, dialogTitle: title } : {}),
+      ...(url ? { url } : {}),
+    });
+    return "shared";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return /cancel/i.test(message) ? "cancelled" : "failed";
+  }
+}

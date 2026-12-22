@@ -28,8 +28,18 @@ import {
 } from "@/lib/app-lock";
 import { APP_RESUME_EVENT, isNativeShell } from "@/lib/native";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  SheetGrabber,
+  useSheetDrag,
+} from "@/components/ui/dialog";
+import { useBackHandler } from "@/hooks/use-back-handler";
+import { shareText } from "@/components/cards/parts";
 import { NellaMascot } from "@/components/nella-mascot";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { naira } from "@/lib/chat-store";
 import {
   ApiError,
@@ -90,6 +100,7 @@ export function NellaServices({
     details: "",
   });
   const bodyRef = useRef<HTMLDivElement>(null);
+  const drag = useSheetDrag();
   useEffect(() => {
     setSupport({ category: "Transfer issue", reference: "", details: "" });
   }, [user.phone]);
@@ -103,8 +114,22 @@ export function NellaServices({
         if (!open) onChange(null);
       }}
     >
-      <DialogContent className="nella-sheet left-0 top-auto flex max-h-[calc(var(--app-height,100dvh)-1rem)] flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-2xl p-0 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl">
-        <header className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b border-border px-3 py-3">
+      <DialogContent
+        className="nella-sheet left-0 top-auto flex max-h-[calc(var(--app-height,100dvh)-1rem)] flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-3xl p-0 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl"
+        onEscapeKeyDown={(event) => {
+          // Back (and Escape) steps back to the view this one was opened
+          // from — the profile, or the previous panel — before closing.
+          if (depth > 1) {
+            event.preventDefault();
+            onBack();
+          }
+        }}
+      >
+        <SheetGrabber />
+        <header
+          {...drag}
+          className="grid shrink-0 touch-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b border-border px-3 pb-2 pt-1"
+        >
           <Button
             variant="ghost"
             size="icon"
@@ -134,13 +159,19 @@ export function NellaServices({
           ref={bodyRef}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4"
         >
-          <PanelBody
-            panel={panel}
-            onChange={onChange}
-            user={user}
-            support={support}
-            setSupport={setSupport}
-          />
+          <ErrorBoundary
+            name={`services_panel:${panel ?? "none"}`}
+            resetKey={panel}
+            variant="panel"
+          >
+            <PanelBody
+              panel={panel}
+              onChange={onChange}
+              user={user}
+              support={support}
+              setSupport={setSupport}
+            />
+          </ErrorBoundary>
         </div>
       </DialogContent>
     </Dialog>
@@ -341,6 +372,9 @@ function PanelBody({
           <span className="font-normal text-muted-foreground">(optional)</span>
           <input
             maxLength={120}
+            autoCapitalize="characters"
+            autoComplete="off"
+            enterKeyHint="next"
             className={FIELD}
             value={reference}
             onChange={(event) => setReference(event.target.value)}
@@ -351,7 +385,8 @@ function PanelBody({
           What happened?
           <textarea
             maxLength={1000}
-            className={`${FIELD} h-28 py-3`}
+            enterKeyHint="enter"
+            className={`${FIELD} h-28 resize-none py-3`}
             value={details}
             onChange={(event) => setDetails(event.target.value)}
             placeholder="Describe the problem without sensitive details"
@@ -480,16 +515,12 @@ function AccountPanel({
     `Account number: ${user.accountNumber ?? ""}`,
   ].join("\n");
   const share = async () => {
-    // The system share sheet where there is one; otherwise copy all three lines.
-    if (typeof navigator.share === "function") {
-      try {
-        await navigator.share({ text: details });
-        return;
-      } catch (e: unknown) {
-        if (e instanceof DOMException && e.name === "AbortError") return;
-      }
+    // The system share sheet (native app or Web Share); otherwise copy all three lines.
+    const result = await shareText(details, "My Nella account details");
+    if (result === "copied") {
+      setCopied("all");
+      setTimeout(() => setCopied(""), 2000);
     }
-    await copy("all", details);
   };
 
   return (
@@ -519,7 +550,7 @@ function AccountPanel({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-9 w-9 shrink-0"
+                  className="-my-1 h-11 w-11 shrink-0 rounded-full"
                   aria-label={`Copy ${key.toLowerCase()}`}
                   onClick={() => void copy(key, value)}
                 >
@@ -555,6 +586,8 @@ function ActivityPanel({ onReport }: { onReport: (reference: string) => void }) 
   const [receipt, setReceipt] = useState<ApiReceipt | null>(null);
   const [receiptError, setReceiptError] = useState("");
   const [loadingRef, setLoadingRef] = useState("");
+  // Android back from a receipt returns to the list, like the "All activity" button.
+  useBackHandler(receipt !== null, () => setReceipt(null));
 
   useEffect(() => {
     let active = true;
@@ -589,8 +622,7 @@ function ActivityPanel({ onReport }: { onReport: (reference: string) => void }) 
   };
 
   if (error) return <Empty icon={ReceiptText} title="Activity unavailable" text={error} />;
-  if (rows === null)
-    return <p className="py-6 text-center text-sm text-muted-foreground">Loading your activity…</p>;
+  if (rows === null) return <RowsSkeleton label="Loading your activity" />;
   if (!rows.length)
     return (
       <Empty
@@ -640,7 +672,7 @@ function ActivityPanel({ onReport }: { onReport: (reference: string) => void }) 
             key={t.id}
             variant="plain"
             size="none"
-            className="flex w-full items-center justify-between gap-3 rounded-none py-3 text-left"
+            className="flex min-h-14 w-full items-center justify-between gap-3 rounded-none py-3 text-left"
             onClick={() => void open(t.reference)}
           >
             <span className="min-w-0">
@@ -676,6 +708,8 @@ function BeneficiariesPanel({ onChange }: { onChange: (panel: AppPanel | null) =
   const [rows, setRows] = useState<Beneficiary[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  // A remove asks once ("Keep / Remove") — one stray tap never deletes a payee.
+  const [confirming, setConfirming] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -708,10 +742,7 @@ function BeneficiariesPanel({ onChange }: { onChange: (panel: AppPanel | null) =
 
   if (error && !rows)
     return <Empty icon={Landmark} title="Beneficiaries unavailable" text={error} />;
-  if (rows === null)
-    return (
-      <p className="py-6 text-center text-sm text-muted-foreground">Loading your beneficiaries…</p>
-    );
+  if (rows === null) return <RowsSkeleton label="Loading your beneficiaries" />;
   if (!rows.length)
     return (
       <div className="space-y-5">
@@ -739,16 +770,35 @@ function BeneficiariesPanel({ onChange }: { onChange: (panel: AppPanel | null) =
                 {b.account} · {b.bank}
               </span>
             </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9 shrink-0 text-muted-foreground"
-              aria-label={`Remove ${b.name}`}
-              disabled={busy === `${b.account}.${b.bank}`}
-              onClick={() => void remove(b)}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
+            {confirming === `${b.account}.${b.bank}` ? (
+              <span className="flex shrink-0 items-center gap-1">
+                <Button
+                  variant="ghost"
+                  className="h-11 rounded-full px-3 text-sm"
+                  onClick={() => setConfirming("")}
+                >
+                  Keep
+                </Button>
+                <Button
+                  variant="destructive"
+                  className="h-11 rounded-full px-3 text-sm"
+                  disabled={busy === `${b.account}.${b.bank}`}
+                  onClick={() => void remove(b)}
+                >
+                  {busy === `${b.account}.${b.bank}` ? "Removing…" : "Remove"}
+                </Button>
+              </span>
+            ) : (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-11 w-11 shrink-0 rounded-full text-muted-foreground"
+                aria-label={`Remove ${b.name}`}
+                onClick={() => setConfirming(`${b.account}.${b.bank}`)}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )}
           </div>
         ))}
       </div>
@@ -1116,6 +1166,22 @@ function Info({ title, text }: { title: string; text: string }) {
         {title}
       </p>
       <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{text}</p>
+    </div>
+  );
+}
+/** Placeholder rows while a list loads, instead of a line of text. */
+function RowsSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label} className="divide-y divide-border">
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} className="flex items-center justify-between gap-3 py-4">
+          <span className="flex-1 space-y-2">
+            <span className="block h-3.5 w-2/3 animate-pulse rounded-full bg-muted" />
+            <span className="block h-3 w-1/3 animate-pulse rounded-full bg-muted" />
+          </span>
+          <span className="h-3.5 w-16 animate-pulse rounded-full bg-muted" />
+        </div>
+      ))}
     </div>
   );
 }

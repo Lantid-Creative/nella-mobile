@@ -46,7 +46,7 @@ export function BalanceCard({ card, ctx }: { card: BalanceData; ctx: CardContext
           onClick={toggle}
           aria-pressed={hidden}
           aria-label={hidden ? "Show balance" : "Hide balance"}
-          className="grid h-9 w-9 place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="tap-44 grid h-9 w-9 place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {hidden ? (
             <Eye aria-hidden className="h-4 w-4" />

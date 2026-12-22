@@ -1,32 +1,55 @@
 import { useState } from "react";
 import { ArrowUp, Camera, ScanLine, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useBackHandler } from "@/hooks/use-back-handler";
+import { ErrorBoundary, OverlayErrorFallback } from "@/components/error-boundary";
 
 /**
  * A snapped photo before it goes to Nella: full screen, an optional caption
  * ("pay this", "send 5k to him"), retake or discard. Sending only asks Nella
  * to read it — whatever it finds becomes a payment draft for review.
  */
-export function PhotoReview({
-  url,
-  busy,
-  onSend,
-  onRetake,
-  onDiscard,
-}: {
+type PhotoReviewProps = {
   url: string;
   busy: boolean;
   onSend: (caption: string) => void;
   onRetake: () => void;
   onDiscard: () => void;
-}) {
+};
+
+export function PhotoReview(props: PhotoReviewProps) {
+  return (
+    <ErrorBoundary
+      name="photo_review"
+      resetKey={props.url}
+      fallback={(retry) => (
+        <OverlayErrorFallback
+          title="Couldn’t show this photo"
+          text="Nothing was sent. Take it again, or close and type the details instead."
+          actionLabel="Retake photo"
+          onAction={props.onRetake}
+          onRetry={retry}
+          onClose={props.onDiscard}
+        />
+      )}
+    >
+      <PhotoReviewView {...props} />
+    </ErrorBoundary>
+  );
+}
+
+function PhotoReviewView({ url, busy, onSend, onRetake, onDiscard }: PhotoReviewProps) {
   const [caption, setCaption] = useState("");
+  // Android back discards the photo (not while Nella is reading it).
+  useBackHandler(true, () => {
+    if (!busy) onDiscard();
+  });
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Send photo to Nella"
-      className="photo-review fixed left-0 right-0 z-50 flex flex-col bg-foreground text-background"
+      className="photo-review screen-up fixed left-0 right-0 z-50 flex flex-col bg-foreground text-background"
     >
       <div className="flex items-center justify-between px-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
         <Button
@@ -76,6 +99,7 @@ export function PhotoReview({
           onChange={(e) => setCaption(e.target.value.slice(0, 200))}
           placeholder="Add a note, e.g. “pay this bill”"
           aria-label="Add a note"
+          enterKeyHint="send"
           disabled={busy}
           className="h-12 min-w-0 flex-1 rounded-full bg-background/15 px-4 text-base text-background placeholder:text-background/60 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />

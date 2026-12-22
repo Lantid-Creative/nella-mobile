@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import {
   Bell,
+  ChevronDown,
+  ChevronRight,
   CircleHelp,
   History,
   Languages,
@@ -14,9 +16,11 @@ import {
   Sun,
   UsersRound,
   Wallet,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { PublicUser } from "@/lib/api";
 import type { AppPanel } from "@/lib/app-provisions";
@@ -103,177 +107,203 @@ export function ProfileSheet({
         >
           <span className="h-1.5 w-10 rounded-full bg-muted-foreground/40" />
         </Button>
-        <div
-          onScroll={(event) => {
-            if (!profileFull && event.currentTarget.scrollTop > 24) setProfileFull(true);
-          }}
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-6"
+        <ErrorBoundary
+          name="profile_sheet"
+          resetKey={menu}
+          variant="panel"
+          className="mx-6 mb-[max(1.5rem,env(safe-area-inset-bottom))] w-auto"
+          title="Couldn’t show your profile."
         >
-          <DialogTitle>Your profile</DialogTitle>
-          <DialogDescription>Your Nella account and app settings.</DialogDescription>
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="break-all font-bold">{user.fullName ?? "Nella account"}</p>
-              <p className="text-xs text-muted-foreground">+234 {nationalPhone(user.phone)}</p>
+          <div
+            onScroll={(event) => {
+              if (!profileFull && event.currentTarget.scrollTop > 24) setProfileFull(true);
+            }}
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <DialogTitle>Your profile</DialogTitle>
+                <DialogDescription className="mt-1.5">
+                  Your Nella account and app settings.
+                </DialogDescription>
+              </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="-mr-3 -mt-2 h-11 w-11 shrink-0 rounded-full text-muted-foreground"
+                aria-label="Close"
+                onClick={() => setMenu(false)}
+              >
+                <X className="size-5!" />
+              </Button>
             </div>
-          </div>
-          <div className="my-3 h-px bg-border" />
-          <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <span className="text-sm font-semibold" id="appearance-label">
-              Appearance
-            </span>
-            <div
-              role="radiogroup"
-              aria-labelledby="appearance-label"
-              className="flex rounded-full border border-border p-0.5"
-            >
-              {(
-                [
-                  ["light", "Light", Sun],
-                  ["dark", "Dark", Moon],
-                  ["system", "Phone", Smartphone],
-                ] as const
-              ).map(([value, label, Icon]) => (
-                <Button
-                  key={value}
-                  type="button"
-                  variant="plain"
-                  size="none"
-                  role="radio"
-                  aria-checked={theme.choice === value}
-                  onClick={() => theme.setChoice(value)}
-                  className={`flex h-10 items-center gap-1 rounded-full px-3 text-xs font-semibold ${theme.choice === value ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {label}
-                </Button>
-              ))}
-            </div>
-          </div>
-          <ProfileAction
-            icon={Wallet}
-            label="Account & funding"
-            onClick={() => onOpen("account")}
-          />
-          {!user.onboardingComplete && (
-            <ProfileAction
-              icon={Shield}
-              label="Complete account setup"
-              onClick={() => onOpen("onboarding")}
-            />
-          )}
-          <ProfileAction
-            icon={History}
-            label="Activity & receipts"
-            onClick={() => onOpen("activity")}
-          />
-          <ProfileAction
-            icon={UsersRound}
-            label="Beneficiaries"
-            onClick={() => onOpen("beneficiaries")}
-          />
-          <ProfileAction
-            icon={Shield}
-            label="Security, PIN & biometrics"
-            onClick={() => onSettings("security")}
-          />
-          <ProfileAction
-            icon={Bell}
-            label="Alerts & notifications"
-            onClick={() => onSettings("notifications")}
-          />
-          <ProfileAction
-            icon={Languages}
-            label="Language · English or Pidgin"
-            onClick={() => onSettings("language")}
-          />
-          <ProfileAction icon={Mail} label="Email" onClick={() => onSettings("email")} />
-          <ProfileAction
-            icon={CircleHelp}
-            label="Help & support"
-            onClick={() => onOpen("support")}
-          />
-          <ProfileAction
-            icon={ReceiptText}
-            label="Spending & statements"
-            onClick={() => onOpen("insights")}
-          />
-          <details className="border-t border-border">
-            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold">
-              More from Nella
-            </summary>
-            <ProfileAction
-              icon={UsersRound}
-              label="Business payments"
-              onClick={() => onOpen("business")}
-            />
-            <ProfileAction
-              icon={UsersRound}
-              label="Referrals & ambassadors"
-              onClick={() => onOpen("referrals")}
-            />
-          </details>
-          {confirmClear ? (
-            <div className="mt-2 rounded-xl bg-muted p-3">
-              <p className="text-sm font-semibold">Clear this chat?</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                This removes the conversation saved on this phone.
-              </p>
-              <div className="mt-2 flex gap-2">
-                <Button
-                  variant="plain"
-                  size="none"
-                  onClick={() => setConfirmClear(false)}
-                  className="flex-1 rounded-lg border border-border py-2 text-xs font-semibold"
-                >
-                  Keep chat
-                </Button>
-                <Button
-                  variant="plain"
-                  size="none"
-                  onClick={onClearChat}
-                  className="flex-1 rounded-lg bg-destructive py-2 text-xs font-semibold text-destructive-foreground"
-                >
-                  Clear chat
-                </Button>
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="break-all font-bold">{user.fullName ?? "Nella account"}</p>
+                <p className="text-xs text-muted-foreground">+234 {nationalPhone(user.phone)}</p>
               </div>
             </div>
-          ) : (
-            <ProfileAction
-              icon={RotateCcw}
-              label="Clear chat"
-              onClick={() => setConfirmClear(true)}
-            />
-          )}
-          {!confirmLogout ? (
-            <ProfileAction icon={LogOut} label="Log out" onClick={() => setConfirmLogout(true)} />
-          ) : (
-            <div className="mt-2 rounded-xl bg-muted p-3">
-              <p className="text-sm font-semibold">Log out of Nella?</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Your chat stays on this phone. Log back in with your phone number and PIN to pick up
-                where you left off.
-              </p>
-              <div className="mt-2 flex gap-2">
-                <Button
-                  variant="outline"
-                  className="h-11 flex-1"
-                  onClick={() => setConfirmLogout(false)}
-                >
-                  Stay
-                </Button>
-                <Button
-                  variant="destructive"
-                  className="h-11 flex-1"
-                  disabled={loggingOut}
-                  onClick={onLogout}
-                >
-                  Log out
-                </Button>
+            <div className="my-3 h-px bg-border" />
+            <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <span className="text-sm font-semibold" id="appearance-label">
+                Appearance
+              </span>
+              <div
+                role="radiogroup"
+                aria-labelledby="appearance-label"
+                className="flex rounded-full border border-border p-0.5"
+              >
+                {(
+                  [
+                    ["light", "Light", Sun],
+                    ["dark", "Dark", Moon],
+                    ["system", "Phone", Smartphone],
+                  ] as const
+                ).map(([value, label, Icon]) => (
+                  <Button
+                    key={value}
+                    type="button"
+                    variant="plain"
+                    size="none"
+                    role="radio"
+                    aria-checked={theme.choice === value}
+                    onClick={() => theme.setChoice(value)}
+                    className={`flex h-10 items-center gap-1 rounded-full px-3 text-xs font-semibold ${theme.choice === value ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {label}
+                  </Button>
+                ))}
               </div>
             </div>
-          )}
-        </div>
+            <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+              <ProfileAction
+                icon={Wallet}
+                label="Account & funding"
+                onClick={() => onOpen("account")}
+              />
+              {!user.onboardingComplete && (
+                <ProfileAction
+                  icon={Shield}
+                  label="Complete account setup"
+                  onClick={() => onOpen("onboarding")}
+                />
+              )}
+              <ProfileAction
+                icon={History}
+                label="Activity & receipts"
+                onClick={() => onOpen("activity")}
+              />
+              <ProfileAction
+                icon={UsersRound}
+                label="Beneficiaries"
+                onClick={() => onOpen("beneficiaries")}
+              />
+              <ProfileAction
+                icon={Shield}
+                label="Security, PIN & biometrics"
+                onClick={() => onSettings("security")}
+              />
+              <ProfileAction
+                icon={Bell}
+                label="Alerts & notifications"
+                onClick={() => onSettings("notifications")}
+              />
+              <ProfileAction
+                icon={Languages}
+                label="Language · English or Pidgin"
+                onClick={() => onSettings("language")}
+              />
+              <ProfileAction icon={Mail} label="Email" onClick={() => onSettings("email")} />
+              <ProfileAction
+                icon={CircleHelp}
+                label="Help & support"
+                onClick={() => onOpen("support")}
+              />
+              <ProfileAction
+                icon={ReceiptText}
+                label="Spending & statements"
+                onClick={() => onOpen("insights")}
+              />
+            </div>
+            <details className="rounded-2xl border border-border bg-card [&>button]:rounded-none [&>button]:border-t [&>button]:border-border">
+              <summary className="flex min-h-12 cursor-pointer items-center justify-between rounded-2xl px-3 text-[15px] font-semibold [[open]>&]:text-foreground">
+                More from Nella
+                <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform [[open]>summary>&]:rotate-180" />
+              </summary>
+              <ProfileAction
+                icon={UsersRound}
+                label="Business payments"
+                onClick={() => onOpen("business")}
+              />
+              <ProfileAction
+                icon={UsersRound}
+                label="Referrals & ambassadors"
+                onClick={() => onOpen("referrals")}
+              />
+            </details>
+            {confirmClear ? (
+              <div className="mt-2 rounded-xl bg-muted p-3">
+                <p className="text-sm font-semibold">Clear this chat?</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  This removes the conversation saved on this phone.
+                </p>
+                <div className="mt-2 flex gap-2">
+                  <Button
+                    variant="plain"
+                    size="none"
+                    onClick={() => setConfirmClear(false)}
+                    className="h-11 flex-1 rounded-lg border border-border text-sm font-semibold"
+                  >
+                    Keep chat
+                  </Button>
+                  <Button
+                    variant="plain"
+                    size="none"
+                    onClick={onClearChat}
+                    className="h-11 flex-1 rounded-lg bg-destructive text-sm font-semibold text-destructive-foreground"
+                  >
+                    Clear chat
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <ProfileAction
+                icon={RotateCcw}
+                label="Clear chat"
+                onClick={() => setConfirmClear(true)}
+              />
+            )}
+            {!confirmLogout ? (
+              <ProfileAction icon={LogOut} label="Log out" onClick={() => setConfirmLogout(true)} />
+            ) : (
+              <div className="mt-2 rounded-xl bg-muted p-3">
+                <p className="text-sm font-semibold">Log out of Nella?</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Your chat stays on this phone. Log back in with your phone number and PIN to pick
+                  up where you left off.
+                </p>
+                <div className="mt-2 flex gap-2">
+                  <Button
+                    variant="outline"
+                    className="h-11 flex-1"
+                    onClick={() => setConfirmLogout(false)}
+                  >
+                    Stay
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    className="h-11 flex-1"
+                    disabled={loggingOut}
+                    onClick={onLogout}
+                  >
+                    Log out
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </ErrorBoundary>
       </DialogContent>
     </Dialog>
   );
@@ -293,9 +323,11 @@ function ProfileAction({
       variant="plain"
       size="none"
       onClick={onClick}
-      className="flex min-h-11 w-full items-center justify-start gap-3 rounded-lg px-2 py-2 text-left text-sm text-foreground hover:bg-accent"
+      className="flex min-h-12 w-full items-center justify-start gap-3 rounded-none px-3 py-2 text-left text-[15px] text-foreground hover:bg-accent"
     >
-      <Icon className="h-4 w-4 text-muted-foreground" /> {label}
+      <Icon className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1">{label}</span>
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/70" />
     </Button>
   );
 }

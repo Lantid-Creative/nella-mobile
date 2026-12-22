@@ -2,7 +2,7 @@
 // number (free), scheduled and recurring transfers, executing with an
 // `approval` (PIN or biometric proof), and payment requests / splits. Quotes,
 // fees and limits stay server-owned; see docs/app-v2-contract.md.
-import { apiRequest, type ExecuteResult, type TransferQuote } from "./api";
+import { apiRequest, readTransferQuote, type ExecuteResult, type TransferQuote } from "./api";
 import { createRequest } from "./api-v2";
 import type { Approval, RequestCard } from "./cards";
 import type { PaymentKind } from "./payment-reconcile";
@@ -18,11 +18,13 @@ export type TransferQuoteInput = {
 } & ({ toAccount: string; toBank: string } | { phone: string });
 
 /** /transfer/quote with the v2 fields: `phone` (Nella-to-Nella), `scheduleAt`, `repeat`. */
-export function quoteTransferV2(input: TransferQuoteInput): Promise<TransferQuote> {
-  return apiRequest<TransferQuote>(`${BASE}/transfer/quote`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+export async function quoteTransferV2(input: TransferQuoteInput): Promise<TransferQuote> {
+  return readTransferQuote(
+    await apiRequest<unknown>(`${BASE}/transfer/quote`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  );
 }
 
 /** Execute a quoted payment with an approval (PIN or biometric proof). */

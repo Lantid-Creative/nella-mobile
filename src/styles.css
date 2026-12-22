@@ -336,14 +336,19 @@ html[data-chat-keyboard] .chat-welcome-mascot {
 .nella-profile {
   height: calc(var(--app-height, 100dvh) * 0.75);
 }
+/* A full-height sheet stops below the status bar, so its Back/Close row is
+   never under the clock or the notch (it would not take the tap). */
+:root {
+  --sheet-gap: max(1rem, calc(env(safe-area-inset-top) + 0.5rem));
+}
 .nella-profile-expanded {
-  height: calc(var(--app-height, 100dvh) - 1rem);
+  height: calc(var(--app-height, 100dvh) - var(--sheet-gap));
 }
 .nella-sheet,
 .nella-profile,
 .nella-approval {
   bottom: max(0px, calc(100% - var(--app-top, 0px) - var(--app-height, 100dvh)));
-  max-height: calc(var(--app-height, 100dvh) - 1rem);
+  max-height: calc(var(--app-height, 100dvh) - var(--sheet-gap));
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 html[data-chat-keyboard] .nella-profile,
@@ -593,5 +598,184 @@ html[data-chat-keyboard] .nella-approval {
   }
   .nc-typing-dot {
     opacity: 0.7;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Native feel (Dec 2026). The app ships inside a phone WebView: no blue tap
+   flash, no double-tap zoom, no rubber-banding of the whole page, no text
+   selection or long-press callout on buttons and chrome, and every tappable
+   thing dims while pressed. Tailwind's hover: only applies on devices that
+   can hover, so taps never leave a "stuck" hover. */
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    /* Pan only: no pinch or double-tap zoom of the whole app (the camera
+       handles its own pinch). */
+    touch-action: pan-x pan-y;
+    overscroll-behavior: none;
+  }
+  body {
+    overscroll-behavior: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  img {
+    -webkit-user-drag: none;
+  }
+  /* Words people may want to copy keep normal selection. */
+  input,
+  textarea,
+  [contenteditable],
+  .selectable {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+  :where(
+    button,
+    [role="button"],
+    a[href],
+    summary,
+    [role="tab"],
+    [role="radio"],
+    [role="option"],
+    [role="menuitem"],
+    [role="switch"],
+    [role="checkbox"]
+  ) {
+    transition-property: opacity, background-color, border-color, color, transform, box-shadow;
+    transition-duration: 160ms;
+  }
+  :where(
+      button,
+      [role="button"],
+      a[href],
+      summary,
+      [role="tab"],
+      [role="radio"],
+      [role="option"],
+      [role="menuitem"],
+      [role="switch"],
+      [role="checkbox"]
+    ):not(:disabled, [aria-disabled="true"], .nc-morph, [data-no-press]):active {
+    opacity: 0.6;
+    transition-duration: 0ms;
+  }
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  /* A small chevron instead of the browser's disclosure triangle. */
+  summary:not(:has(svg))::after {
+    content: "";
+    flex-shrink: 0;
+    margin-left: auto;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    opacity: 0.45;
+    transform: translateY(-2px) rotate(45deg);
+    transition: transform 160ms ease;
+  }
+  details[open] > summary:not(:has(svg))::after {
+    transform: translateY(2px) rotate(-135deg);
+  }
+}
+
+/* Bottom sheets slide up from the bottom edge and back down, like the
+   platform's own sheets (desktop keeps the centred fade). */
+@media (max-width: 639px) {
+  .nella-sheet[data-state="open"],
+  .nella-profile[data-state="open"],
+  .nella-approval[data-state="open"] {
+    animation: sheet-up 320ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+  .nella-sheet[data-state="closed"],
+  .nella-profile[data-state="closed"],
+  .nella-approval[data-state="closed"] {
+    animation: sheet-down 220ms cubic-bezier(0.4, 0, 1, 1) both;
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes sheet-down {
+  from {
+    transform: none;
+  }
+  to {
+    transform: translateY(100%);
+  }
+}
+/* Full-screen layers (camera, photo review) and pushed pages slide in. */
+.screen-up {
+  animation: sheet-up 300ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+.page-push {
+  animation: page-push 280ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+@keyframes page-push {
+  from {
+    transform: translateX(24%);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nella-sheet[data-state],
+  .nella-profile[data-state],
+  .nella-approval[data-state],
+  .screen-up,
+  .page-push {
+    animation: none;
+  }
+}
+
+/* Small icon buttons (copy, edit, remove, chips in cards) keep their look
+   but take a finger-sized 44px tap around them. */
+@layer components {
+  .tap-44 {
+    position: relative;
+  }
+  .tap-44::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* Log in → chat and back: the next screen fades in instead of popping. */
+.chat-surface,
+.auth-surface {
+  animation: screen-fade 220ms ease-out both;
+}
+@keyframes screen-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-surface,
+  .auth-surface {
+    animation: none;
   }
 }

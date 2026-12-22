@@ -10,6 +10,8 @@
 // account number, so a card may be saved in the transcript; the virtual
 // card's secret details are fetched on demand and never stored.
 
+import { normalizeCard } from "./card-normalize";
+
 export type Approval =
   { pin: string } | { biometric: { keyId: string; challenge: string; proof: string } };
 
@@ -304,33 +306,18 @@ export interface InboxItem {
   chips?: string[];
 }
 
-const KINDS: readonly CardKind[] = [
-  "balance",
-  "receipt",
-  "receipts",
-  "virtual_card",
-  "card_transactions",
-  "savings",
-  "spending",
-  "budgets",
-  "scheduled",
-  "statement",
-  "payees",
-  "payment_request",
-  "referral",
-  "support",
-  "crypto",
-  "insight",
-  "limits",
-];
-
-/** Drop anything the server sent that this app version can't draw. */
+/**
+ * Drop anything the server sent that this app version can't draw, and read
+ * the rest tolerantly (missing lists, null numbers, unknown statuses; see
+ * card-normalize.ts) so a card with odd data still draws instead of crashing
+ * the chat.
+ */
 export function knownCards(value: unknown): Card[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(
-    (c): c is Card =>
-      !!c && typeof c === "object" && KINDS.includes((c as { kind?: unknown }).kind as CardKind),
-  );
+  return value.flatMap((c) => {
+    const card = normalizeCard(c);
+    return card ? [card] : [];
+  });
 }
 
 /** What a card can ask of the chat it sits in (implemented in routes/chat.tsx). */

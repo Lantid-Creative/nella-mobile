@@ -198,7 +198,7 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
                         setError(e instanceof Error ? e.message : "Couldn’t delete that goal."),
                       );
                   }}
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-destructive"
+                  className="tap-44 grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-destructive"
                 >
                   <Trash2 aria-hidden className="h-3.5 w-3.5" />
                 </button>
@@ -345,7 +345,7 @@ function PlanPicker({
           aria-checked={value === o.id}
           onClick={() => onChange(o.id)}
           className={cn(
-            "rounded-full border px-3 py-1.5 text-xs font-semibold",
+            "tap-44 rounded-full border px-3 py-1.5 text-xs font-semibold",
             value === o.id ? "border-primary bg-primary/10 text-primary" : "border-border",
           )}
         >

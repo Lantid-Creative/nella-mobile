@@ -238,5 +238,8 @@ export const saveChat = (phone: string, msgs: ChatMsg[]) =>
 
 export { STORAGE_NOTICE };
 
+/** ₦5,000.00. A missing or broken amount shows as ₦— instead of crashing the screen. */
 export const naira = (n: number) =>
-  "₦" + n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  !Number.isFinite(n)
+    ? "₦—"
+    : "₦" + n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

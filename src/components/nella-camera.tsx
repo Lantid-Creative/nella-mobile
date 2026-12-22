@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Camera, X, ZoomIn, ZoomOut } from "lucide-react";
 import { setSecureScreen } from "@/lib/secure-screen";
+import { useBackHandler } from "@/hooks/use-back-handler";
+import { ErrorBoundary, OverlayErrorFallback } from "@/components/error-boundary";
 
 type Props = {
   onCapture: (file: File, url: string) => void;
@@ -13,7 +15,30 @@ type ZoomRange = { min: number; max: number; step: number };
 
 const DIGITAL_RANGE: ZoomRange = { min: 1, max: 3, step: 0.1 };
 
-export function NellaCamera({ onCapture, onClose, onFallback }: Props) {
+/** The camera, with a way out if it fails to draw (photo library or close). */
+export function NellaCamera(props: Props) {
+  // Back closes the camera, the same as its X.
+  useBackHandler(true, props.onClose);
+  return (
+    <ErrorBoundary
+      name="camera"
+      fallback={() => (
+        <OverlayErrorFallback
+          title="The camera didn’t open"
+          text="You can pick a photo from your gallery instead."
+          actionLabel="Choose a photo"
+          onAction={props.onFallback}
+          onRetry={props.onFallback}
+          onClose={props.onClose}
+        />
+      )}
+    >
+      <CameraView {...props} />
+    </ErrorBoundary>
+  );
+}
+
+function CameraView({ onCapture, onClose, onFallback }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const trackRef = useRef<MediaStreamTrack | null>(null);

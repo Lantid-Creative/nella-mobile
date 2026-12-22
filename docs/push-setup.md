@@ -61,19 +61,60 @@ arrives while the app is open fires `nella-push-received` (in-app toast).
    server logs one WARN event and skips the push (inbox still works).
 6. Delete the downloaded key file from your laptop.
 
-## 3. What the server sends
+## 3. What the server sends (push audit, 22 Dec 2026)
 
-- Android channel: `android.notification.channel_id` =
-  `nella_money` (high importance: credits, debits, card spends, payout
-  results) or `nella_updates` (default: reminders, insights, support
-  replies). The app creates both channels on first run; FCM falls back to
-  `nella_updates` (manifest default) if none is given.
-- Icon/colour come from the manifest defaults (`@drawable/ic_stat_nella`,
-  brand blue) — the server need not send them.
-- Payload: `{ notification:{ title, body }, data:{ inboxId, route:'/chat' } }`.
-  Body without amounts unless the customer turned on `showAmounts`. Never PAN,
-  CVV, PINs or full account numbers of others.
-- Drop tokens FCM answers `UNREGISTERED` / `INVALID_ARGUMENT` for.
+Server: `nella/src/lib/notify.ts` (text + lock-screen rule), `push-style.ts`
+(channel/sound/interruption per category), `push.ts` (FCM), `apns.ts` (Apple).
+
+| Category | Kinds | Android channel (importance) | FCM priority | iOS sound / interruption-level / thread-id |
+| --- | --- | --- | --- | --- |
+| money | credits, payouts, card | `nella_money` (4, high) | HIGH | default / active / nella-money |
+| security | new sign-in, PIN changed | `nella_security` (4, high) | HIGH | default / active* / nella-security |
+| updates | payment requests, reminders, support | `nella_updates` (3, default) | NORMAL | default / active / nella-updates |
+| insights | morning insight | `nella_insights` (2, low, silent) | NORMAL | none / passive / nella-insights |
+
+\* `time-sensitive` once the app ships the Time Sensitive Notifications
+capability (flip `IOS_TIME_SENSITIVE` in push-style.ts after that build).
+
+- The app creates the four channels before it registers (`src/lib/notification-route.ts`).
+  Channel ids are permanent: Android never lets an app change a channel's
+  sound or importance after it was created. The manifest default
+  (`nella_updates`) catches a push that names a channel not yet created.
+- Every Android message also sets: `icon` `ic_stat_nella` (white-on-transparent),
+  `color` #2168F2, `sound: default` (not insights), `notification_priority`,
+  `visibility` (PUBLIC when redacted, PRIVATE when it carries amounts or
+  names), `tag` (per transaction/request reference, so "with the bank" →
+  "sent" replaces instead of stacking) and a `ttl`. No `click_action`: the
+  Capacitor plugin opens the app and hands `data` to the tap listener.
+- iPhone: `apns-collapse-id` = the same tag, `apns-priority` 10 (5 for
+  insights), `apns-expiration`. No badge (Nella does not badge the icon) and
+  no mutable-content (there is no notification service extension), so the
+  server redacts before sending.
+- Data: `{ inboxId, route:'/chat', kind, open:'chat'|'security' }`. A tap
+  opens the chat (the inbox poll brings that push's receipt/request/card in as
+  the newest message); `open:'security'` opens Settings → Security, after
+  the app lock if it is on.
+- **Lock screen:** with "Show amounts and names in alerts" off (the default)
+  the title and body carry no amount, balance, account number or person's or
+  merchant's name — notify.ts swaps any text that still holds a figure for a
+  generic line, per kind. With it on, other people's account numbers are
+  still masked (••••1234). Never PAN, CVV or PINs.
+- Only devices with a live session get pushes; sign-out (one device or
+  everywhere) deletes that device's tokens on the server as well. Tokens FCM
+  answers `UNREGISTERED` (or Apple 410 / BadDeviceToken on both hosts) for are
+  deleted. `INVALID_ARGUMENT` is NOT treated as a dead token (it also means
+  a bad message).
+
+## On the phone
+
+- Permission: never cold at launch. Nella's own pre-prompt waits for a calm
+  moment in the chat (no sheet/lock open, nobody typing, 6 s in), and "Not
+  now" is offered once more a week later. Settings → Alerts shows whether the
+  phone allows notifications, with "Turn on notifications" (system dialog) or
+  "Open phone settings" once the system said no.
+- In the foreground: no system banner (iOS plays the push's sound only), a
+  haptic, and the chat's toast — or a banner on any other screen.
+- Opening Nella clears its notifications from the tray / Notification Centre.
 
 ## 4. iOS — Apple push, no Firebase SDK
 
@@ -109,8 +150,14 @@ token is retried against Apple's sandbox before it is dropped.
 ## 5. Check it works
 
 1. Install a build with `google-services.json`, sign in → Nella's own
-   pre-prompt appears once → "Yes, keep me posted" → Android's dialog.
+   pre-prompt appears a few seconds into the chat → "Yes, keep me posted" →
+   Android's dialog.
 2. Server DB: a row for the phone in the push-token table.
-3. Send yourself ₦100 from another bank → a "Money in" push on the
-   `nella_money` channel; tap → app opens on chat and the message is there.
-4. Sign out → `POST /devices/push/remove` → no more pushes for that phone.
+3. Send yourself ₦100 from another bank → a "Money received" push on the
+   `nella_money` channel (sound, heads-up, white Nella icon tinted blue, no
+   amount or sender on the lock screen); tap → app opens on chat and the
+   receipt is the newest message.
+4. Sign in on a second phone → the first phone gets "New sign-in to Nella" on
+   the Security alerts channel; tap → (unlock) → Settings → Security.
+5. Sign out → `POST /devices/push/remove` (and the server drops the
+   device's tokens with the session) → no more pushes for that phone.

@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { LockKeyhole } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
+import { useBackHandler } from "@/hooks/use-back-handler";
 import { currentUser, initSession } from "@/lib/api";
 import { lockEnabled, shouldRelock, verifyDeviceOwner } from "@/lib/app-lock";
 import { logout } from "@/lib/logout";
@@ -67,13 +68,24 @@ export function AppLock() {
     };
   }, [unlock]);
 
+  // Locked: back must not close or open anything behind the lock — it leaves
+  // the app, as on the phone's own lock screen.
+  useBackHandler(locked, () => {
+    if (isNativeShell()) void import("@capacitor/app").then(({ App }) => App.exitApp());
+  });
+
   if (!locked) return null;
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Nella is locked"
-      className="splash-surface fixed inset-0 z-[100] flex flex-col items-center justify-center px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] text-center"
+      // data-app-lock: a notification tap waits for this to go before it
+      // opens a sheet (src/lib/notification-route.ts). pointer-events-auto: a
+      // modal sheet left open underneath turns pointer events off on <body>,
+      // and the Unlock button must still work.
+      data-app-lock=""
+      className="splash-surface pointer-events-auto fixed inset-0 z-[100] flex flex-col items-center justify-center px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] text-center"
     >
       <NellaMascot className="h-32 w-32" />
       <h1 className="mt-6 flex items-center gap-2 text-xl font-extrabold text-sidebar-foreground">

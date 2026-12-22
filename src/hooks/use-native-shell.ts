@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { initBackButton, isNativeShell, syncSystemBars } from "@/lib/native";
+import { BACK_EVENT, handleBack } from "@/lib/back-stack";
 
 /**
  * Wires the native shell: the Android back button, the system bars that
@@ -12,6 +13,24 @@ import { initBackButton, isNativeShell, syncSystemBars } from "@/lib/native";
  * view. The chat sizes itself (use-chat-viewport.ts).
  */
 export function useNativeShell() {
+  // One back press on demand (UI tests, dev tools): the same path as the
+  // hardware button, minus leaving the app.
+  useEffect(() => {
+    const back = () => {
+      const index = (window.history.state as { __TSR_index?: number } | null)?.__TSR_index ?? 0;
+      handleBack(index > 0, () => {});
+    };
+    window.addEventListener(BACK_EVENT, back);
+    // iOS WebKit only applies :active (the pressed look in styles.css) when
+    // the page listens for touches.
+    const touch = () => {};
+    document.addEventListener("touchstart", touch, { passive: true });
+    return () => {
+      window.removeEventListener(BACK_EVENT, back);
+      document.removeEventListener("touchstart", touch);
+    };
+  }, []);
+
   useEffect(() => {
     if (!isNativeShell()) return;
 

@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { externalClick } from "@/lib/open-external";
 import { LegalPage } from "@/components/legal-page";
 import { SUPPORT_EMAIL, TERMS_URL } from "@/lib/store-links";
 
@@ -23,7 +24,7 @@ function TermsPage() {
       intro={
         <>
           These terms cover the Nella app on your phone. Nella’s full terms of service live at{" "}
-          <a href={TERMS_URL} className="text-primary hover:underline">
+          <a href={TERMS_URL} onClick={externalClick} className="font-semibold text-primary">
             {new URL(TERMS_URL).hostname}
             {new URL(TERMS_URL).pathname}
           </a>

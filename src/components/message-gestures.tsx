@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode, type PointerEvent } from "react";
 import { Copy, Reply } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useBackHandler } from "@/hooks/use-back-handler";
+import { nativeHaptic } from "@/lib/native";
 
 export const REACTIONS = ["👍", "❤️", "😂", "🙏", "😮"] as const;
 const SWIPE_TRIGGER = 64;
@@ -36,6 +38,8 @@ export function MessageGestures({ mine, copyText, reactions, onReply, onReact, c
     press.current = null;
   };
   useEffect(() => () => clearPress(), []);
+  // Android back closes the reaction menu before anything else.
+  useBackHandler(menu, () => setMenu(false));
 
   const down = (e: PointerEvent) => {
     if ((e.target as HTMLElement).closest("button,a,audio,input,[role=option]")) return;
@@ -45,7 +49,7 @@ export function MessageGestures({ mine, copyText, reactions, onReply, onReact, c
     clearPress();
     press.current = setTimeout(() => {
       setMenu(true);
-      navigator.vibrate?.(10);
+      void nativeHaptic(10);
       start.current = null;
     }, 480);
   };
@@ -69,7 +73,7 @@ export function MessageGestures({ mine, copyText, reactions, onReply, onReact, c
     const s = start.current;
     if (s && s.id === e.pointerId && horizontal.current && e.clientX - s.x >= SWIPE_TRIGGER) {
       onReply();
-      navigator.vibrate?.(8);
+      void nativeHaptic(8);
     }
     reset();
   };
@@ -106,7 +110,7 @@ export function MessageGestures({ mine, copyText, reactions, onReply, onReact, c
             size="none"
             onClick={() => onReact(firstReaction)}
             aria-label={`Remove reaction ${firstReaction}`}
-            className="h-7 min-w-9 rounded-full px-2 text-sm"
+            className="tap-44 h-7 min-w-9 rounded-full px-2 text-sm"
           >
             {reactions?.join("")}
           </Button>

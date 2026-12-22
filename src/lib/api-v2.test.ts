@@ -162,3 +162,173 @@ describe("api-v2", () => {
     expect(blob).toBeInstanceOf(Blob);
   });
 });
+
+describe("api-v2 against the server's real shapes", () => {
+  it("unwraps {ok, card} for spending, budgets, limits, referrals and statement", async () => {
+    const { spending, budgets, limits, referrals } = await import("./api-v2");
+    route((url) => {
+      if (url.includes("/spending"))
+        return json({
+          ok: true,
+          card: {
+            kind: "spending",
+            period: "week",
+            label: "This week",
+            totalOutKobo: 500,
+            totalInKobo: 0,
+            categories: [{ name: "Food", amountKobo: 500, count: 1 }],
+            topRecipients: [],
+          },
+        });
+      if (url.includes("/budgets"))
+        return json({
+          ok: true,
+          card: { kind: "budgets", items: [{ category: "Food", limitKobo: 1000, spentKobo: 500 }] },
+        });
+      if (url.includes("/limits"))
+        return json({
+          ok: true,
+          card: { kind: "limits", tier: "Tier 1", perTransferKobo: 3000000 },
+        });
+      if (url.includes("/referrals"))
+        return json({
+          ok: true,
+          card: {
+            kind: "referral",
+            code: "ADA",
+            shareLink: "x",
+            invited: 1,
+            qualified: 0,
+            balanceKobo: 0,
+            minWithdrawKobo: 500000,
+            rewardKobo: 0,
+          },
+        });
+      return json({
+        ok: true,
+        card: {
+          kind: "statement",
+          from: "2026-11-01",
+          to: "2026-11-30",
+          openingKobo: 1,
+          closingKobo: 2,
+          totalInKobo: 3,
+          totalOutKobo: 4,
+          count: 5,
+        },
+      });
+    });
+    expect((await spending("week")).categories).toHaveLength(1);
+    expect((await budgets()).items).toEqual([
+      { category: "Food", limitKobo: 1000, spentKobo: 500 },
+    ]);
+    expect((await limits()).perTransferKobo).toBe(3000000);
+    expect((await referrals()).code).toBe("ADA");
+    expect(await statement("2026-11-01", "2026-11-30")).toMatchObject({
+      kind: "statement",
+      count: 5,
+    });
+  });
+
+  it("reads history search from the receipts card", async () => {
+    route(() =>
+      json({
+        ok: true,
+        transactions: [],
+        total: 1,
+        card: {
+          kind: "receipts",
+          title: "Found: food",
+          items: [
+            {
+              reference: "NL1",
+              at: "2026-12-01T00:00:00Z",
+              direction: "out",
+              amountKobo: 500,
+              counterparty: "Mama Put",
+              status: "success",
+            },
+          ],
+        },
+      }),
+    );
+    const page = await searchHistory("food");
+    expect(page.title).toBe("Found: food");
+    expect(page.items).toHaveLength(1);
+  });
+
+  it("turns the server's card design styles into pickable designs", async () => {
+    const { cardDesigns } = await import("./api-v2");
+    route(() =>
+      json({
+        ok: true,
+        styles: [
+          {
+            id: "curve",
+            name: "Curve",
+            variants: [
+              { id: "midnight", name: "Midnight" },
+              { id: "sunset", name: "Sunset" },
+            ],
+          },
+        ],
+        current: { style: "curve", variant: "midnight", key: "curve:midnight" },
+      }),
+    );
+    expect(await cardDesigns()).toEqual([
+      { style: "curve:midnight", name: "Midnight" },
+      { style: "curve:sunset", name: "Sunset" },
+    ]);
+  });
+
+  it("maps the server's savings products (category, durationDays, rates, kobo)", async () => {
+    const { savingsProducts } = await import("./api-v2");
+    route(() =>
+      json({
+        ok: true,
+        products: [
+          { id: "NS001", name: "Anytime", category: "flexible", minimumKobo: 10000 },
+          {
+            id: "NS090",
+            name: "Locked 90 days",
+            category: "locked",
+            minimumKobo: 500000,
+            durationDays: 90,
+            rates: [{ upToKobo: null, ratePct: 10 }],
+          },
+        ],
+      }),
+    );
+    expect(await savingsProducts()).toEqual([
+      { id: "NS001", name: "Anytime", kind: "anytime", minNaira: 100 },
+      {
+        id: "NS090",
+        name: "Locked 90 days",
+        kind: "locked",
+        ratePct: 10,
+        days: 90,
+        minNaira: 5000,
+      },
+    ]);
+  });
+
+  it("reports the money swept back when a card is closed, and the frozen status", async () => {
+    const { freezeCard } = await import("./api-v2");
+    route((url) =>
+      url.includes("/terminate")
+        ? json({ ok: true, state: "done", message: "Closed", sweptKobo: 1250000, card: {} })
+        : json({
+            ok: true,
+            changed: true,
+            message: "Frozen",
+            card: { kind: "virtual_card", card: { status: "frozen" } },
+          }),
+    );
+    expect(await terminateCard({ pin: "1234" })).toEqual({
+      ok: true,
+      message: "Closed",
+      refundedKobo: 1250000,
+    });
+    expect(await freezeCard(true)).toMatchObject({ ok: true, status: "frozen" });
+  });
+});

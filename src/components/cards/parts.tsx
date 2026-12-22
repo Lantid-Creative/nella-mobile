@@ -18,13 +18,20 @@ import {
 } from "react";
 import { Check, Copy, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  SheetGrabber,
+  useSheetDrag,
+} from "@/components/ui/dialog";
 import { ApiError, type ExecuteResult } from "@/lib/api";
 import { isRefusal, type Quote, type QuoteResult } from "@/lib/api-v2";
 import type { ApprovalPurpose, Approval, CardContext } from "@/lib/cards";
 import { naira } from "@/lib/chat-store";
 import { cn } from "@/lib/utils";
-import { shareFileNative } from "@/lib/native-share";
+import { shareFileNative, shareTextNative } from "@/lib/native-share";
 import { encodeQr } from "./qr";
 
 // ---------------------------------------------------------------------------
@@ -188,7 +195,7 @@ export function ActionButton({
       disabled={disabled || busy}
       onClick={onClick}
       className={cn(
-        "inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-[transform,background-color,opacity] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "tap-44 inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-[transform,background-color,opacity] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         variant === "primary" && "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90",
         variant === "outline" && "border border-border bg-background hover:bg-accent",
         variant === "danger" &&
@@ -373,7 +380,7 @@ export function CopyButton({
       aria-label={label}
       onClick={onCopy}
       className={cn(
-        "grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "tap-44 grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         className,
       )}
     >
@@ -390,6 +397,9 @@ export type ShareResult = "shared" | "copied" | "cancelled" | "failed";
 
 /** The system share sheet where there is one; otherwise copy the text. */
 export async function shareText(text: string, title?: string, url?: string): Promise<ShareResult> {
+  // The installed app: the system share sheet (WhatsApp, SMS, Gmail…).
+  const native = await shareTextNative(text, title, url);
+  if (native === "shared" || native === "cancelled") return native;
   if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
     try {
       await navigator.share({ text, ...(title ? { title } : {}), ...(url ? { url } : {}) });
@@ -454,6 +464,7 @@ export function Sheet({
   /** While true (a request in flight) the sheet can't be dismissed. */
   locked?: boolean;
 }) {
+  const drag = useSheetDrag();
   return (
     <Dialog
       open={open}
@@ -465,8 +476,8 @@ export function Sheet({
         showCloseButton={false}
         className="nella-sheet left-0 top-auto flex max-h-[calc(var(--app-height,100dvh)-1rem)] flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-3xl p-0 sm:left-1/2 sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl"
       >
-        <div aria-hidden className="mx-auto mt-2 h-1 w-10 rounded-full bg-border sm:hidden" />
-        <header className="flex items-start gap-3 px-5 pb-2 pt-3">
+        <SheetGrabber />
+        <header {...drag} className="flex items-start gap-3 px-5 pb-2 pt-2 sm:pt-4">
           <div className="min-w-0 flex-1">
             <DialogTitle className="text-base font-bold leading-snug">{title}</DialogTitle>
             <DialogDescription
@@ -478,7 +489,7 @@ export function Sheet({
           <Button
             variant="ghost"
             size="icon"
-            className="-mr-2 h-10 w-10 rounded-full"
+            className="-mr-2.5 h-11 w-11 rounded-full"
             aria-label="Close"
             disabled={locked}
             onClick={onClose}
@@ -573,6 +584,7 @@ export function AmountSheet({
             autoFocus
             inputMode="decimal"
             autoComplete="off"
+            enterKeyHint="done"
             placeholder="0"
             value={text}
             onChange={(e) => setText(e.target.value.replace(/[^\d.,]/g, ""))}
@@ -586,7 +598,7 @@ export function AmountSheet({
                 key={q}
                 type="button"
                 onClick={() => setText(q.toLocaleString("en-NG"))}
-                className="rounded-full border border-border px-3 py-1.5 text-xs font-semibold tabular-nums hover:bg-accent"
+                className="h-10 rounded-full border border-border px-3.5 text-sm font-semibold tabular-nums hover:bg-accent"
               >
                 {money(q * 100)}
               </button>

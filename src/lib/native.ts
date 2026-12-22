@@ -23,19 +23,18 @@ export function isNativeShell(): boolean {
  *
  * Left to itself Capacitor consumes the press even when the WebView has no
  * history left, so the app would trap the customer on the first screen. Own
- * it instead: walk the history back while there is something to go back to
- * (which closes any open sheet — the app pushes a history entry per sheet),
- * and leave the app when there is not.
+ * it instead: close whatever is on top (sheet, dialog, camera, photo review,
+ * sign-up step — see src/lib/back-stack.ts), else walk the router history
+ * back, and leave the app only when there is nothing left.
  */
 export async function initBackButton(): Promise<void> {
   if (!isNativeShell()) return;
-  const { App } = await import("@capacitor/app");
+  const [{ App }, { handleBack }] = await Promise.all([
+    import("@capacitor/app"),
+    import("./back-stack"),
+  ]);
   await App.addListener("backButton", ({ canGoBack }) => {
-    if (canGoBack) {
-      window.history.back();
-      return;
-    }
-    void App.exitApp();
+    handleBack(canGoBack, () => void App.exitApp());
   });
 }
 
