@@ -20,7 +20,7 @@ function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy in the app"
-      updated="19 November 2026"
+      updated="22 December 2026"
       intro={
         <>
           This page explains what the Nella app collects and why. Nella’s full privacy policy lives
@@ -58,8 +58,8 @@ function PrivacyPage() {
           </li>
           <li>
             <strong className="text-foreground">Your payments.</strong> Transfers, airtime, data and
-            bill purchases, the recipients and providers involved, amounts, fees, statuses and
-            references. Receipts are built from these records.
+            bill purchases, payment requests, the recipients and providers involved, amounts, fees,
+            statuses and references. Receipts are built from these records.
           </li>
           <li>
             <strong className="text-foreground">Your conversations.</strong> What you and Nella say
@@ -68,8 +68,28 @@ function PrivacyPage() {
           <li>
             <strong className="text-foreground">Technical information.</strong> Your device type,
             app version, IP address, a random per-install device id that your sign-in is bound to,
-            and the times you sign in, so we can keep the service secure and diagnose faults. The
-            app does not use advertising identifiers, and it does not use your camera or microphone.
+            and the times you sign in, so we can keep the service secure and diagnose faults. If
+            you allow notifications, we also keep the push token for this phone to send you account
+            alerts. The app does not use advertising identifiers.
+          </li>
+          <li>
+            <strong className="text-foreground">Voice and photos.</strong> When you hold the
+            microphone to talk, the recording is sent to Nella’s AI provider, acting for Nella, only
+            to turn it into text for your request — it is not stored by Nella or used for anything
+            else. When you snap a bill or receipt, the photo is read once to fill in the request and
+            is not kept. You can always type instead.
+          </li>
+          <li>
+            <strong className="text-foreground">Your card and savings.</strong> A virtual card you
+            open, its balance and transactions, and the savings pots, goals and plans you set. Full
+            card details are held encrypted by our card partner and are only shown to you after a
+            fresh approval.
+          </li>
+          <li>
+            <strong className="text-foreground">Biometrics.</strong> If you use your fingerprint or
+            face to unlock the app or approve a small payment, the check is done by your phone’s
+            operating system. Your biometric data never leaves the device; we only receive a
+            cryptographic proof that the check passed.
           </li>
           <li>
             <strong className="text-foreground">On this phone.</strong> Your sign-in is kept in the
