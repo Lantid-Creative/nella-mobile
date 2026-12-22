@@ -23,9 +23,9 @@ on:
         options: [both, ios, android]
         default: both
       mode:
-        description: "build compiles only; listing pushes text and screenshots; release also uploads and submits"
+        description: "build compiles only; testflight uploads a signed build to TestFlight (iOS); listing pushes text and screenshots; release also uploads and submits"
         type: choice
-        options: [release, listing, build]
+        options: [release, testflight, listing, build]
         default: release
       android_version_code:
         description: "Optional Android versionCode override. Normally leave empty: android/version.properties is the source and must already be above Play's last upload."
@@ -116,8 +116,18 @@ jobs:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           BUILD_NUMBER: ${{ github.run_number }}
 
+      - name: Build and upload to TestFlight
+        if: inputs.mode == 'testflight'
+        run: bundle exec fastlane ios beta
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_KEY_CONTENT }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          BUILD_NUMBER: ${{ github.run_number }}
+
       - name: Keep the IPA
-        if: inputs.mode == 'release' || github.event_name == 'push'
+        if: inputs.mode == 'release' || inputs.mode == 'testflight' || github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: Nella-ios-ipa

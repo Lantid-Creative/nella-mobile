@@ -7,6 +7,7 @@ require "json"
 # only upload — they never decide business rules, prices or availability.
 #
 #   bundle exec fastlane ios listing      # App Store text + screenshots
+#   bundle exec fastlane ios beta         # build, upload to TestFlight only
 #   bundle exec fastlane ios release      # build, upload, submit for review
 #   bundle exec fastlane android listing  # Play text + graphics
 #   bundle exec fastlane android release  # bundle + listing to a Play track
@@ -156,6 +157,36 @@ platform :ios do
       submit_for_review: true,
       automatic_release: false,
       **listing_urls,
+    )
+  end
+
+  desc "Build a signed app and upload it to TestFlight only: no listing, no review"
+  lane :beta do
+    api_key = asc_api_key
+    if ENV["BUILD_NUMBER"]
+      increment_build_number(
+        xcodeproj: "ios/App/App.xcodeproj",
+        build_number: ENV.fetch("BUILD_NUMBER"),
+      )
+    end
+    gym(
+      project: "ios/App/App.xcodeproj",
+      scheme: "App",
+      configuration: "Release",
+      export_method: "app-store",
+      output_directory: "ios/build",
+      clean: true,
+      # Signing auth goes through xcargs; gym has no api_key option.
+      xcargs: signing_xcargs,
+      export_xcargs: export_signing_xcargs,
+    )
+    # Testers install it from the TestFlight app once Apple has processed it.
+    # Nothing is submitted for App Review from here.
+    upload_to_testflight(
+      api_key: api_key,
+      ipa: lane_context[SharedValues::IPA_OUTPUT_PATH],
+      skip_waiting_for_build_processing: true,
+      skip_submission: true,
     )
   end
 
