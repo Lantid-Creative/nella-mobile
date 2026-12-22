@@ -1,8 +1,8 @@
-Nella 1.1 — talk to Nella, snap a bill, and much more.
+Nella 1.0 — your bank, in a conversation.
 
+• You can always see what you type: the message box stays above the keyboard.
 • Talk to Nella: hold the mic and say what you need.
 • Snap a bill or receipt and Nella fills in the payment for you.
 • Virtual card, savings, money requests and split bills — all in the chat.
 • Push alerts when money lands or a payment goes through.
-• Approve small payments with Face ID or Touch ID.
-• Open an account right in the app.
+• Approve small payments with your fingerprint or face.

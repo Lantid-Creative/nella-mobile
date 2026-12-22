@@ -23,9 +23,9 @@ arrives while the app is open fires `nella-push-received` (in-app toast).
   `FCM_SERVICE_ACCOUNT_JSON` in `/etc/nella.env` and `/etc/nella-dev.env`, and
   both services mint FCM tokens with it. So step 2 is done; no key file is
   kept anywhere else.
-- Still to do: iOS section 4 (APNs key from Apple, Xcode capabilities,
-  FirebaseMessaging package, add the plist to the App target, then flip
-  `IOS_PUSH_READY` in `src/lib/push.ts`). Needs a Mac and the Apple account.
+- iOS: the app side is done (entitlement, `IOS_PUSH_READY` on) and the
+  server sends iPhone pushes straight to Apple — see section 4. The one
+  thing left is the APNs key on the server (no Mac needed).
 
 ## 1. Firebase project (once)
 
@@ -75,30 +75,36 @@ arrives while the app is open fires `nella-push-received` (in-app toast).
   CVV, PINs or full account numbers of others.
 - Drop tokens FCM answers `UNREGISTERED` / `INVALID_ARGUMENT` for.
 
-## 4. iOS (when the iPhone app ships)
+## 4. iOS — Apple push, no Firebase SDK
 
-The server speaks FCM only, so iOS must hand FCM a token too:
+iPhones are not sent through FCM. The app registers with Apple and posts
+Apple's own device token (platform `ios`); the server sends those straight to
+Apple (`nella/src/lib/apns.ts`), Android tokens to FCM. So the iOS app needs no
+Firebase SDK, and `GoogleService-Info.plist` is not used by the build.
 
-1. Apple Developer → Identifiers → `creative.lantid.nella` → enable **Push
-   Notifications**. Create an **APNs Auth Key** (.p8) under Keys.
-2. Firebase → Project settings → **Add app → iOS**, bundle id
-   `creative.lantid.nella`; download `GoogleService-Info.plist` into
-   `ios/App/App/` and add it to the App target in Xcode.
-3. Firebase → Project settings → **Cloud Messaging → Apple app
-   configuration** → upload the APNs Auth Key (Key ID + Team ID).
-4. Xcode → App target → **Signing & Capabilities** → add **Push
-   Notifications** and **Background Modes → Remote notifications**
-   (creates `App.entitlements` with `aps-environment`).
-5. Add the `FirebaseMessaging` Swift package (or pod) and in
-   `AppDelegate.swift`: `FirebaseApp.configure()` in
-   `didFinishLaunching`; in `didRegisterForRemoteNotificationsWithDeviceToken`
-   set `Messaging.messaging().apnsToken = deviceToken`, then fetch
-   `Messaging.messaging().token` and post **that** string with
-   `.capacitorDidRegisterForRemoteNotifications` (instead of the raw APNs
-   token that is forwarded today).
-6. Flip `IOS_PUSH_READY` to `true` in `src/lib/push.ts`.
+Done in the repo:
 
-Until then iOS never asks for notification permission.
+- `ios/App/App/App.entitlements` with `aps-environment` (Xcode's automatic
+  signing switches it to production for TestFlight / App Store and turns on
+  the Push capability for the App ID).
+- `AppDelegate.swift` forwards the device token to Capacitor.
+- `IOS_PUSH_READY = true` in `src/lib/push.ts`.
+
+Once, in a browser (no Mac):
+
+1. developer.apple.com → Certificates, IDs & Profiles → **Keys** → **+** →
+   name `Nella push`, tick **Apple Push Notifications service (APNs)** →
+   Continue → Register → **Download** the `AuthKey_XXXXXXXXXX.p8` (Apple lets
+   you download it only once) and note the **Key ID**. One key serves every
+   app of the team.
+2. On the VPS, in `/etc/nella.env` (and `/etc/nella-dev.env`):
+   `APNS_KEY_P8='-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----'`
+   (one line, `\n` between lines), `APNS_KEY_ID=<Key ID>`,
+   `APNS_TEAM_ID=B9SBM56TX4`; restart. Unset → iPhone pushes are skipped and
+   one WARN event says so; the inbox still has every message.
+
+App Store / TestFlight builds get production tokens; a development build's
+token is retried against Apple's sandbox before it is dropped.
 
 ## 5. Check it works
 

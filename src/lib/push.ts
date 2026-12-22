@@ -20,8 +20,9 @@
 // The browser build has no push: everything here is a no-op off the native
 // shell. On Android the plugin crashes the app if Firebase was not configured
 // at build time (no google-services.json), so the native NellaShell plugin is
-// asked first. iOS needs the Firebase iOS SDK to turn the APNs token into an
-// FCM token (docs/push-setup.md); until that is done IOS_PUSH_READY stays off.
+// asked first. On iOS the token is Apple's own (APNs) device token: the
+// server sends iPhone pushes straight to Apple (nella src/lib/apns.ts), so the
+// app needs no Firebase SDK there.
 import { apiRequest } from "./api";
 import { isNativeShell } from "./native";
 import { askPushPrePrompt } from "./push-prompt";
@@ -49,8 +50,8 @@ export const PUSH_CHANNELS = {
   updates: "nella_updates",
 } as const;
 
-/** Flip once the Firebase iOS SDK forwards FCM tokens (docs/push-setup.md). */
-const IOS_PUSH_READY = false;
+/** iPhone push: the app has the aps-environment entitlement and the server speaks APNs. */
+const IOS_PUSH_READY = true;
 
 const ASKED_KEY = "nella.push.asked.v1";
 const TOKEN_KEY = "nella.push.token.v1";

@@ -21,8 +21,8 @@ if (versionPropertiesFile.exists()) {
 }
 def nellaVersionCode = (project.hasProperty("versionCode") ? project.versionCode : versionProperties["versionCode"])?.toString()?.toInteger()
 def nellaVersionName = project.hasProperty("versionName") ? project.versionName : versionProperties["versionName"]
-// Google Play already has versionCode 3 live; an equal or lower code can never upload.
-def lastPlayVersionCode = 3
+// Google Play already has versionCode 5 live; an equal or lower code can never upload.
+def lastPlayVersionCode = 5
 if (nellaVersionCode == null || nellaVersionCode <= lastPlayVersionCode) {
     throw new GradleException("versionCode must be greater than " + lastPlayVersionCode + " (Play's live release). Bump android/version.properties.")
 }
