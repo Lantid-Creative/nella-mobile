@@ -208,6 +208,11 @@
   left: 0;
   right: 0;
 }
+/* Room for a keyboard that covers the page instead of resizing it
+   (use-native-shell.ts). The chat sizes itself and is left alone. */
+html[data-keyboard]:not([data-chat-open]) body {
+  padding-bottom: var(--keyboard-inset, 0px);
+}
 html[data-chat-open],
 html[data-chat-open] body {
   overflow: hidden;
