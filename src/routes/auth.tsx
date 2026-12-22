@@ -1,13 +1,14 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
+import { ArrowRight, LockKeyhole, MessageCircle } from "lucide-react";
 import { currentUser, initSession, signIn, takeSignedOutReason, ApiError } from "@/lib/api";
 import { formatPhone, loginPinReady, normalizePhone, signInError } from "@/lib/mobile-ux";
+import { forgetAccount, rememberAccount, rememberedAccount } from "@/lib/remembered-account";
+import { DigitBoxes, PhoneField } from "@/components/auth-fields";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
 import { SignupFlow } from "@/components/signup-flow";
-import nellaLogo from "@/assets/nella-nav-logo.png";
-import nellaLogoDark from "@/assets/nella-footer-logo.png";
+import nellaLogoLight from "@/assets/nella-footer-logo.png";
 
 const WHATSAPP = "https://wa.me/2348079574994";
 
@@ -34,15 +35,17 @@ export const Route = createFileRoute("/auth")({
 
 function AuthPage() {
   const navigate = useNavigate();
-  const [phone, setPhone] = useState("");
+  // The last account on this phone: greet them and ask only for the PIN.
+  const [known, setKnown] = useState(() => rememberedAccount());
+  const [phone, setPhone] = useState(() => (known ? formatPhone(known.phone) : ""));
   const [pin, setPin] = useState("");
   const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   // Set when the account has no PIN yet: the fix is on WhatsApp, so link it.
   const [needsWhatsAppPin, setNeedsWhatsAppPin] = useState(false);
-  // "New to Nella? Open an account" swaps the log-in form for the
-  // step-by-step sign-up on this same page (no extra route to navigate).
+  // "Open an account" swaps the log-in form for the step-by-step sign-up on
+  // this same page (no extra route to navigate).
   const [mode, setMode] = useState<"signin" | "signup">("signin");
 
   useEffect(() => {
@@ -66,18 +69,25 @@ function AuthPage() {
     if (busy) return;
     setError("");
     setNeedsWhatsAppPin(false);
+    const normalized = normalizePhone(phone);
+    if (!normalized) {
+      setError("Enter the phone number on your Nella account, e.g. 707 443 0088.");
+      return;
+    }
     setBusy(true);
     try {
-      const normalized = normalizePhone(phone);
-      if (!normalized) {
-        setError("Enter the phone number on your Nella account, e.g. 0807 443 0088.");
-        return;
-      }
-      await signIn(normalized, value);
+      const res = await signIn(normalized, value);
+      rememberAccount(normalized, res.user.fullName);
       navigate({ to: "/chat", replace: true });
     } catch (err) {
       setPin("");
       setError(signInError(err));
+      // On a small phone the message would sit below the fold.
+      requestAnimationFrame(() =>
+        document
+          .getElementById("auth-error")
+          ?.scrollIntoView({ block: "center", behavior: "smooth" }),
+      );
       setNeedsWhatsAppPin(err instanceof ApiError && err.code === "no_pin");
     } finally {
       setBusy(false);
@@ -88,210 +98,229 @@ function AuthPage() {
     e.preventDefault();
     // 0807 443 0088, 8074430088 and +234 807 443 0088 are the same line.
     if (!normalizePhone(phone)) {
-      setError("Enter the phone number on your Nella account, e.g. 0807 443 0088.");
+      setError("Enter the phone number on your Nella account, e.g. 707 443 0088.");
       return;
     }
     if (!/^\d{4}$/.test(pin)) {
-      setError("Your PIN is 4 digits.");
+      setError("Enter your 4-digit PIN.");
       return;
     }
     await login(pin);
   };
 
-  const field =
-    "h-13 w-full min-w-0 rounded-xl border border-input bg-card px-4 text-base outline-none focus:border-primary focus:ring-2 focus:ring-primary/10";
-  const digits = (v: string) => v.replace(/\D/g, "").slice(0, 4);
+  const notYou = () => {
+    forgetAccount();
+    setKnown(null);
+    setPhone("");
+    setPin("");
+    setError("");
+  };
 
+  if (mode === "signup") {
+    return (
+      <main className="auth-surface flex min-h-dvh flex-col">
+        <SignupFlow
+          onCancel={() => setMode("signin")}
+          onDone={() => navigate({ to: "/chat", replace: true })}
+          onUseSignIn={(number) => {
+            setPhone(formatPhone(number));
+            setPin("");
+            setError("");
+            setMode("signin");
+          }}
+        />
+      </main>
+    );
+  }
+
+  const name = known?.firstName;
   return (
-    <main className="auth-surface flex min-h-dvh flex-col px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]">
-      <div className="mx-auto flex w-full max-w-sm flex-1 flex-col">
-        <header className="grid h-12 grid-cols-[minmax(0,1fr)_auto] items-center">
-          <span />
-          <span className="text-2xl font-extrabold text-primary">
-            <img
-              src={nellaLogo}
-              alt="Nella"
-              width={697}
-              height={178}
-              className="h-6 w-auto dark:hidden"
-            />
-            <img
-              src={nellaLogoDark}
-              alt="Nella"
-              width={697}
-              height={178}
-              className="hidden h-6 w-auto dark:block"
-            />
-          </span>
+    <main className="auth-surface flex min-h-dvh flex-col">
+      <section className="splash-surface relative overflow-hidden px-6 pb-16 pt-[max(1rem,env(safe-area-inset-top))] text-white">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-orb opacity-50 blur-2xl"
+        />
+        <header className="relative flex h-12 items-center justify-between">
+          <img src={nellaLogoLight} alt="Nella" width={697} height={178} className="h-7 w-auto" />
+          <a
+            href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I need help logging in.")}`}
+            target="_blank"
+            rel="noreferrer"
+            className="flex h-10 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-white/90 backdrop-blur"
+          >
+            <MessageCircle className="h-4 w-4" /> Help
+          </a>
         </header>
-        {mode === "signup" ? (
-          <SignupFlow
-            onCancel={() => setMode("signin")}
-            onDone={() => navigate({ to: "/chat", replace: true })}
-            onUseSignIn={(number) => {
-              setPhone(formatPhone(number));
-              setPin("");
-              setError("");
-              setMode("signin");
-            }}
-          />
-        ) : (
-          <div className="step-enter flex flex-1 flex-col justify-center-safe py-5">
-            <div className="mb-5 flex items-center gap-3 [@media(max-height:700px)]:hidden">
-              <NellaMascot className="h-24 w-24" />
-              <span className="rounded-xl rounded-bl-none bg-secondary px-4 py-2 text-sm font-semibold text-primary">
-                Good to see you 👋
-              </span>
-            </div>
-            <h1 className="text-[28px] font-extrabold leading-tight">Welcome back.</h1>
-            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-              Your money companion is right here.
-            </p>
-            <form onSubmit={submit} className="mt-7 space-y-5">
-              <label className="block space-y-2">
-                <span className="text-sm font-semibold">Phone number</span>
-                <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2">
-                  <span className="flex items-center rounded-xl border border-input bg-secondary px-3 text-sm font-semibold">
-                    +234
-                  </span>
-                  <input
-                    aria-label="Phone number"
-                    className={field}
-                    inputMode="tel"
-                    autoComplete="tel-national"
-                    required
-                    placeholder="0807 443 0088"
-                    value={phone}
-                    onChange={(e) => {
-                      setPhone(formatPhone(e.target.value));
-                      setError("");
-                    }}
-                  />
+        <div className="relative mt-4 flex items-end gap-3 [@media(max-height:620px)]:hidden">
+          <NellaMascot className="h-28 w-28 shrink-0 drop-shadow-[0_14px_30px_rgb(0_0_0/35%)]" />
+          <p className="step-enter mb-4 rounded-2xl rounded-bl-md bg-white/12 px-4 py-3 text-sm font-medium leading-relaxed text-white backdrop-blur">
+            {known
+              ? "Good to see you again 👋 Your chat is right where you left it."
+              : "Hi, I'm Nella 👋 Your bank, in a chat. Send money, pay bills and save — just tell me."}
+          </p>
+        </div>
+      </section>
+
+      <section className="relative -mt-9 flex flex-1 flex-col rounded-t-[32px] bg-background px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-7 shadow-[0_-12px_40px_-24px_rgb(0_0_0/45%)]">
+        <div className="mx-auto flex w-full max-w-sm flex-1 flex-col">
+          <h1 className="text-[26px] font-extrabold leading-tight tracking-tight">
+            {known ? `Welcome back${name ? `, ${name}` : ""}` : "Log in to Nella"}
+          </h1>
+          <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+            {known
+              ? "Enter your 4-digit PIN to continue."
+              : "Use the phone number and PIN you use with Nella."}
+          </p>
+
+          <form onSubmit={submit} className="mt-6 space-y-5" noValidate>
+            {known ? (
+              <div className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary/12 text-base font-extrabold text-primary">
+                  {(name ?? "N").charAt(0)}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold">{name ?? "Your Nella account"}</p>
+                  <p className="text-sm tabular-nums text-muted-foreground">
+                    +234 {formatPhone(known.phone)}
+                  </p>
                 </div>
-              </label>
-              <label className="block space-y-2">
-                <span className="text-sm font-semibold">PIN</span>
-                <div className="relative">
-                  <input
-                    aria-label="PIN"
-                    aria-invalid={Boolean(error)}
-                    aria-describedby={error ? "auth-error" : undefined}
-                    className={`${field} pr-12 text-center tabular-nums`}
-                    type={showPin ? "text" : "password"}
-                    inputMode="numeric"
-                    autoComplete="current-password"
-                    maxLength={4}
-                    minLength={4}
-                    required
-                    placeholder="4-digit PIN"
-                    value={pin}
-                    onChange={(e) => {
-                      const value = digits(e.target.value);
-                      setPin(value);
-                      setError("");
-                      if (!busy && loginPinReady(phone, value)) void login(value);
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={showPin ? "Hide PIN" : "Show PIN"}
-                    className="absolute right-1 top-1 h-11 w-11 text-muted-foreground"
-                    onClick={() => setShowPin(!showPin)}
-                  >
-                    {showPin ? <EyeOff /> : <Eye />}
-                  </Button>
-                </div>
-              </label>
-              <div className="flex justify-end">
-                <a
-                  href={`${WHATSAPP}?text=${encodeURIComponent("I need help resetting my Nella PIN.")}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex h-11 items-center px-0 text-sm font-bold text-primary underline-offset-4 hover:underline"
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-10 shrink-0 rounded-full px-3 text-sm font-semibold text-primary"
+                  onClick={notYou}
+                  disabled={busy}
                 >
-                  Forgot PIN?
-                </a>
+                  Not you?
+                </Button>
               </div>
+            ) : (
+              <div className="space-y-2">
+                <span className="block text-sm font-semibold">Phone number</span>
+                <PhoneField
+                  value={phone}
+                  autoFocus={!phone}
+                  onChange={(v) => {
+                    setPhone(v);
+                    setError("");
+                  }}
+                />
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold">PIN</span>
+                <button
+                  type="button"
+                  className="h-8 text-xs font-semibold text-muted-foreground underline-offset-4 hover:underline"
+                  onClick={() => setShowPin(!showPin)}
+                >
+                  {showPin ? "Hide" : "Show"}
+                </button>
+              </div>
+              <DigitBoxes
+                label="4-digit PIN"
+                length={4}
+                secret={!showPin}
+                autoFocus={Boolean(known)}
+                autoComplete="current-password"
+                disabled={busy}
+                invalid={Boolean(error) && !pin}
+                value={pin}
+                onChange={(value) => {
+                  setPin(value);
+                  setError("");
+                  if (!busy && loginPinReady(phone, value)) void login(value);
+                }}
+              />
               {error && (
                 <p
                   id="auth-error"
                   role="alert"
-                  className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+                  className="step-enter rounded-2xl bg-destructive/10 p-3 text-sm leading-relaxed text-destructive"
                 >
                   {error}
                 </p>
               )}
-              {needsWhatsAppPin && (
-                <Button variant="outline" className="h-12 w-full rounded-xl" asChild>
-                  <a
-                    href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I need to set my PIN.")}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Set my PIN on WhatsApp
-                  </a>
-                </Button>
-              )}
-              <Button
-                type="submit"
-                disabled={busy}
-                className="h-13 w-full rounded-xl font-bold shadow-glow"
-              >
-                {busy ? "Signing in…" : "Log in"}
-                <ArrowRight />
-              </Button>
-            </form>
-            <div className="mt-6 rounded-2xl border border-border bg-card p-4 text-center">
-              <p className="text-sm text-muted-foreground">New to Nella?</p>
-              <Button
-                type="button"
-                variant="outline"
-                className="mt-2 h-12 w-full rounded-xl font-bold text-primary"
-                onClick={() => {
-                  setError("");
-                  setMode("signup");
-                }}
-              >
-                Open an account
-              </Button>
-              <a
-                href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I'd like to open an account.")}`}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-2 inline-flex h-10 items-center text-xs font-semibold text-muted-foreground underline-offset-4 hover:underline"
-              >
-                or open one on WhatsApp
-              </a>
+              <div className="flex justify-center">
+                <a
+                  href={`${WHATSAPP}?text=${encodeURIComponent("I need help resetting my Nella PIN.")}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex h-10 items-center text-sm font-bold text-primary underline-offset-4 hover:underline"
+                >
+                  Forgot PIN?
+                </a>
+              </div>
             </div>
+
+            {needsWhatsAppPin && (
+              <Button variant="outline" className="h-12 w-full rounded-2xl" asChild>
+                <a
+                  href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I need to set my PIN.")}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Set my PIN on WhatsApp
+                </a>
+              </Button>
+            )}
+            <Button
+              type="submit"
+              disabled={busy}
+              className="h-14 w-full rounded-2xl text-base font-bold shadow-glow"
+            >
+              {busy ? "Logging in…" : "Log in"}
+              {!busy && <ArrowRight />}
+            </Button>
+          </form>
+
+          <div className="mt-7 flex items-center gap-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <span className="h-px flex-1 bg-border" /> New to Nella?{" "}
+            <span className="h-px flex-1 bg-border" />
           </div>
-        )}
-        <footer
-          className={`border-t border-border pt-4 text-center ${mode === "signup" ? "hidden" : ""}`}
-        >
-          <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
-            <LockKeyhole className="h-3.5 w-3.5" /> Nella never asks for your PIN in chat
-          </p>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-            Banking services by VFD Microfinance Bank. Nella is a product of Lantid Creative LTD.
-          </p>
-          <p className="mt-1 flex items-center justify-center gap-1 text-[11px] text-muted-foreground">
-            <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-            <a href="/privacy" className="underline underline-offset-2">
-              Privacy
-            </a>
-            <span>·</span>
-            <a href="/terms" className="underline underline-offset-2">
-              Terms
-            </a>
-            <span>·</span>
-            <a href="/support" className="underline underline-offset-2">
-              Support
-            </a>
-          </p>
-        </footer>
-      </div>
+          <Button
+            type="button"
+            variant="outline"
+            className="mt-4 h-13 w-full rounded-2xl text-base font-bold text-primary"
+            onClick={() => {
+              setError("");
+              setMode("signup");
+            }}
+          >
+            Open an account — 2 minutes
+          </Button>
+          <a
+            href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I'd like to open an account.")}`}
+            target="_blank"
+            rel="noreferrer"
+            className="mx-auto mt-1 inline-flex h-10 items-center text-xs font-semibold text-muted-foreground underline-offset-4 hover:underline"
+          >
+            or open one on WhatsApp
+          </a>
+
+          <footer className="mt-auto pt-6 text-center">
+            <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+              <LockKeyhole className="h-3.5 w-3.5" /> Nella never asks for your PIN in chat
+            </p>
+            <p className="mt-1.5 flex items-center justify-center gap-2 text-[11px] text-muted-foreground">
+              <a href="/privacy" className="underline underline-offset-2">
+                Privacy
+              </a>
+              <span aria-hidden>·</span>
+              <a href="/terms" className="underline underline-offset-2">
+                Terms
+              </a>
+              <span aria-hidden>·</span>
+              <a href="/support" className="underline underline-offset-2">
+                Support
+              </a>
+            </p>
+          </footer>
+        </div>
+      </section>
     </main>
   );
 }

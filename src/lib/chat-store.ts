@@ -36,7 +36,14 @@ export type Card =
   | { kind: "balance"; amount: string }
   | { kind: "narration"; pending: ApprovalCard; done?: boolean | undefined }
   | ApprovalCard
-  | { kind: "receipt"; title: string; amount: number; rows: [string, string][] };
+  | {
+      kind: "receipt";
+      title: string;
+      amount: number;
+      rows: [string, string][];
+      /** Draws the WhatsApp receipt picture (GET /receipt/image). */
+      reference?: string | undefined;
+    };
 
 export type ChatMedia = {
   kind: "image" | "audio";
@@ -126,6 +133,7 @@ const approvalSchema = z.object({
 });
 const receiptSchema = z.object({
   kind: z.literal("receipt"),
+  reference: z.string().optional(),
   title: z.string(),
   amount: z.number().finite(),
   rows: z.array(z.tuple([z.string(), z.string()])),

@@ -9,6 +9,9 @@ import type { ChatMsg } from "@/lib/chat-store";
 import { dayLabel, filterChoices, groupInfo } from "@/lib/chat-ux";
 import { MessageContent } from "./message-content";
 
+/** The step forward in a choice row: drawn as the main button, not one of equals. */
+const PRIMARY_CHOICES = new Set(["Approve payment", "Create request"]);
+
 const time = (at: number) =>
   new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -233,7 +236,7 @@ export function ChatThread({
             {choices.map((choice) => (
               <Button
                 key={choice}
-                variant="outline"
+                variant={PRIMARY_CHOICES.has(choice) ? "default" : "outline"}
                 className="min-h-11 max-w-full whitespace-normal rounded-full"
                 onClick={() => onChoice(choice)}
               >

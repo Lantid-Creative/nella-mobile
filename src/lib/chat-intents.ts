@@ -94,3 +94,75 @@ export const isYes = (text: string) =>
   );
 export const isNo = (text: string) =>
   /^(?:no|nope|cancel|stop|never ?mind|not now|leave am)\b/i.test(text.trim());
+
+/**
+ * Card and savings intents ("fund my card", "save 5k", "show my card
+ * details") come back from /converse with only "Okay, let us…" and no card,
+ * which left the customer with nothing to tap. The chat fetches the card (or
+ * savings) and says which button continues — the card's own amount sheet,
+ * server quote and approval do the rest.
+ */
+export function accountFollowUp(
+  name: string,
+  amountNaira: number | null,
+  lang: "en" | "pcm" = "en",
+): { show: "card" | "savings"; hint: string } | null {
+  const amount =
+    amountNaira && amountNaira > 0
+      ? `₦${String(Math.round(amountNaira)).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`
+      : "";
+  const pcm = lang === "pcm";
+  switch (name) {
+    case "card_fund":
+      return {
+        show: "card",
+        hint: pcm
+          ? `Tap Fund for your card below${amount ? `, put ${amount}` : ""}, then approve am.`
+          : `Tap Fund on your card below${amount ? ` and enter ${amount}` : ""}. You’ll see the fee and approve before any money moves.`,
+      };
+    case "card_withdraw":
+      return {
+        show: "card",
+        hint: pcm
+          ? "Tap Move to wallet for your card below, then approve am."
+          : `Tap Move to wallet on your card below${amount ? ` and enter ${amount}` : ""}. You approve before any money moves.`,
+      };
+    case "card_reveal":
+      return {
+        show: "card",
+        hint: pcm
+          ? "Tap Show details for your card below, then approve am."
+          : "Tap Show details on your card below and approve. The details hide again after a minute.",
+      };
+    case "card_issue":
+      return {
+        show: "card",
+        hint: pcm
+          ? "Tap Get my card below to see the price, then approve am."
+          : "Tap Get my card below to see the price. Nothing is charged until you approve.",
+      };
+    case "savings_deposit":
+      return {
+        show: "savings",
+        hint: pcm
+          ? `Tap Add money below${amount ? `, put ${amount}` : ""}, then approve am.`
+          : `Tap Add money below${amount ? ` and enter ${amount}` : ""}. You approve before any money moves.`,
+      };
+    case "savings_withdraw":
+      return {
+        show: "savings",
+        hint: pcm
+          ? "Tap Withdraw below, then approve am."
+          : `Tap Withdraw below${amount ? ` and enter ${amount}` : ""}. You approve before any money moves.`,
+      };
+    case "savings_lock":
+      return {
+        show: "savings",
+        hint: pcm
+          ? "Tap Lock below, choose how long, then approve am."
+          : `Tap Lock below${amount ? `, enter ${amount}` : ""} and choose how long. You approve before any money moves.`,
+      };
+    default:
+      return null;
+  }
+}

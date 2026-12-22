@@ -93,7 +93,10 @@ export function ageOn(dobIso: string, today: Date = new Date()): number | null {
 /** What is wrong with a date of birth, or null when it will do. */
 export function dobProblem(dobIso: string, today: Date = new Date()): string | null {
   const age = ageOn(dobIso, today);
-  if (age === null) return "Pick your date of birth from the calendar.";
+  if (age === null)
+    return dobIso
+      ? "That date doesn't exist — check the day and month."
+      : "Enter the day, month and year you were born, e.g. 07 / 03 / 1994.";
   if (age < 0 || age > 120) return "That date doesn't look right — check the year.";
   if (age < 18)
     return "You need to be 18 or older to open a Nella account. We'd love to have you when you turn 18 🙂";

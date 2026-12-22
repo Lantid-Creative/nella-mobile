@@ -142,6 +142,45 @@ describe("Chat-only payments", () => {
   });
 });
 
+describe("Buying airtime or data for yourself", () => {
+  it("offers My number and fills the signed-in phone when tapped", () => {
+    const network = startPayment("airtime", "buy airtime", "Ada", undefined, "2348012345678");
+    const asking = answerPayment(network.state!, "MTN", "Ada", "2348012345678");
+    expect(asking.state?.field).toBe("destination");
+    expect(asking.choices).toEqual(["My number"]);
+    const next = answerPayment(asking.state!, "My number", "Ada", "2348012345678");
+    expect(next.state?.draft.destination).toBe("08012345678");
+    expect(next.state?.field).toBe("amount");
+    expect(next.choices).toEqual(["₦200", "₦500", "₦1,000", "₦2,000"]);
+    const review = answerPayment(next.state!, "₦1,000", "Ada", "2348012345678");
+    expect(review.state?.draft.amount).toBe("1000");
+    expect(review.state?.field).toBe("review");
+  });
+});
+
+describe("Cancelling a payment in words", () => {
+  const asking = startPayment("transfer", "send money", "Ada").state!;
+  it.each([
+    "cancel",
+    "Cancel it",
+    "cancel payment",
+    "cancel the transfer",
+    "stop",
+    "never mind",
+    "forget it",
+    "please cancel.",
+  ])("%s cancels without touching money", (said) => {
+    const turn = answerPayment(asking, said, "Ada");
+    expect(turn.state).toBeNull();
+    expect(turn.text).toMatch(/No payment was submitted/);
+  });
+  it("a narration that only starts with a cancel word is still a narration", () => {
+    const atNarration = startPayment("transfer", "send 5000 to 0123456789 gtbank", "Ada").state!;
+    expect(atNarration.field).toBe("narration");
+    expect(answerPayment(atNarration, "stop by the market", "Ada").state).not.toBeNull();
+  });
+});
+
 describe("Money intents from Nella's server", () => {
   const intent = (name: string, slots: Record<string, string | number | null>) =>
     ({ name, slots, missing: [], confidence: 0.9 }) as Parameters<typeof paymentFromIntent>[0];
@@ -177,6 +216,21 @@ describe("Money intents from Nella's server", () => {
       provider: "GTBank",
       amount: "1000",
     });
+    // Nella says who "Mama" is, without the full account number.
+    expect(plan.note).toBe("Sending to Mama · GTBank ••6789.");
+  });
+
+  it("says why it asks for bank details when the name is not a saved payee", () => {
+    const plan = paymentFromIntent(
+      intent("transfer", { amountNaira: 1000, recipient: "tunde" }),
+      "send 1000 to tunde",
+      "Ada",
+      undefined,
+      [{ name: "Mama", account: "0123456789", bank: "GTBank" }],
+    );
+    if (plan?.kind !== "payment") throw new Error("expected payment");
+    expect(plan.note).toMatch(/couldn’t find Tunde in your saved payees/);
+    expect(plan.turn.state?.field).toBe("provider");
   });
 
   it("the customer's own words win over the server's slots", () => {

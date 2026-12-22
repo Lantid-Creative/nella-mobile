@@ -77,6 +77,7 @@ import {
 import {
   NEXT_STEPS,
   PROBLEM_REPLY,
+  accountFollowUp,
   PROBLEM_STEPS,
   isNo,
   isPaymentProblem,
@@ -133,6 +134,7 @@ import {
   type BiometricSupport,
 } from "@/lib/biometric-approval";
 import { executeWithApproval, quoteTransferV2, requestMoney } from "@/lib/payments-v2";
+import { getCard, getSavings } from "@/lib/api-v2";
 import { findAmount, findBank } from "@/lib/payment-request";
 import {
   initPush,
@@ -264,9 +266,10 @@ function ChatPage() {
   const [lang, setLang] = useState<Lang>("en");
   const lastIntent = useRef<string | undefined>(undefined);
   // A request for money being set up: its amount, then a yes.
-  const pendingRequest = useRef<{ plan: MoneyRequestPlan; stage: "amount" | "confirm" } | null>(
-    null,
-  );
+  const pendingRequest = useRef<{
+    plan: MoneyRequestPlan;
+    stage: "amount" | "note" | "confirm";
+  } | null>(null);
   // The "approve with biometrics next time?" question is on screen.
   const bioOffer = useRef(false);
   const offlineNoted = useRef(false);
@@ -317,8 +320,11 @@ function ChatPage() {
   );
   const objectUrlsRef = useRef<string[]>([]);
   useChatViewport(scrollRef, followsBottom);
+  // Until when scroll events come from Nella following the conversation.
+  const autoScrollUntil = useRef(0);
   const scrollToLatest = (behavior: ScrollBehavior = "auto") => {
     const conversation = scrollRef.current;
+    if (behavior === "smooth") autoScrollUntil.current = Date.now() + 800;
     conversation?.scrollTo({ top: conversation.scrollHeight, behavior });
   };
 
@@ -500,6 +506,9 @@ function ChatPage() {
   useEffect(() => {
     if (followsBottom.current) {
       const conversation = scrollRef.current;
+      // Nella’s own smooth scroll passes through "far from the bottom";
+      // that must not read as the customer scrolling away.
+      autoScrollUntil.current = Date.now() + 800;
       conversation?.scrollTo({
         top: conversation.scrollHeight,
         behavior: reducedMotion() ? "auto" : "smooth",
@@ -594,7 +603,7 @@ function ChatPage() {
       nellaSays([
         {
           text: "Here's your receipt.",
-          card: { kind: "receipt", title: r.title, amount: r.amount, rows: r.rows },
+          card: { kind: "receipt", title: r.title, amount: r.amount, rows: r.rows, reference },
         },
       ]);
     } catch (error) {
@@ -1094,11 +1103,24 @@ function ChatPage() {
     setChatChoices(["Create request", "Cancel"]);
   };
 
+  /** What the payer sees on the pay link: ask once, skipping is fine. */
+  const askRequestNote = (plan: MoneyRequestPlan) => {
+    pendingRequest.current = { plan, stage: "note" };
+    nellaSays([{ text: "What’s it for? They’ll see this on the pay link." }]);
+    setChatChoices(["Skip", "Cancel"]);
+  };
+
   const startRequest = (plan: MoneyRequestPlan) => {
+    // The suggestions from before would only distract from the question.
+    setSuggestions([]);
     if (!plan.amount) {
       pendingRequest.current = { plan, stage: "amount" };
       nellaSays([{ text: "How much should I ask for?" }]);
-      setChatChoices([]);
+      setChatChoices(["Cancel"]);
+      return;
+    }
+    if (!plan.note) {
+      askRequestNote(plan);
       return;
     }
     confirmRequest(plan);
@@ -1117,7 +1139,9 @@ function ChatPage() {
     if (pending.stage === "amount") {
       const amount = findAmount(t);
       if (amount && amount >= 100) {
-        confirmRequest({ ...pending.plan, amount });
+        const plan = { ...pending.plan, amount };
+        if (plan.note) confirmRequest(plan);
+        else askRequestNote(plan);
         return true;
       }
       if (/\d/.test(t)) {
@@ -1126,6 +1150,13 @@ function ChatPage() {
       }
       pendingRequest.current = null;
       return false;
+    }
+    if (pending.stage === "note") {
+      confirmRequest({
+        ...pending.plan,
+        note: /^skip$/i.test(t.trim()) ? "" : t.trim().slice(0, 80),
+      });
+      return true;
     }
     if (isYes(t)) {
       pendingRequest.current = null;
@@ -1247,6 +1278,30 @@ function ChatPage() {
       }
       setSuggestions(result.chips);
       setChatChoices([]);
+      // "Fund my card", "save 5k": the server only says "Okay, let us…", so
+      // show the card or savings it is about and say which button continues.
+      const followUp =
+        result.intent && !result.cards.length && (result.intent.confidence ?? 0) >= 0.5
+          ? accountFollowUp(
+              result.intent.name,
+              Number(result.intent.slots["amountNaira"]) || null,
+              lang,
+            )
+          : null;
+      if (followUp) {
+        const card = await (followUp.show === "card" ? getCard() : getSavings()).catch(() => null);
+        if (token !== generation.current) return;
+        if (card) {
+          post({
+            text: [result.reply, followUp.hint].filter(Boolean).join(" "),
+            cards: [card],
+            ...(refetchable(t)
+              ? { refetch: followUp.show === "card" ? "My card" : "My savings" }
+              : {}),
+          });
+          return;
+        }
+      }
       if (!result.reply && !result.cards.length) {
         nellaSays(offlineReply(t).filter((part) => !part.card));
         setChatChoices(NEXT_STEPS);
@@ -1824,9 +1879,15 @@ function ChatPage() {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <main
           ref={scrollRef}
+          // A finger or wheel on the thread is the customer: their scroll counts at once.
+          onTouchStart={() => (autoScrollUntil.current = 0)}
+          onWheel={() => (autoScrollUntil.current = 0)}
           onScroll={(event) => {
-            followsBottom.current = isNearConversationBottom(event.currentTarget);
-            if (followsBottom.current) setNewMessages(false);
+            const near = isNearConversationBottom(event.currentTarget);
+            if (near) {
+              followsBottom.current = true;
+              setNewMessages(false);
+            } else if (Date.now() >= autoScrollUntil.current) followsBottom.current = false;
           }}
           className="chat-doodles mx-auto min-h-0 w-full max-w-2xl flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5"
           // Only an open profile menu closes here: a chip that opens a sheet
@@ -1880,8 +1941,7 @@ function ChatPage() {
                 </Button>
               )}
               <p className="mt-3 text-[11px] text-muted-foreground">
-                Banking services by VFD Microfinance Bank · Nella is a product of Lantid Creative
-                LTD
+                Nella is a product of Lantid Creative LTD
               </p>
             </div>
           ) : (

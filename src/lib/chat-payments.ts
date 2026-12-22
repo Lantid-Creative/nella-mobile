@@ -132,6 +132,15 @@ function choices(state: PaymentConversation): string[] {
           plan.toLowerCase().startsWith(state.draft.provider.toLowerCase()),
       );
   }
+  // Buying for yourself is the usual case: one tap instead of typing your number.
+  if (
+    state.field === "destination" &&
+    (state.draft.service === "airtime" || state.draft.service === "data")
+  )
+    return ["My number"];
+  // Airtime is bought in round amounts: offer the usual ones, any amount can still be typed.
+  if (state.field === "amount" && state.draft.service === "airtime")
+    return ["₦200", "₦500", "₦1,000", "₦2,000"];
   if (state.field === "narration") return ["Rent", "Family", "Skip"];
   if (state.field === "review") return ["Approve payment", "Edit details"];
   return [];
@@ -214,7 +223,11 @@ export function answerPayment(
   customerPhone?: string,
 ): Turn {
   const text = raw.trim();
-  if (/^(cancel|stop|never mind)$/i.test(text))
+  if (
+    /^(?:please\s+)?(?:cancel|stop|never ?mind|forget (?:it|am)|abort)(?:\s+(?:it|this|that|(?:the\s+)?(?:payment|transfer)))?[.!]*$/i.test(
+      text,
+    )
+  )
     return { state: null, text: "Cancelled. No payment was submitted." };
   const edit = text.match(
     /^(?:edit|change)\s+(amount|bank|provider|network|biller|account|phone|meter|smartcard|number|plan|package|narration)(?:\s+(?:to\s+)?(.+))?$/i,
@@ -435,6 +448,7 @@ export function paymentFromIntent(
   if (!draft.amount && amount) draft.amount = String(amount);
   const narration = slot(slots, "narration", "note", "reason");
   if (!draft.narration && narration) draft.narration = narration.slice(0, 100);
+  let payeeNote = "";
 
   if (service === "transfer") {
     const phoneSlot = slot(slots, "phone", "recipientPhone", "to_phone");
@@ -450,7 +464,8 @@ export function paymentFromIntent(
     const bank = slot(slots, "bank", "bankName", "bank_name");
     if (!draft.provider && bank) draft.provider = findBank(bank)?.name ?? bank.slice(0, 60);
     // "send 1000 to Mama": a saved payee's name fills the account and bank.
-    const named = slot(slots, "recipient", "beneficiary")?.trim().toLowerCase();
+    const spoken = slot(slots, "recipient", "beneficiary")?.trim();
+    const named = spoken?.toLowerCase();
     if (!draft.destination && named) {
       const match =
         payees.find((p) => p.name.trim().toLowerCase() === named) ??
@@ -458,6 +473,12 @@ export function paymentFromIntent(
       if (match && /^\d{10}$/.test(match.account)) {
         draft.destination = match.account;
         if (!draft.provider) draft.provider = findBank(match.bank)?.name ?? match.bank;
+        // Say who it is going to: "Mama" alone could be anyone.
+        payeeNote = `Sending to ${match.name} · ${draft.provider} ••${match.account.slice(-4)}.`;
+      } else {
+        // A name Nella doesn't know: say why it asks for bank details.
+        const who = (spoken ?? "").replace(/\b\w/g, (c) => c.toUpperCase());
+        payeeNote = `I couldn’t find ${who} in your saved payees, so I need their bank details.`;
       }
     }
   } else {
@@ -494,5 +515,6 @@ export function paymentFromIntent(
     draft.repeat = repeat;
 
   const turn = startPayment(service, "", sender, draft);
-  return { kind: "payment", turn, ...(note ? { note } : {}) };
+  const said = [payeeNote, note].filter(Boolean).join(" ");
+  return { kind: "payment", turn, ...(said ? { note: said } : {}) };
 }

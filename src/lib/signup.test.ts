@@ -75,7 +75,8 @@ describe("date of birth", () => {
   it("needs 18+", () => {
     expect(dobProblem("2008-12-21", today)).toBeNull();
     expect(dobProblem("2008-12-22", today)).toMatch(/18 or older/);
-    expect(dobProblem("", today)).toMatch(/calendar/);
+    expect(dobProblem("", today)).toMatch(/day, month and year/);
+    expect(dobProblem("1994-02-31", today)).toMatch(/doesn.t exist/);
     expect(dobProblem("1850-01-01", today)).toMatch(/year/);
   });
   it("gives the date input its max", () => {

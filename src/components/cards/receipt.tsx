@@ -58,7 +58,7 @@ function receiptText(r: FullReceipt): string {
     `Nella receipt — ${r.direction === "in" ? "money received" : "payment"}`,
     `Amount: ${money(r.amountKobo)}`,
     ...receiptRows(r).map(([k, v]) => `${k}: ${v}`),
-    "Banking by VFD Microfinance Bank",
+    "Nella · usenella.com",
   ].join("\n");
 }
 
@@ -116,7 +116,7 @@ async function receiptImage(r: FullReceipt): Promise<Blob | null> {
     g.textAlign = "center";
     g.fillStyle = "#9ca3af";
     g.font = "500 10px system-ui, sans-serif";
-    g.fillText("Banking by VFD Microfinance Bank", w / 2, h - 16);
+    g.fillText("Nella · usenella.com", w / 2, h - 16);
     return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   } catch {
     return null;

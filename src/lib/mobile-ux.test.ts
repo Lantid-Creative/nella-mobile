@@ -3,8 +3,11 @@ import { formatPhone, loginPinReady, normalizePhone } from "./mobile-ux";
 
 describe("mobile login", () => {
   it("formats a national phone number without changing its digits", () => {
-    expect(formatPhone("08012345678")).toBe("0801 234 5678");
+    expect(formatPhone("08012345678")).toBe("801 234 5678");
     expect(formatPhone("+2348012345678")).toBe("801 234 5678");
+    expect(formatPhone("7074430088")).toBe("707 443 0088");
+    expect(formatPhone("0")).toBe("");
+    expect(normalizePhone(formatPhone("07074430088"))).toBe("07074430088");
   });
   it("only auto-submits after four PIN digits and a valid phone", () => {
     expect(loginPinReady("0801 234 5678", "123")).toBe(false);

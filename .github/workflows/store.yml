@@ -27,6 +27,11 @@ on:
         type: choice
         options: [release, testflight, listing, build]
         default: release
+      play_track:
+        description: "Android only: internal uploads a draft for testers; production sends the release to Google for review and rolls it out when approved"
+        type: choice
+        options: [internal, production]
+        default: internal
       android_version_code:
         description: "Optional Android versionCode override. Normally leave empty: android/version.properties is the source and must already be above Play's last upload."
         type: string
@@ -232,8 +237,8 @@ jobs:
         run: bundle exec fastlane android release
         env:
           PLAY_SERVICE_ACCOUNT_JSON_PATH: ${{ runner.temp }}/play-service-account.json
-          PLAY_TRACK: internal
-          PLAY_RELEASE_STATUS: draft
+          PLAY_TRACK: ${{ inputs.play_track || 'internal' }}
+          PLAY_RELEASE_STATUS: ${{ inputs.play_track == 'production' && 'completed' || 'draft' }}
 
       - name: Keep the bundle
         if: inputs.mode != 'listing'

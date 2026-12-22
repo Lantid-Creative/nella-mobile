@@ -118,9 +118,7 @@ export function NellaServices({
             <DialogTitle className="break-words text-base leading-snug">
               {panel ? TITLES[panel] : "Nella"}
             </DialogTitle>
-            <DialogDescription className="sr-only">
-              Banking services by VFD Microfinance Bank
-            </DialogDescription>
+            <DialogDescription className="sr-only">Your Nella account</DialogDescription>
           </div>
           <Button
             variant="ghost"
@@ -1089,7 +1087,12 @@ export function PaymentPreviewCard({
             </div>
           ))}
       </dl>
-      <p className="mt-3 text-xs text-muted-foreground">Not sent · No money has moved.</p>
+      <p className="mt-3 text-xs text-muted-foreground">
+        {onEdit
+          ? "Not sent · No money has moved."
+          : // An older breakdown sits above "Paid" or "Cancelled": it is never the result.
+            "Breakdown before approval · not a receipt."}
+      </p>
     </div>
   );
 }

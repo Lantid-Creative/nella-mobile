@@ -118,7 +118,7 @@ export function ProfileSheet({
             </div>
           </div>
           <div className="my-3 h-px bg-border" />
-          <div className="mb-2 flex min-h-11 items-center justify-between gap-3">
+          <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <span className="text-sm font-semibold" id="appearance-label">
               Appearance
             </span>
@@ -251,7 +251,8 @@ export function ProfileSheet({
             <div className="mt-2 rounded-xl bg-muted p-3">
               <p className="text-sm font-semibold">Log out of Nella?</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                This clears the chat on this phone. Log back in with your phone number and PIN.
+                Your chat stays on this phone. Log back in with your phone number and PIN to pick up
+                where you left off.
               </p>
               <div className="mt-2 flex gap-2">
                 <Button

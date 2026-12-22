@@ -16,16 +16,46 @@ describe("mobile conversation behavior", () => {
     expect(reply).not.toHaveBeenCalled();
     expect(result.current.pending).toBe(false);
   });
-  it("cancels replies on unmount and refuses overlapping work", () => {
+  it("cancels every queued reply on unmount", () => {
     vi.useFakeTimers();
     const reply = vi.fn();
     const { result, unmount } = renderHook(() => usePendingReply());
     act(() => {
-      expect(result.current.schedule(reply, 800)).toBe(true);
-      expect(result.current.schedule(reply, 800)).toBe(false);
+      result.current.schedule(reply, 800);
+      result.current.schedule(reply, 800);
     });
     unmount();
-    act(() => vi.advanceTimersByTime(1000));
+    act(() => vi.advanceTimersByTime(3000));
+    expect(reply).not.toHaveBeenCalled();
+  });
+  it("queues a reply that arrives while another is pending, in order", () => {
+    vi.useFakeTimers();
+    const said: string[] = [];
+    const { result } = renderHook(() => usePendingReply());
+    act(() => {
+      result.current.schedule(() => said.push("question"), 800);
+      // A bank name check answering while the question is on its way.
+      result.current.schedule(() => said.push("name check"), 800);
+    });
+    expect(result.current.busy.current).toBe(true);
+    act(() => vi.advanceTimersByTime(800));
+    expect(said).toEqual(["question"]);
+    expect(result.current.busy.current).toBe(true);
+    act(() => vi.advanceTimersByTime(400));
+    expect(said).toEqual(["question", "name check"]);
+    expect(result.current.busy.current).toBe(false);
+    expect(result.current.pending).toBe(false);
+  });
+  it("drops queued replies when the conversation is cleared", () => {
+    vi.useFakeTimers();
+    const reply = vi.fn();
+    const { result } = renderHook(() => usePendingReply());
+    act(() => {
+      result.current.schedule(reply, 800);
+      result.current.schedule(reply, 800);
+    });
+    act(() => result.current.cancel());
+    act(() => vi.advanceTimersByTime(3000));
     expect(reply).not.toHaveBeenCalled();
   });
   it("does not follow the bottom while the customer reads history", () => {

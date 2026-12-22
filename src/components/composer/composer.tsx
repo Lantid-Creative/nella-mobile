@@ -156,9 +156,35 @@ export function Composer({
   useEffect(() => {
     const input = inputRef.current;
     if (!input) return;
+    // Collapsing the field to measure it throws away its scroll position, so
+    // on a short screen (keyboard up) the line being typed could end up below
+    // the bar's edge. Keep the caret's line in view.
+    const before = input.scrollTop;
     input.style.height = "0px";
     input.style.height = `${input.scrollHeight}px`;
+    if (input.scrollHeight <= input.clientHeight) return;
+    const caret = input.selectionEnd ?? input.value.length;
+    input.scrollTop = caret >= input.value.length ? input.scrollHeight : before;
   }, [value, inputRef, state.mode]);
+
+  // The keyboard opening shrinks the screen, and the field's cap with it,
+  // after the text is already there: follow the caret then too.
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    const follow = () => {
+      if (input.scrollHeight <= input.clientHeight) return;
+      if ((input.selectionEnd ?? input.value.length) >= input.value.length)
+        input.scrollTop = input.scrollHeight;
+    };
+    input.addEventListener("focus", follow);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(follow);
+    observer?.observe(input);
+    return () => {
+      input.removeEventListener("focus", follow);
+      observer?.disconnect();
+    };
+  }, [inputRef, state.mode]);
 
   // A hint fades after a moment.
   useEffect(() => {

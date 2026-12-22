@@ -5,8 +5,8 @@
 // referral (optional) → account ready → chat. Everything typed lives in this
 // component's memory only; nothing is written to the device, and the server
 // judges every rule (see src/lib/signup.ts).
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Check, LockKeyhole, RotateCw } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { ArrowLeft, ArrowRight, Check, Copy, LockKeyhole, RotateCw } from "lucide-react";
 import { adoptSession } from "@/lib/api";
 import { formatPhone } from "@/lib/mobile-ux";
 import {
@@ -18,7 +18,6 @@ import {
   completeSignup,
   dobProblem,
   elevenDigits,
-  latestAdultDob,
   startSignup,
   toSignupError,
   verifySignup,
@@ -29,7 +28,10 @@ import {
 } from "@/lib/signup";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
+import { DigitBoxes, DobFields, PhoneField } from "@/components/auth-fields";
+import { rememberAccount } from "@/lib/remembered-account";
 import { cn } from "@/lib/utils";
+import nellaLogoLight from "@/assets/nella-footer-logo.png";
 
 const ORDER: SignupStep[] = [
   "phone",
@@ -41,6 +43,14 @@ const ORDER: SignupStep[] = [
   "pin",
   "pinConfirm",
   "referral",
+];
+
+/** Where each step sits, so the header can say "About you · 4 of 9". */
+const SECTIONS: { name: string; steps: SignupStep[] }[] = [
+  { name: "Your number", steps: ["phone", "otp"] },
+  { name: "About you", steps: ["nin", "dob", "bvn", "address"] },
+  { name: "Your PIN", steps: ["pin", "pinConfirm"] },
+  { name: "Finish", steps: ["referral"] },
 ];
 
 interface Props {
@@ -171,6 +181,7 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
         ...(withReferral ? { referral: withReferral } : {}),
       });
       await adoptSession(session);
+      rememberAccount(normalized, session.user.fullName);
       // The PIN, NIN and BVN leave memory as soon as the account exists.
       setPin("");
       setPinConfirm("");
@@ -274,38 +285,55 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
     }
   })();
 
+  const section = SECTIONS.find((x) => x.steps.includes(step)) ?? SECTIONS[0]!;
   return (
     <div className="flex flex-1 flex-col">
-      <div className="flex h-12 items-center justify-between">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={index === 0 ? "Back to log in" : "Back"}
-          className="-ml-2 h-11 w-11 rounded-full"
-          onClick={back}
-          disabled={busy}
-        >
-          <ArrowLeft className="size-5!" />
-        </Button>
-        <ProgressDots total={ORDER.length} current={index} />
-        <span className="w-11" />
-      </div>
+      <header className="splash-surface px-4 pb-4 pt-[max(0.75rem,env(safe-area-inset-top))] text-white">
+        <div className="mx-auto flex h-12 w-full max-w-sm items-center justify-between">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={index === 0 ? "Back to log in" : "Back"}
+            className="h-11 w-11 rounded-full text-white hover:bg-white/10 hover:text-white"
+            onClick={back}
+            disabled={busy}
+          >
+            <ArrowLeft className="size-5!" />
+          </Button>
+          <img src={nellaLogoLight} alt="Nella" width={697} height={178} className="h-6 w-auto" />
+          <span className="w-11" />
+        </div>
+        <div className="mx-auto mt-2 w-full max-w-sm px-2">
+          <div className="flex items-baseline justify-between text-xs font-semibold">
+            <span className="text-white">{section.name}</span>
+            <span className="tabular-nums text-white/60">
+              Step {index + 1} of {ORDER.length}
+            </span>
+          </div>
+          <SectionProgress current={index} />
+        </div>
+      </header>
 
       <form
         key={step}
         onSubmit={submit}
-        className="step-enter flex flex-1 flex-col py-4"
+        className="step-enter mx-auto flex w-full max-w-sm flex-1 flex-col px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-6"
         noValidate
         aria-labelledby="signup-question"
       >
         <div className="flex items-end gap-3">
           <NellaMascot small className="h-11 w-11" />
           <p className="rounded-2xl rounded-bl-md bg-secondary px-4 py-2.5 text-sm font-medium leading-relaxed text-secondary-foreground">
-            {typeof copy.say === "function" ? copy.say(formatPhone(normalized || phone)) : copy.say}
+            {typeof copy.say === "function"
+              ? copy.say(`+234 ${formatPhone(normalized || phone)}`)
+              : copy.say}
           </p>
         </div>
-        <h1 id="signup-question" className="mt-6 text-[26px] font-extrabold leading-tight">
+        <h1
+          id="signup-question"
+          className="mt-5 text-[26px] font-extrabold leading-tight tracking-tight"
+        >
           {copy.ask}
         </h1>
         {copy.why && (
@@ -314,24 +342,14 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
 
         <div className="mt-6">
           {step === "phone" && (
-            <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2">
-              <span className="flex items-center rounded-2xl border border-input bg-secondary px-3 text-base font-semibold">
-                +234
-              </span>
-              <input
-                aria-label="Phone number"
-                className={field}
-                inputMode="tel"
-                autoComplete="tel-national"
-                autoFocus
-                placeholder="0807 443 0088"
-                value={phone}
-                onChange={(e) => {
-                  setPhone(formatPhone(e.target.value));
-                  setError("");
-                }}
-              />
-            </div>
+            <PhoneField
+              value={phone}
+              autoFocus
+              onChange={(v) => {
+                setPhone(v);
+                setError("");
+              }}
+            />
           )}
 
           {step === "otp" && (
@@ -380,16 +398,10 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
           )}
 
           {step === "dob" && (
-            <input
-              aria-label="Date of birth"
-              type="date"
-              className={cn(field, "appearance-none")}
-              autoFocus
-              min="1900-01-01"
-              max={latestAdultDob()}
+            <DobFields
               value={dob}
-              onChange={(e) => {
-                setDob(e.target.value);
+              onChange={(v) => {
+                setDob(v);
                 setError("");
               }}
             />
@@ -622,29 +634,34 @@ function firstName(fullName: string | null): string | null {
 
 // ---------------------------------------------------------------- pieces --
 
-function ProgressDots({ total, current }: { total: number; current: number }) {
+function SectionProgress({ current }: { current: number }) {
+  let offset = 0;
   return (
     <div
-      className="flex items-center gap-1.5"
+      className="mt-2 flex gap-1.5"
       role="progressbar"
       aria-label="Sign-up progress"
       aria-valuemin={1}
-      aria-valuemax={total}
+      aria-valuemax={ORDER.length}
       aria-valuenow={current + 1}
     >
-      {Array.from({ length: total }, (_, i) => (
-        <span
-          key={i}
-          className={cn(
-            "h-1.5 rounded-full transition-all duration-300",
-            i === current
-              ? "w-5 bg-primary"
-              : i < current
-                ? "w-1.5 bg-primary/60"
-                : "w-1.5 bg-border",
-          )}
-        />
-      ))}
+      {SECTIONS.map((sec) => {
+        const start = offset;
+        offset += sec.steps.length;
+        const done = Math.min(Math.max(current + 1 - start, 0), sec.steps.length);
+        return (
+          <span
+            key={sec.name}
+            className="h-1.5 overflow-hidden rounded-full bg-white/15"
+            style={{ flexGrow: sec.steps.length, flexBasis: 0 }}
+          >
+            <span
+              className="block h-full rounded-full bg-white transition-[width] duration-300"
+              style={{ width: `${(done / sec.steps.length) * 100}%` }}
+            />
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -681,85 +698,26 @@ function ElevenDigits({
   );
 }
 
-/**
- * N boxes backed by one real input, so paste, SMS/WhatsApp code autofill and
- * the keyboard's delete key all just work; focus advances as digits arrive.
- */
-function DigitBoxes({
-  label,
-  length,
-  value,
-  onChange,
-  secret = false,
-  disabled = false,
-  autoComplete = "off",
-}: {
-  label: string;
-  length: number;
-  value: string;
-  onChange: (v: string) => void;
-  secret?: boolean;
-  disabled?: boolean;
-  autoComplete?: string;
-}) {
-  const ref = useRef<HTMLInputElement>(null);
-  const [focused, setFocused] = useState(true);
-  const boxes = useMemo(() => Array.from({ length }, (_, i) => value[i] ?? ""), [length, value]);
-  return (
-    <div className="relative" onClick={() => ref.current?.focus()}>
-      <input
-        ref={ref}
-        aria-label={label}
-        className="absolute inset-0 h-full w-full cursor-text opacity-0"
-        inputMode="numeric"
-        pattern="\d*"
-        type={secret ? "password" : "text"}
-        autoComplete={autoComplete}
-        autoFocus
-        disabled={disabled}
-        maxLength={length}
-        value={value}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, length))}
-      />
-      <div
-        className={cn("grid gap-2", length === 4 ? "mx-auto max-w-64 grid-cols-4" : "grid-cols-6")}
-      >
-        {boxes.map((digit, i) => {
-          const active = focused && i === Math.min(value.length, length - 1);
-          return (
-            <div
-              key={i}
-              aria-hidden="true"
-              className={cn(
-                "flex aspect-square max-h-16 items-center justify-center rounded-2xl border bg-card text-2xl font-extrabold tabular-nums transition-all",
-                active ? "border-primary ring-4 ring-primary/10" : "border-input",
-                digit && "border-primary/50",
-              )}
-            >
-              {digit ? (
-                secret ? (
-                  <span className="h-3 w-3 rounded-full bg-foreground" />
-                ) : (
-                  digit
-                )
-              ) : active ? (
-                <span className="h-6 w-0.5 animate-pulse rounded bg-primary" />
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 function AccountReady({ session, onDone }: { session: SignupSession; onDone: () => void }) {
   const name = firstName(session.user.fullName);
   const account = session.user.accountNumber;
+  const [copied, setCopied] = useState(false);
+  const copyDetails = async () => {
+    try {
+      await navigator.clipboard.writeText(
+        `${account} · ${session.user.bankName ?? ""} · ${session.user.fullName ?? ""}`.replace(
+          / · $/,
+          "",
+        ),
+      );
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      /* clipboard unavailable: the number is on screen */
+    }
+  };
   return (
-    <div className="step-enter flex flex-1 flex-col justify-center py-6 text-center">
+    <div className="step-enter mx-auto flex w-full max-w-sm flex-1 flex-col justify-center px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] text-center">
       <NellaMascot className="mx-auto h-32 w-32" />
       <div className="mx-auto mt-2 flex h-12 w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-glow">
         <Check className="h-6 w-6" />
@@ -776,6 +734,14 @@ function AccountReady({ session, onDone }: { session: SignupSession; onDone: () 
         <div className="mx-auto mt-5 w-full max-w-xs rounded-2xl border border-border bg-card p-4">
           <p className="text-2xl font-extrabold tracking-wider tabular-nums">{account}</p>
           <p className="mt-1 text-sm text-muted-foreground">{session.user.bankName}</p>
+          <Button
+            type="button"
+            variant="outline"
+            className="mt-3 h-11 w-full rounded-xl font-semibold"
+            onClick={() => void copyDetails()}
+          >
+            {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy account details"}
+          </Button>
         </div>
       )}
       <Button

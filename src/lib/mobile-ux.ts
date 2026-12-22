@@ -1,10 +1,15 @@
 import { ApiError } from "./api";
+/**
+ * A phone number as shown beside the fixed "+234": the 10 digits after the
+ * country code, "707 443 0088". People type it with the 0 or the 234 out of
+ * habit, so both are dropped as they type.
+ */
 export function formatPhone(raw: string) {
   let value = raw.replace(/\D/g, "").slice(0, 14);
   if (value.startsWith("234")) value = value.slice(3);
-  value = value.slice(0, value.startsWith("0") ? 11 : 10);
-  const first = value.startsWith("0") ? 4 : 3;
-  return [value.slice(0, first), value.slice(first, first + 3), value.slice(first + 3)]
+  if (value.startsWith("0")) value = value.slice(1);
+  value = value.slice(0, 10);
+  return [value.slice(0, 3), value.slice(3, 6), value.slice(6)]
     .filter(Boolean)
     .join(" ");
 }

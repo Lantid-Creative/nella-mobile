@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPaymentProblem, mergeBankChoices } from "./chat-intents";
+import { accountFollowUp, isPaymentProblem, mergeBankChoices } from "./chat-intents";
 import { paymentService } from "./chat-payments";
 
 describe("isPaymentProblem", () => {
@@ -98,5 +98,24 @@ describe("signInError", () => {
       "Try again in 5 minutes.",
     );
     expect(signInError(new Error("boom"))).toMatch(/connection/);
+  });
+});
+
+describe("accountFollowUp", () => {
+  it('shows the card or savings for intents that only said "Okay, let us…"', () => {
+    expect(accountFollowUp("card_fund", 5000)).toEqual({
+      show: "card",
+      hint: expect.stringContaining("Tap Fund on your card below and enter ₦5,000"),
+    });
+    expect(accountFollowUp("card_reveal", null)?.show).toBe("card");
+    expect(accountFollowUp("savings_deposit", null)).toEqual({
+      show: "savings",
+      hint: expect.stringMatching(/^Tap Add money below\. /),
+    });
+    expect(accountFollowUp("savings_lock", 20000, "pcm")?.hint).toMatch(/Lock/);
+  });
+  it("leaves every other intent alone", () => {
+    for (const name of ["transfer", "airtime", "none", "support", "request_money"])
+      expect(accountFollowUp(name, 1000)).toBeNull();
   });
 });

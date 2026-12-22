@@ -2,7 +2,8 @@ import type { ComponentProps } from "react";
 import { ReceiptText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PaymentPreviewCard } from "@/components/nella-services";
-import { naira, type ChatMsg } from "@/lib/chat-store";
+import { naira, type Card, type ChatMsg } from "@/lib/chat-store";
+import { ReceiptImage } from "./receipt-image";
 
 /** One message's body: quote, media, text and any card. */
 export function MessageContent({
@@ -88,24 +89,28 @@ export function MessageContent({
       {m.card?.kind === "preview" && (
         <PaymentPreviewCard receipt={m.card.preview} onEdit={onEditPreview} />
       )}
-      {m.card?.kind === "receipt" && (
-        <div className="rounded-[28px] bg-card p-5 text-card-foreground">
-          <div className="flex items-center gap-2 text-sm font-bold">
-            <ReceiptText className="h-4 w-4 text-primary" />
-            {m.card.title}
-          </div>
-          <p className="mt-2 break-all text-2xl font-extrabold tabular-nums">
-            {naira(m.card.amount)}
-          </p>
-          <dl className="mt-3 space-y-2 text-sm">
-            {m.card.rows.map(([key, value]) => (
-              <Row key={key} k={key} v={value} />
-            ))}
-          </dl>
-        </div>
-      )}
+      {m.card?.kind === "receipt" && <ReceiptMessage card={m.card} />}
     </div>
   );
+}
+
+/** A receipt after a payment: the WhatsApp receipt picture, or its plain details. */
+function ReceiptMessage({ card }: { card: Extract<Card, { kind: "receipt" }> }) {
+  const plain = (
+    <div className="rounded-[28px] bg-card p-5 text-card-foreground">
+      <div className="flex items-center gap-2 text-sm font-bold">
+        <ReceiptText className="h-4 w-4 text-primary" />
+        {card.title}
+      </div>
+      <p className="mt-2 break-all text-2xl font-extrabold tabular-nums">{naira(card.amount)}</p>
+      <dl className="mt-3 space-y-2 text-sm">
+        {card.rows.map(([key, value]) => (
+          <Row key={key} k={key} v={value} />
+        ))}
+      </dl>
+    </div>
+  );
+  return card.reference ? <ReceiptImage reference={card.reference} fallback={plain} /> : plain;
 }
 
 function Row({ k, v }: { k: string; v: string }) {

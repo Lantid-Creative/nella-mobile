@@ -39,6 +39,8 @@
 - Keep prepared-payment search and draft reuse in the shared workspace; reuse only editable details, never approval or provider execution identifiers. Unsubmitted breakdowns have no download or share actions.
 - Extract natural payment details through the shared request parser before prompting, using the active account phone for self-purchases; never infer a network or confuse recipient/plan numbers with money.
 - `/` is the branded splash that routes to `/auth` or `/chat`; sign-out and entry links point at `/auth`, never back to the splash.
+- Sign-out keeps the saved chat on the phone and remembers the last account (`src/lib/remembered-account.ts`: phone + first name only) so `/auth` can greet them; it still clears the app-lock setting and pending payment work. Phone, PIN, OTP and date-of-birth inputs come from `src/components/auth-fields.tsx` (phone is the 10 digits after +234).
+- After a transfer or bill succeeds, the receipt card shows the same PNG receipt WhatsApp sends (`GET /api/mobile/v1/receipt/image`, `src/components/chat/receipt-image.tsx`) and shares it through the native share sheet (`src/lib/native-share.ts`).
 
 ## Onboarding, KYC, media and theme
 

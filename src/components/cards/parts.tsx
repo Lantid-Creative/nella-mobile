@@ -24,6 +24,7 @@ import { isRefusal, type Quote, type QuoteResult } from "@/lib/api-v2";
 import type { ApprovalPurpose, Approval, CardContext } from "@/lib/cards";
 import { naira } from "@/lib/chat-store";
 import { cn } from "@/lib/utils";
+import { shareFileNative } from "@/lib/native-share";
 import { encodeQr } from "./qr";
 
 // ---------------------------------------------------------------------------
@@ -402,6 +403,9 @@ export async function shareText(text: string, title?: string, url?: string): Pro
 
 /** Share a file (PDF, PNG); falls back to a download in the browser build. */
 export async function shareFile(blob: Blob, filename: string, title: string): Promise<ShareResult> {
+  // The installed app: the system share sheet (Android's WebView has no Web Share).
+  const native = await shareFileNative(blob, filename, title);
+  if (native) return native;
   const file = new File([blob], filename, { type: blob.type });
   if (
     typeof navigator !== "undefined" &&

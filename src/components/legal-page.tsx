@@ -86,7 +86,7 @@ export function LegalPage({
         </div>
 
         <p className="mt-6 text-xs text-muted-foreground">
-          Nella · Banking services by VFD Microfinance Bank
+          Nella · a product of Lantid Creative LTD
         </p>
       </div>
     </main>
