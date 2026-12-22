@@ -144,9 +144,10 @@ platform :ios do
       export_method: "app-store",
       output_directory: "ios/build",
       clean: true,
-      # Signing auth goes through xcargs; gym has no api_key option.
+      # Signing auth goes through xcargs; gym has no api_key option. gym (2.243+)
+      # also hands xcargs to the export step, so no export_xcargs: repeating the
+      # key there makes xcodebuild refuse the export.
       xcargs: signing_xcargs,
-      export_xcargs: export_signing_xcargs,
     )
 
     deliver(
@@ -176,9 +177,10 @@ platform :ios do
       export_method: "app-store",
       output_directory: "ios/build",
       clean: true,
-      # Signing auth goes through xcargs; gym has no api_key option.
+      # Signing auth goes through xcargs; gym has no api_key option. gym (2.243+)
+      # also hands xcargs to the export step, so no export_xcargs: repeating the
+      # key there makes xcodebuild refuse the export.
       xcargs: signing_xcargs,
-      export_xcargs: export_signing_xcargs,
     )
     # Testers install it from the TestFlight app once Apple has processed it.
     # Nothing is submitted for App Review from here.
@@ -206,9 +208,10 @@ platform :ios do
       export_method: "app-store",
       output_directory: "ios/build",
       clean: true,
-      # Signing auth goes through xcargs; gym has no api_key option.
+      # Signing auth goes through xcargs; gym has no api_key option. gym (2.243+)
+      # also hands xcargs to the export step, so no export_xcargs: repeating the
+      # key there makes xcodebuild refuse the export.
       xcargs: signing_xcargs,
-      export_xcargs: export_signing_xcargs,
     )
     deliver(
       api_key: api_key,
