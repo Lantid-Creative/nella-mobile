@@ -65,6 +65,23 @@ export function ProfileSheet({
   const theme = useTheme();
   const dragStart = useRef<number | null>(null);
   const draggedProfile = useRef(false);
+  // Pull the sheet down from its content, like a native sheet: only while the
+  // list is scrolled to the top, so scrolling the list is never hijacked.
+  const pull = useRef<{ y: number; dy: number; sheet: HTMLElement } | null>(null);
+  const followFinger = (sheet: HTMLElement, dy: number) => {
+    sheet.style.transition = "none";
+    sheet.style.translate = dy > 0 ? `0 ${dy}px` : "";
+  };
+  const releaseSheet = (sheet: HTMLElement, dy: number) => {
+    sheet.style.transition = "translate 200ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+    sheet.style.translate = "";
+    window.setTimeout(() => {
+      sheet.style.transition = "";
+    }, 220);
+    if (dy <= 70) return;
+    if (profileFull) setProfileFull(false);
+    else setMenu(false);
+  };
   return (
     <Dialog open={menu} onOpenChange={setMenu}>
       <DialogContent
@@ -87,18 +104,25 @@ export function ProfileSheet({
             event.currentTarget.setPointerCapture(event.pointerId);
           }}
           onPointerMove={(event) => {
-            if (dragStart.current !== null && Math.abs(event.clientY - dragStart.current) > 8)
-              draggedProfile.current = true;
+            if (dragStart.current === null) return;
+            const dy = event.clientY - dragStart.current;
+            if (Math.abs(dy) > 8) draggedProfile.current = true;
+            const sheet = event.currentTarget.closest<HTMLElement>("[role=dialog]");
+            if (sheet) followFinger(sheet, Math.max(0, dy));
           }}
-          onPointerCancel={() => {
+          onPointerCancel={(event) => {
             dragStart.current = null;
             draggedProfile.current = true;
+            const sheet = event.currentTarget.closest<HTMLElement>("[role=dialog]");
+            if (sheet) releaseSheet(sheet, 0);
           }}
           onPointerUp={(event) => {
             const start = dragStart.current;
             dragStart.current = null;
             if (start === null) return;
             const dy = event.clientY - start;
+            const sheet = event.currentTarget.closest<HTMLElement>("[role=dialog]");
+            if (sheet) releaseSheet(sheet, 0);
             if (dy < -30) setProfileFull(true);
             else if (dy > 40) {
               if (profileFull) setProfileFull(false);
@@ -119,9 +143,39 @@ export function ProfileSheet({
             onScroll={(event) => {
               if (!profileFull && event.currentTarget.scrollTop > 24) setProfileFull(true);
             }}
-            className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-6"
+            onTouchStart={(event) => {
+              const sheet = event.currentTarget.closest<HTMLElement>("[role=dialog]");
+              pull.current =
+                sheet && event.touches.length === 1 && event.currentTarget.scrollTop <= 0
+                  ? { y: event.touches[0]?.clientY ?? 0, dy: 0, sheet }
+                  : null;
+            }}
+            onTouchMove={(event) => {
+              const p = pull.current;
+              if (!p) return;
+              const dy = (event.touches[0]?.clientY ?? p.y) - p.y;
+              // Moving up, or the list scrolled after all: it is a scroll, not a pull.
+              if (dy < 0 || event.currentTarget.scrollTop > 0) {
+                pull.current = null;
+                followFinger(p.sheet, 0);
+                return;
+              }
+              p.dy = dy;
+              followFinger(p.sheet, dy);
+            }}
+            onTouchEnd={() => {
+              const p = pull.current;
+              pull.current = null;
+              if (p) releaseSheet(p.sheet, p.dy);
+            }}
+            onTouchCancel={() => {
+              const p = pull.current;
+              pull.current = null;
+              if (p) releaseSheet(p.sheet, 0);
+            }}
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-none px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-6"
           >
-            <div className="flex items-start justify-between gap-3">
+            <div className="sticky top-0 z-10 -mx-6 flex items-start justify-between gap-3 bg-background px-6 pb-2 pt-1 shadow-[0_-12px_0_0_var(--background)]">
               <div className="min-w-0">
                 <DialogTitle>Your profile</DialogTitle>
                 <DialogDescription className="mt-1.5">

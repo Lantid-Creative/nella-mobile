@@ -66,9 +66,15 @@ const config: CapacitorConfig = {
       presentationOptions: ["sound"],
     },
     Keyboard: {
-      // The chat composer manages its own viewport, so the web view must not
-      // also resize the body — that would fight the visual-viewport shell.
-      resize: "none",
+      // iPhone only (Android ignores it). "native" shrinks the web view above
+      // the keyboard, so the visible viewport is always the room left and the
+      // chat composer stays above the keyboard. With "none" the page kept its
+      // full height and the composer could sit behind the keyboard whenever
+      // the keyboard-height events did not reach the page. The chat still
+      // reads those events (use-chat-viewport.ts) and takes the smaller of
+      // the two heights, so nothing is counted twice. Never "body": resizing
+      // the body fights the chat's fixed viewport shell.
+      resize: "native",
     },
   },
 };

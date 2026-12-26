@@ -11,6 +11,10 @@ import { BACK_EVENT, handleBack } from "@/lib/back-stack";
  * keyboard is up the page gets that much room at the bottom
  * (`--keyboard-inset`, see styles.css) and the focused field is scrolled into
  * view. The chat sizes itself (use-chat-viewport.ts).
+ *
+ * On iPhone the keyboard plugin shrinks the web view itself (resize "native"
+ * in capacitor.config.ts), so the page needs no extra room there: adding it
+ * would leave an empty band above the keyboard.
  */
 export function useNativeShell() {
   // One back press on demand (UI tests, dev tools): the same path as the
@@ -48,8 +52,14 @@ export function useNativeShell() {
     const handles: { remove: () => Promise<void> | void }[] = [];
     void import("@capacitor/keyboard")
       .then(async ({ Keyboard }) => {
+        const ios =
+          (
+            window as unknown as { Capacitor?: { getPlatform?: () => string } }
+          ).Capacitor?.getPlatform?.() === "ios";
         const shown = (info: { keyboardHeight: number }) => {
-          root.style.setProperty("--keyboard-inset", `${Math.max(0, info.keyboardHeight)}px`);
+          if (!ios) {
+            root.style.setProperty("--keyboard-inset", `${Math.max(0, info.keyboardHeight)}px`);
+          }
           root.setAttribute("data-keyboard", "");
           if (root.hasAttribute("data-chat-open")) return;
           requestAnimationFrame(() => {
