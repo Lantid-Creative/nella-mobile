@@ -635,10 +635,8 @@ async function send(page, text) {
  * does not drift from the product.
  */
 async function writePlayGraphics(browser) {
-  const mascot = readFileSync(join(root, "src", "assets", "nella-wave.png")).toString("base64");
-  const wordmark = readFileSync(join(root, "src", "assets", "nella-nav-logo.png")).toString(
-    "base64",
-  );
+  // The app icon: the Nella mark on a white tile, as on the home screen.
+  const logo = readFileSync(join(root, "src", "assets", "nella-logo.svg")).toString("base64");
 
   const page = await browser.newPage({
     viewport: { width: 1024, height: 500 },
@@ -659,24 +657,24 @@ async function writePlayGraphics(browser) {
     display: flex; align-items: center; gap: 56px; padding: 0 72px;
     color: #f8fafc;
   }
-  .mascot { width: 300px; height: 300px; object-fit: contain; flex: none; }
+  .tile {
+    width: 280px; height: 280px; flex: none; border-radius: 64px; background: #ffffff;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
+  .tile img { width: 62%; height: auto; margin-top: -3px; }
   .copy { display: flex; flex-direction: column; gap: 22px; }
-  .wordmark { height: 58px; width: auto; align-self: flex-start; filter: brightness(0) invert(1); }
+  .wordmark { font-size: 44px; font-weight: 800; letter-spacing: -1px; line-height: 1; color: #ffffff; }
+  .wordmark span { color: #4d8dff; }
   h1 { font-size: 54px; font-weight: 800; letter-spacing: -1.5px; line-height: 1.08; }
   p { font-size: 24px; font-weight: 600; color: #9db4dd; letter-spacing: -0.2px; }
-  .pill {
-    align-self: flex-start; padding: 10px 20px; border-radius: 999px;
-    background: rgba(33, 104, 242, 0.16); border: 1px solid rgba(33, 104, 242, 0.4);
-    color: #7fb0ff; font-size: 17px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase;
-  }
 </style></head>
 <body>
-  <img class="mascot" src="data:image/png;base64,${mascot}" alt="">
+  <div class="tile"><img src="data:image/svg+xml;base64,${logo}" alt=""></div>
   <div class="copy">
-    <img class="wordmark" src="data:image/png;base64,${wordmark}" alt="Nella">
+    <div class="wordmark">Nella<span>.</span></div>
     <h1>Your money,<br>in a chat.</h1>
-    <p>Send, top up and pay bills by messaging Nella.</p>
-    <span class="pill">Preview build</span>
+    <p>Send, pay bills and run your business<br>by messaging Nella.</p>
   </div>
 </body></html>`,
     { waitUntil: "networkidle" },
