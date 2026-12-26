@@ -288,6 +288,9 @@ gh workflow run store.yml -f platform=ios -f mode=submit
 # Apple will not swap the build on a version already waiting for review. This
 # withdraws that submission first ("Remove from Review") — it restarts the queue.
 gh workflow run store.yml -f platform=ios -f mode=submit -f replace_in_review=true
+# Name the build (the run number of the release that uploaded it); otherwise
+# the newest build Apple has finished processing is taken.
+gh workflow run store.yml -f platform=ios -f mode=submit -f ios_build=26 -f replace_in_review=true
 
 # Push only the listing text and screenshots — no build, no new version.
 gh workflow run store.yml -f platform=both -f mode=listing

@@ -195,9 +195,33 @@ platform :ios do
   desc "Submit the newest uploaded build for review (no Xcode needed); REPLACE_IN_REVIEW=true first withdraws a waiting version"
   lane :submit do
     api_key = asc_api_key
+    # The build this run uploaded. Without it deliver takes the newest build
+    # Apple has finished processing, which right after an upload is an older
+    # one (26 Dec 2026: build 14 was submitted instead of 26).
+    # submit mode names the build (or leaves it empty for the newest
+    # processed one); a release submits the build it just uploaded, whose
+    # number is the run number.
+    build_number = (ENV["STORE_MODE"] == "submit" ? ENV["IOS_BUILD_INPUT"] : ENV["RUN_NUMBER"]).to_s.strip
+    unless build_number.empty?
+      app = Spaceship::ConnectAPI::App.find(CredentialsManager::AppfileConfig.try_fetch_value(:app_identifier))
+      UI.message("Waiting for Apple to process build #{build_number}...")
+      FastlaneCore::BuildWatcher.wait_for_build_processing_to_be_complete(
+        app_id: app.id,
+        platform: Spaceship::ConnectAPI::Platform::IOS,
+        app_version: CONFIG.fetch("appVersion"),
+        build_version: build_number,
+        poll_interval: 30,
+        timeout_duration: 5400,
+        strict_build_watch: true,
+        return_spaceship_testflight_build: false,
+      )
+    end
+    # Withdraw only once the new build is ready, so a failed upload never
+    # leaves the app with nothing in review.
     withdraw_from_review if ENV["REPLACE_IN_REVIEW"] == "true"
     deliver(
       api_key: api_key,
+      build_number: build_number.empty? ? nil : build_number,
       app_version: CONFIG.fetch("appVersion"),
       skip_binary_upload: true,
       skip_metadata: true,
