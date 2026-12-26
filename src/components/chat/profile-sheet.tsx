@@ -14,6 +14,7 @@ import {
   Shield,
   Smartphone,
   Sun,
+  Store,
   UsersRound,
   Wallet,
   X,
@@ -216,6 +217,11 @@ export function ProfileSheet({
               />
               <ProfileAction icon={Mail} label="Email" onClick={() => onSettings("email")} />
               <ProfileAction
+                icon={Store}
+                label="Nella for Business"
+                onClick={() => onOpen("business")}
+              />
+              <ProfileAction
                 icon={CircleHelp}
                 label="Help & support"
                 onClick={() => onOpen("support")}
@@ -231,11 +237,6 @@ export function ProfileSheet({
                 More from Nella
                 <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform [[open]>summary>&]:rotate-180" />
               </summary>
-              <ProfileAction
-                icon={UsersRound}
-                label="Business payments"
-                onClick={() => onOpen("business")}
-              />
               <ProfileAction
                 icon={UsersRound}
                 label="Referrals & ambassadors"

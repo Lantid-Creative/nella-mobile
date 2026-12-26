@@ -869,3 +869,8 @@ export async function apiBlob(path: string, init: RequestInit = {}): Promise<Blo
   }
   return res.blob();
 }
+
+/** The server this build talks to (for the Nella for Business client). */
+export function apiBase(): string {
+  return API_BASE;
+}

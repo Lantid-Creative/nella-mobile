@@ -295,6 +295,13 @@ function ChatPage() {
   const openFromProfile = (next: AppPanel) => setPanel(next);
   const closePanel = (next: AppPanel | null) => setPanel(next);
   const setPanel = (next: AppPanel | null) => {
+    // Nella for Business is its own screen (26 Dec 2026).
+    if (next === "business") {
+      setMenu(false);
+      changePanel(null);
+      void navigate({ to: "/business" });
+      return;
+    }
     if (next && (next in SERVICE_LABELS || next === "services")) {
       changePanel(null);
       send(

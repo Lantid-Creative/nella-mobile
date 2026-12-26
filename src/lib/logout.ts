@@ -11,6 +11,7 @@
 // removing them on purpose.
 import { currentUser, signOut } from "./api";
 import { clearLockSetting } from "./app-lock";
+import { forgetBusiness } from "./business-api";
 import { clearPending } from "./payment-reconcile";
 import { unregisterPush } from "./push";
 import { rememberAccount } from "./remembered-account";
@@ -25,6 +26,8 @@ export async function logout(): Promise<void> {
   try {
     // While the session is still valid: stop pushes to this phone first.
     await unregisterPush();
+    // The business opened on this phone, and its WhatsApp proof, go too.
+    await forgetBusiness();
     await signOut();
   } finally {
     clearLockSetting();

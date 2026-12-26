@@ -1,0 +1,158 @@
+import type { ReactNode } from "react";
+import { ArrowLeft, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+/** An app screen: a top bar under the status bar, the content scrolling below. */
+export function BizScreen({
+  title,
+  subtitle,
+  onBack,
+  backLabel = "Back",
+  right,
+  footer,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  onBack?: () => void;
+  backLabel?: string;
+  right?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+      <header className="sticky top-0 z-20 border-b border-border bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur">
+        <div className="mx-auto grid h-14 w-full max-w-2xl grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2">
+          {onBack ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-11 w-11 rounded-full"
+              aria-label={backLabel}
+              onClick={onBack}
+            >
+              <ArrowLeft className="size-5!" />
+            </Button>
+          ) : (
+            <span className="w-11" />
+          )}
+          <div className="min-w-0 text-center">
+            <p className="truncate text-base font-bold">{title}</p>
+            {subtitle ? <p className="truncate text-xs text-muted-foreground">{subtitle}</p> : null}
+          </div>
+          <div className="flex min-w-11 justify-end">{right}</div>
+        </div>
+      </header>
+      <main
+        className={cn(
+          "mx-auto w-full max-w-2xl flex-1 px-4 pt-4",
+          footer ? "pb-4" : "pb-[calc(1.5rem+env(safe-area-inset-bottom))]",
+        )}
+      >
+        {children}
+      </main>
+      {footer}
+    </div>
+  );
+}
+
+export function BizCard({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <div className={cn("rounded-2xl border border-border bg-card p-4", className)}>{children}</div>
+  );
+}
+
+export function BizButton({
+  children,
+  busy,
+  variant = "default",
+  className,
+  ...props
+}: React.ComponentProps<typeof Button> & { busy?: boolean }) {
+  return (
+    <Button
+      variant={variant}
+      className={cn("h-12 w-full rounded-2xl text-[15px] font-bold", className)}
+      disabled={busy || props.disabled}
+      {...props}
+    >
+      {busy ? <Loader2 className="animate-spin" /> : null}
+      {children}
+    </Button>
+  );
+}
+
+/** A labelled field: tapping the label focuses the input. */
+export function BizField({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="block text-sm font-semibold">{label}</span>
+      {children}
+      {hint ? <span className="block text-xs text-muted-foreground">{hint}</span> : null}
+    </label>
+  );
+}
+
+export const inputClass =
+  "h-12 w-full rounded-xl border border-input bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+export function BizError({ text }: { text: string | null }) {
+  if (!text) return null;
+  return (
+    <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive">
+      {text}
+    </p>
+  );
+}
+
+export function BizEmpty({ title, text }: { title: string; text?: string }) {
+  return (
+    <div className="rounded-2xl border border-dashed border-border px-4 py-8 text-center">
+      <p className="text-sm font-semibold">{title}</p>
+      {text ? <p className="mt-1 text-xs text-muted-foreground">{text}</p> : null}
+    </div>
+  );
+}
+
+export function BizLoading() {
+  return (
+    <div className="flex justify-center py-10 text-muted-foreground" aria-label="Loading">
+      <Loader2 className="size-6 animate-spin" />
+    </div>
+  );
+}
+
+/** "Something went wrong" words from any thrown value. */
+export function errorWords(
+  e: unknown,
+  fallback = "Something went wrong. Please try again.",
+): string {
+  return e instanceof Error && e.message ? e.message : fallback;
+}
+
+/** Lagos-time date and time for a list row. */
+export function whenLagos(
+  iso: string,
+  opts: Intl.DateTimeFormatOptions = {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  },
+): string {
+  try {
+    return new Date(iso).toLocaleString("en-NG", { timeZone: "Africa/Lagos", ...opts });
+  } catch {
+    return iso;
+  }
+}

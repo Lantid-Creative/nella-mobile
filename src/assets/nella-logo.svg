@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="37 62 435 375" width="435" height="375">
+  <!-- The Nella mark (26 Dec 2026), redrawn as vector shapes from the owner's artwork. -->
+  <g fill="#1462F7">
+    <path d="M155 180 V122 A60 60 0 0 1 215 62 H295 A60 60 0 0 1 355 122 V180 Z" />
+    <path d="M37 437 V240 A60 60 0 0 1 97 180 H155 V377 A60 60 0 0 1 95 437 Z" />
+    <path d="M472 437 V240 A60 60 0 0 0 412 180 H355 V377 A60 60 0 0 0 415 437 Z" />
+  </g>
+</svg>

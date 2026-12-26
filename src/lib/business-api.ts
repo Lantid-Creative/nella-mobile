@@ -1,0 +1,354 @@
+// Nella for Business inside the app (26 Dec 2026).
+//
+// Two doors on the server:
+//  - /api/mobile/v1/business[/<action>] with the app's own session: which
+//    businesses this number holds, the one-time WhatsApp code that proves the
+//    number on this phone, opening a business, and the business application.
+//  - /api/merchant/call with a business bearer token from /business/open: the
+//    same functions the web dashboard uses (orders, point of sale, bookings,
+//    the sales agent's chats). The token is kept in the phone's protected store
+//    and is opened again (silently, on a device that already proved its number)
+//    when it runs out.
+import { ApiError, apiBase, apiRequest, currentDeviceId } from "./api";
+import { secureGet, secureRemove, secureSet } from "./secure-store";
+
+export type BizRole = "Owner" | "Manager" | "Accountant" | "Cashier";
+export type BizProducts = "account" | "agent" | "both";
+
+export interface BizSeat {
+  businessId: string;
+  name: string;
+  role: BizRole;
+}
+
+export interface BizApplication {
+  id: string;
+  status: "DRAFT" | "PENDING_KYB" | "ACTIVE" | "REJECTED" | "SUSPENDED" | "AWAITING_OWNER" | string;
+  products: BizProducts | null;
+  name: string | null;
+  regType: "RC" | "BN" | null;
+  regNumber: string | null;
+  tin: string | null;
+  address: string | null;
+  incorporatedOn: string | null;
+  hasDoc: boolean;
+  note: string | null;
+  missing: string[];
+}
+
+export interface BizHome {
+  seats: BizSeat[];
+  trusted: boolean;
+  notice: string | null;
+  canApply: boolean;
+  personalVerified: boolean;
+  application: BizApplication | null;
+}
+
+export interface OpenBusiness {
+  token: string;
+  expiresAt: number;
+  business: { id: string; name: string };
+  role: BizRole;
+}
+
+const OPEN_KEY = "nella.business.v1";
+const JSON_POST = (body: unknown): RequestInit => ({
+  method: "POST",
+  body: JSON.stringify(body ?? {}),
+});
+
+export async function businessHome(): Promise<BizHome> {
+  return apiRequest<BizHome>("/api/mobile/v1/business");
+}
+
+export async function sendBusinessCode(): Promise<void> {
+  await apiRequest("/api/mobile/v1/business/code", JSON_POST({}));
+}
+
+export async function verifyBusinessCode(code: string): Promise<void> {
+  await apiRequest("/api/mobile/v1/business/verify", JSON_POST({ code }));
+}
+
+// --------------------------------------------------------- open business --
+
+let opened: OpenBusiness | null = null;
+
+function isOpen(v: unknown): v is OpenBusiness {
+  const o = v as OpenBusiness | null;
+  return !!o && typeof o.token === "string" && typeof o.expiresAt === "number" && !!o.business?.id;
+}
+
+/** The business open on this phone, if its session has not run out. */
+export async function openedBusiness(): Promise<OpenBusiness | null> {
+  if (!opened) {
+    try {
+      const raw = await secureGet(OPEN_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : null;
+      opened = isOpen(parsed) ? parsed : null;
+    } catch {
+      opened = null;
+    }
+  }
+  return opened;
+}
+
+export async function openBusiness(businessId: string): Promise<OpenBusiness> {
+  const r = await apiRequest<OpenBusiness & { ok: true }>(
+    "/api/mobile/v1/business/open",
+    JSON_POST({ businessId }),
+  );
+  opened = { token: r.token, expiresAt: r.expiresAt, business: r.business, role: r.role };
+  await secureSet(OPEN_KEY, JSON.stringify(opened));
+  return opened;
+}
+
+/** Close the business on this phone (back to personal); the server session ends when it runs out. */
+export async function closeBusiness(): Promise<void> {
+  opened = null;
+  await secureRemove(OPEN_KEY);
+}
+
+/** App sign-out: forget the business and this device's WhatsApp proof, on the server too. */
+export async function forgetBusiness(): Promise<void> {
+  try {
+    await apiRequest("/api/mobile/v1/business/forget", JSON_POST({}));
+  } catch {
+    /* signed out already, or offline: the server forgets it when the app session ends */
+  }
+  await closeBusiness();
+}
+
+/** The dashboard said the business session is gone. */
+export class BusinessSignedOut extends Error {}
+
+/**
+ * One dashboard function, as the web dashboard calls it. A run-out session is
+ * opened again once (the device already proved its number); a refusal comes
+ * back as an ApiError with the dashboard's own words.
+ */
+export async function bizCall<T>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
+  let current = await openedBusiness();
+  if (!current) throw new BusinessSignedOut("Open your business first.");
+  if (current.expiresAt - Date.now() < 60_000) current = await openBusiness(current.business.id);
+  const attempt = async (token: string) => {
+    let res: Response;
+    try {
+      res = await fetch(`${apiBase()}/api/merchant/call`, {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        credentials: "omit",
+        body: JSON.stringify({ fn, args }),
+      });
+    } catch {
+      throw new ApiError(0, "offline", "You’re offline. Check your connection and try again.");
+    }
+    const body = (await res.json().catch(() => ({}))) as { data?: T; error?: string };
+    return { res, body };
+  };
+  let { res, body } = await attempt(current.token);
+  if (res.status === 401) {
+    try {
+      current = await openBusiness(current.business.id);
+    } catch (e) {
+      await closeBusiness();
+      if (e instanceof ApiError && e.status !== 0) throw new BusinessSignedOut(e.message);
+      throw e;
+    }
+    ({ res, body } = await attempt(current.token));
+    if (res.status === 401) {
+      await closeBusiness();
+      throw new BusinessSignedOut("Please open your business again.");
+    }
+  }
+  if (!res.ok)
+    throw new ApiError(
+      res.status,
+      `http_${res.status}`,
+      body.error || "Something went wrong. Please try again.",
+    );
+  return body.data as T;
+}
+
+// ------------------------------------------------------------ application --
+
+export type BizApplicationInput = Partial<
+  Record<
+    "products" | "name" | "regType" | "regNumber" | "tin" | "address" | "incorporatedOn",
+    string
+  >
+>;
+
+export async function saveApplication(input: BizApplicationInput): Promise<BizApplication> {
+  const r = await apiRequest<{ application: BizApplication }>(
+    "/api/mobile/v1/business/application",
+    JSON_POST(input),
+  );
+  return r.application;
+}
+
+/** The CAC certificate: a photo (JPG or PNG) or a PDF, under 5 MB. */
+export async function uploadCertificate(file: Blob, name: string): Promise<BizApplication> {
+  const r = await apiRequest<{ application: BizApplication }>(
+    `/api/mobile/v1/business/application-document?name=${encodeURIComponent(name.slice(0, 100))}`,
+    {
+      method: "POST",
+      body: file,
+      headers: { "content-type": file.type || "application/octet-stream" },
+      timeoutMs: 60_000,
+    },
+  );
+  return r.application;
+}
+
+export async function submitApplication(): Promise<BizApplication> {
+  const r = await apiRequest<{ application: BizApplication }>(
+    "/api/mobile/v1/business/application-submit",
+    JSON_POST({}),
+  );
+  return r.application;
+}
+
+export async function cancelApplication(): Promise<void> {
+  await apiRequest("/api/mobile/v1/business/application-cancel", JSON_POST({}));
+}
+
+// ----------------------------------------------------------------- shapes --
+// The dashboard's own shapes (server src/lib/merchant-types.ts), the parts the app shows.
+
+export interface BizMe {
+  id: string;
+  name: string;
+  owner: string;
+  role?: BizRole;
+  mustChangePassword?: boolean;
+  features?: Partial<
+    Record<"shop" | "broadcasts" | "bookings" | "tickets" | "subscriptions" | "agent", boolean>
+  >;
+  products?: BizProducts;
+}
+export interface BizOrder {
+  id: string;
+  code: string;
+  customer: string;
+  phone: string;
+  items: Array<{ name: string; qty: number; priceMinor: number }>;
+  totalMinor: number;
+  status: string;
+  channel: "WHATSAPP" | "WEB" | "POS" | string;
+  createdAt: string;
+}
+export interface BizOverview {
+  revenueMinor: number;
+  profitMinor: number;
+  ordersToday: number;
+  pendingOrders: number;
+  lowStock: Array<{ id: string; name: string; stock: number; lowStockAt: number }>;
+  recent: BizOrder[];
+  productsCount: number;
+  outOfStock: number;
+  lowStockCount: number;
+}
+export interface BizProduct {
+  id: string;
+  name: string;
+  priceMinor: number;
+  stock: number;
+  active: boolean;
+  archivedAt: string | null;
+  options: Array<{ id: string; label: string; priceMinor: number; stock: number; active: boolean }>;
+}
+export interface BizAppointment {
+  id: string;
+  code: string;
+  service: string;
+  customer: string;
+  phone: string;
+  startsAt: string;
+  durationMin: number;
+  status: "BOOKED" | "HELD" | "DONE" | "CANCELLED" | string;
+  note: string;
+  source?: string;
+}
+export interface BizConversation {
+  id: string;
+  customerPhone: string;
+  customerName: string | null;
+  lastMessageAt: string | null;
+  lastText: string | null;
+  unread: number;
+  ownerHolds: boolean;
+  windowOpen: boolean;
+  needsOwner: boolean;
+  handoffReason: string | null;
+}
+export interface BizThread extends Omit<BizConversation, "lastMessageAt" | "lastText" | "unread"> {
+  messages: Array<{
+    id: string;
+    direction: "in" | "out";
+    author: string;
+    type: string;
+    text: string | null;
+    createdAt: string;
+  }>;
+}
+export interface BizClaim {
+  id: string;
+  orderCode: string;
+  amountMinor: number;
+  status: "PENDING" | "CONFIRMED" | "REJECTED";
+  customerName: string | null;
+  createdAt: string;
+}
+
+export const biz = {
+  me: () => bizCall<BizMe>("sessionMe"),
+  overview: () => bizCall<BizOverview>("overview"),
+  orders: (status = "") => bizCall<BizOrder[]>("ordersList", { status }),
+  advanceOrder: (id: string) => bizCall<BizOrder>("ordersAdvance", { id }),
+  cancelOrder: (id: string) => bizCall<BizOrder>("ordersCancel", { id }),
+  products: () => bizCall<BizProduct[]>("productsList"),
+  posCheckout: (
+    items: Array<{ id: string; qty: number; variantId?: string }>,
+    method: string,
+    customer: { name: string; phone: string },
+  ) =>
+    bizCall<BizOrder>("posCheckout", {
+      items,
+      method,
+      customer: customer.name,
+      phone: customer.phone,
+    }),
+  appointments: (from?: string) =>
+    bizCall<BizAppointment[]>("appointmentsList", from ? { from } : {}),
+  appointmentDone: (id: string) =>
+    bizCall<{ id: string; status: string }>("appointmentDone", { id }),
+  appointmentCancel: (id: string) =>
+    bizCall<{ id: string; status: string }>("appointmentCancel", { id }),
+  inbox: (q = "") => bizCall<BizConversation[]>("agentInbox", { q }),
+  thread: (conversationId: string) => bizCall<BizThread>("agentThread", { conversationId }),
+  reply: (conversationId: string, text: string) =>
+    bizCall<{ ok: boolean }>("agentReply", { conversationId, text }),
+  takeover: (conversationId: string) =>
+    bizCall<{ ok: boolean }>("agentTakeover", { conversationId }),
+  handBack: (conversationId: string) =>
+    bizCall<{ ok: boolean }>("agentHandBack", { conversationId }),
+  claims: () => bizCall<BizClaim[]>("agentClaims"),
+  claimDecide: (id: string, received: boolean) =>
+    bizCall<{ status: string }>("agentClaimDecide", { id, received, note: "" }),
+};
+
+/** ₦ from kobo, no decimals when whole. */
+export function naira(minor: number): string {
+  const v = (Number(minor) || 0) / 100;
+  return `₦${v.toLocaleString("en-NG", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+}
+
+/** Make sure the device id is loaded before the first business call. */
+export async function businessReady(): Promise<void> {
+  await currentDeviceId();
+}
