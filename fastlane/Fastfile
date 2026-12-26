@@ -270,7 +270,8 @@ platform :android do
 
   desc "Upload the signed bundle and the listing to a Play track"
   lane :release do
-    aab = "android/app/build/outputs/bundle/release/app-release.aab"
+    # Lane code runs from fastlane/, so resolve from the repo root.
+    aab = File.expand_path("../android/app/build/outputs/bundle/release/app-release.aab", __dir__)
     UI.user_error!("Missing #{aab} — build it before running this lane.") unless File.exist?(aab)
 
     supply(
