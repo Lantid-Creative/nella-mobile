@@ -8,18 +8,34 @@
 //                request or card for that push is the newest message;
 //   "security" — new sign-in / PIN changed: Settings → Security, where the
 //                signed-in devices list can sign a stranger out.
+//   "business" — Nella for Business (nella src/lib/business-push.ts): a new
+//                order, money in, a booking, a customer waiting, a payment
+//                waiting for the owner's PIN. Opens /business on `tab`.
 // Anything else (an old server, a junk payload) falls back to the chat.
 
 /** What a tap on a notification opens. */
-export type PushOpenTarget = "chat" | "security";
+export type PushOpenTarget = "chat" | "security" | "business";
 
 export function pushOpenTarget(
   data: { open?: unknown; kind?: unknown } | null | undefined,
 ): PushOpenTarget {
   if (!data) return "chat";
   if (data.open === "security" || data.kind === "security") return "security";
+  if (data.open === "business") return "business";
   return "chat";
 }
+
+/** The business tabs a push may ask for; anything else opens Today. */
+const BUSINESS_TABS = ["today", "orders", "sell", "money", "bookings", "chats"] as const;
+export type BusinessPushTab = (typeof BUSINESS_TABS)[number];
+
+export function businessPushTab(data: Record<string, unknown> | null | undefined): BusinessPushTab {
+  const t = data?.["tab"];
+  return (BUSINESS_TABS as readonly unknown[]).includes(t) ? (t as BusinessPushTab) : "today";
+}
+
+/** Where a business push asks the business side to open (read once by the workspace). */
+export const BUSINESS_TAB_KEY = "nella.business.tab";
 
 /**
  * Android notification channels. Ids must match the server

@@ -40,8 +40,11 @@ import { isNativeShell, onAppStateChange } from "./native";
 import { askPushPrePrompt } from "./push-prompt";
 import { showNotificationBanner } from "./notification-banner";
 import {
+  BUSINESS_TAB_KEY,
   PUSH_CHANNELS as CHANNEL_LIST,
+  businessPushTab,
   calmMoment,
+  pushOpenTarget,
   parsePromptRecord,
   shouldPrePrompt,
 } from "./notification-route";
@@ -183,6 +186,17 @@ async function clearDelivered(): Promise<void> {
 }
 
 function openFromNotification(detail: PushOpenDetail) {
+  // A business push opens the business side on its tab (the business route
+  // still asks for the app lock and the business sign-in as usual).
+  if (pushOpenTarget(detail) === "business") {
+    try {
+      sessionStorage.setItem(BUSINESS_TAB_KEY, businessPushTab(detail));
+    } catch {
+      /* no storage: the business side opens on Today */
+    }
+    navigateTo("/business");
+    return;
+  }
   // Held until the chat takes it, in case the tap cold-started the app and
   // nothing is listening yet. The chat opens Settings → Security for a
   // security alert, after the app lock.

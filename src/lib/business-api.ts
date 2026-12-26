@@ -305,6 +305,104 @@ export interface BizClaim {
   createdAt: string;
 }
 
+export interface BizWallet {
+  accountNo: string | null;
+  bank: string;
+  bankStatus: string;
+  balanceMinor: number;
+  entries: Array<{
+    ref: string | null;
+    direction: "CREDIT" | "DEBIT" | string;
+    amountMinor: number;
+    memo: string | null;
+    createdAt: string;
+  }>;
+}
+export interface BizWithdrawal {
+  reference: string;
+  toName: string;
+  feeMinor: number;
+  message: string;
+}
+export interface BizInvoice {
+  id: string;
+  number: string;
+  customer: string;
+  phone: string;
+  totalMinor: number;
+  status: string;
+}
+export interface BizTicketCheck {
+  ok: boolean;
+  reason?: string;
+  code: string;
+  holder?: string;
+  event?: string;
+}
+export interface BizAgentSettings {
+  enabled: boolean;
+  pausedAt: string | null;
+  hours: Record<string, unknown>;
+  holidays: string[];
+  outsideHours: "silent" | "away_message";
+  awayMessage: string;
+  takeoverMinutes: number;
+}
+export interface BizAgentStatus {
+  products: BizProducts;
+  needsOwner: number;
+  claimsPending: number;
+  settings: BizAgentSettings;
+  channel: null | { displayPhone: string; status: string };
+}
+/** A payment waiting for the owner's PIN (withdrawal, bulk payout, refund, plan). */
+export interface BizApproval {
+  reference: string;
+  business: string;
+  amountMinor: number;
+  feeMinor: number;
+  toName: string;
+  toBank: string;
+  toAccountLast4: string;
+  bulk: boolean;
+  note: string;
+  startedBy: string;
+}
+export interface BizApprovalResult {
+  ok: boolean;
+  code?: string;
+  message: string;
+  retryable?: boolean;
+}
+
+/** Payments waiting for this owner's PIN. Uses the personal session (approvals belong to the owner's number). */
+export async function businessApprovals(): Promise<BizApproval[]> {
+  const r = await apiRequest<{ approvals: BizApproval[] }>(
+    "/api/mobile/v1/business/approvals",
+    JSON_POST({}),
+  );
+  return r.approvals || [];
+}
+
+/**
+ * Approve one with the owner's PIN: the same approval as the WhatsApp PIN
+ * screen (the server checks the PIN, its lockouts and the limits). The PIN
+ * goes only here and is never kept.
+ */
+export async function approveBusinessPayment(
+  reference: string,
+  pin: string,
+): Promise<BizApprovalResult> {
+  return apiRequest<BizApprovalResult>(
+    "/api/mobile/v1/business/approve",
+    JSON_POST({ reference, pin }),
+  );
+}
+
+export async function declineBusinessPayment(reference: string): Promise<BizApprovalResult> {
+  return apiRequest<BizApprovalResult>("/api/mobile/v1/business/decline", JSON_POST({ reference }));
+}
+
 export const biz = {
   me: () => bizCall<BizMe>("sessionMe"),
   overview: () => bizCall<BizOverview>("overview"),
@@ -340,6 +438,50 @@ export const biz = {
   claims: () => bizCall<BizClaim[]>("agentClaims"),
   claimDecide: (id: string, received: boolean) =>
     bizCall<{ status: string }>("agentClaimDecide", { id, received, note: "" }),
+  // Money (Owner, Manager, Accountant).
+  wallet: () => bizCall<BizWallet>("walletGet"),
+  withdraw: (amountMinor: number, toAccount: string, toBank: string) =>
+    bizCall<BizWithdrawal>("withdrawRequest", { amountMinor, toAccount, toBank }),
+  // Ask a customer to pay: a one-line invoice, sent on WhatsApp with the account to pay into.
+  requestPayment: async (customer: string, phone: string, item: string, amountMinor: number) => {
+    const inv = await bizCall<BizInvoice>("invoicesCreate", {
+      customer,
+      phone,
+      items: [{ name: item, qty: 1, priceMinor: amountMinor }],
+      dueInDays: 7,
+    });
+    await bizCall<{ status: string }>("invoicesSend", { id: inv.id });
+    return inv;
+  },
+  // Products (editing: Owner and Manager; a cashier counts stock).
+  saveProduct: (p: {
+    id?: string;
+    name?: string;
+    priceMinor?: number;
+    stock?: number;
+    active?: boolean;
+  }) => bizCall<BizProduct>("productsSave", p),
+  setStock: (id: string, stock: number, variantId?: string) =>
+    bizCall<{ product: BizProduct }>(
+      "productsSetStock",
+      variantId ? { id, stock, variantId } : { id, stock },
+    ),
+  changeStock: (id: string, delta: number, variantId?: string) =>
+    bizCall<{ product: BizProduct }>(
+      "productsStock",
+      variantId ? { id, delta, variantId } : { id, delta },
+    ),
+  toggleProduct: (id: string) => bizCall<BizProduct>("productsToggle", { id }),
+  productPhoto: (id: string, dataUrl: string) =>
+    bizCall<{ id: string; hasImage: boolean }>("productsImage", { id, data: dataUrl }),
+  // Bookings and tickets.
+  appointmentMove: (id: string, startsAt: string) =>
+    bizCall<{ id: string; startsAt: string }>("appointmentMove", { id, startsAt }),
+  ticketCheck: (code: string) => bizCall<BizTicketCheck>("ticketsVerify", { code }),
+  // The sales agent: pause and away (Owner).
+  agentStatus: () => bizCall<BizAgentStatus>("agentStatus"),
+  agentSettingsSave: (s: Omit<BizAgentSettings, "pausedAt"> & { paused: boolean }) =>
+    bizCall<BizAgentSettings>("agentSettingsSave", s),
 };
 
 /** ₦ from kobo, no decimals when whole. */

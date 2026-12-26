@@ -3,11 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CalendarDays,
   ExternalLink,
+  HandCoins,
   LayoutDashboard,
   MessageSquare,
   Repeat,
   ShoppingBag,
   ShoppingCart,
+  Wallet,
 } from "lucide-react";
 import {
   biz,
@@ -19,6 +21,7 @@ import {
   type OpenBusiness,
 } from "@/lib/business-api";
 import { openExternal } from "@/lib/open-external";
+import { BUSINESS_TAB_KEY } from "@/lib/notification-route";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -33,8 +36,21 @@ import {
 } from "./business-ui";
 import { OrdersTab, SellTab } from "./business-sales";
 import { BookingsTab, ChatsTab } from "./business-agent";
+import { Approvals, MoneyTab, RequestPaymentSheet } from "./business-money";
+import { ProductsPanel } from "./business-products";
 
-export type BizTab = "today" | "orders" | "sell" | "bookings" | "chats";
+export type BizTab = "today" | "orders" | "sell" | "money" | "bookings" | "chats";
+
+/** The tab a business notification asked for, read once (push.ts writes it). */
+function pushedTab(): BizTab | null {
+  try {
+    const t = sessionStorage.getItem(BUSINESS_TAB_KEY);
+    sessionStorage.removeItem(BUSINESS_TAB_KEY);
+    return t ? (t as BizTab) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Which tabs a role sees (the server still checks every call: merchant-roles.ts). */
 export function tabsFor(
@@ -44,6 +60,8 @@ export function tabsFor(
 ): BizTab[] {
   const tabs: BizTab[] = ["today", "orders"];
   if (role !== "Accountant") tabs.push("sell");
+  // The business bank account: not for a sales-agent-only business, not for a cashier.
+  if (products !== "agent" && role !== "Cashier") tabs.push("money");
   if (features.bookings || features.agent) tabs.push("bookings");
   if (features.agent && products !== "account" && (role === "Owner" || role === "Manager"))
     tabs.push("chats");
@@ -54,6 +72,7 @@ const TAB_LABEL: Record<BizTab, { label: string; icon: typeof LayoutDashboard }>
   today: { label: "Today", icon: LayoutDashboard },
   orders: { label: "Orders", icon: ShoppingBag },
   sell: { label: "Sell", icon: ShoppingCart },
+  money: { label: "Money", icon: Wallet },
   bookings: { label: "Bookings", icon: CalendarDays },
   chats: { label: "Chats", icon: MessageSquare },
 };
@@ -72,7 +91,7 @@ export function BusinessWorkspace({
   onSignedOut: () => void;
 }) {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<BizTab>("today");
+  const [tab, setTab] = useState<BizTab>(() => pushedTab() ?? "today");
   const [menu, setMenu] = useState(false);
   const me = useQuery({ queryKey: ["biz", open.business.id, "me"], queryFn: biz.me, retry: false });
 
@@ -113,7 +132,7 @@ export function BusinessWorkspace({
             aria-current={tab === t ? "page" : undefined}
             onClick={() => setTab(t)}
             className={cn(
-              "flex min-h-16 flex-col items-center justify-center gap-1 text-xs font-medium",
+              "flex min-h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium",
               tab === t ? "text-primary" : "text-muted-foreground",
             )}
           >
@@ -162,11 +181,25 @@ export function BusinessWorkspace({
       {me.error && !signedOut ? <BizError text={errorWords(me.error)} /> : null}
       {me.data && !me.data.mustChangePassword ? (
         <>
-          {tab === "today" ? <TodayTab businessId={open.business.id} onOpen={setTab} /> : null}
+          {tab === "today" ? (
+            <TodayTab
+              businessId={open.business.id}
+              onOpen={setTab}
+              role={role}
+              canRequest={me.data.products !== "agent"}
+            />
+          ) : null}
           {tab === "orders" ? <OrdersTab businessId={open.business.id} role={role} /> : null}
-          {tab === "sell" ? <SellTab businessId={open.business.id} /> : null}
-          {tab === "bookings" ? <BookingsTab businessId={open.business.id} /> : null}
-          {tab === "chats" ? <ChatsTab businessId={open.business.id} /> : null}
+          {tab === "sell" ? <SellOrProducts businessId={open.business.id} role={role} /> : null}
+          {tab === "money" ? <MoneyTab businessId={open.business.id} role={role} /> : null}
+          {tab === "bookings" ? (
+            <BookingsTab
+              businessId={open.business.id}
+              role={role}
+              tickets={!!(me.data.features?.tickets || me.data.features?.agent)}
+            />
+          ) : null}
+          {tab === "chats" ? <ChatsTab businessId={open.business.id} role={role} /> : null}
         </>
       ) : null}
 
@@ -201,7 +234,53 @@ export function BusinessWorkspace({
   );
 }
 
-function TodayTab({ businessId, onOpen }: { businessId: string; onOpen: (t: BizTab) => void }) {
+/** Sell at the counter, or look after the products (price, stock, photo, new ones). */
+function SellOrProducts({ businessId, role }: { businessId: string; role: BizRole }) {
+  const [view, setView] = useState<"sell" | "products">("sell");
+  return (
+    <div className="space-y-4">
+      <div
+        role="tablist"
+        aria-label="Sell or products"
+        className="grid grid-cols-2 rounded-xl bg-muted p-1"
+      >
+        {(["sell", "products"] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            role="tab"
+            aria-selected={view === v}
+            onClick={() => setView(v)}
+            className={cn(
+              "h-10 rounded-lg text-sm font-semibold",
+              view === v ? "bg-background shadow-sm" : "text-muted-foreground",
+            )}
+          >
+            {v === "sell" ? "Sell" : "Products"}
+          </button>
+        ))}
+      </div>
+      {view === "sell" ? (
+        <SellTab businessId={businessId} />
+      ) : (
+        <ProductsPanel businessId={businessId} role={role} />
+      )}
+    </div>
+  );
+}
+
+function TodayTab({
+  businessId,
+  onOpen,
+  role,
+  canRequest,
+}: {
+  businessId: string;
+  onOpen: (t: BizTab) => void;
+  role: BizRole;
+  canRequest: boolean;
+}) {
+  const [requesting, setRequesting] = useState(false);
   const q = useQuery({
     queryKey: ["biz", businessId, "overview"],
     queryFn: biz.overview,
@@ -224,6 +303,14 @@ function TodayTab({ businessId, onOpen }: { businessId: string; onOpen: (t: BizT
   const pendingClaims = (claims.data || []).filter((c) => c.status === "PENDING");
   return (
     <div className="space-y-4">
+      {role === "Owner" ? <Approvals businessId={businessId} /> : null}
+      {canRequest ? (
+        <BizButton variant="outline" onClick={() => setRequesting(true)}>
+          <HandCoins />
+          Request payment
+        </BizButton>
+      ) : null}
+      <RequestPaymentSheet open={requesting} onClose={() => setRequesting(false)} />
       <div className="grid grid-cols-2 gap-3">
         <Stat label="Sales today" value={naira(o.revenueMinor)} />
         <Stat label="Orders today" value={String(o.ordersToday)} />
