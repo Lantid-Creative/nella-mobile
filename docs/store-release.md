@@ -283,6 +283,12 @@ gh workflow run store.yml -f platform=both -f mode=release
 gh workflow run store.yml -f platform=ios     -f mode=release
 gh workflow run store.yml -f platform=android -f mode=release
 
+# iPhone: send the newest uploaded build for review without building again.
+gh workflow run store.yml -f platform=ios -f mode=submit
+# Apple will not swap the build on a version already waiting for review. This
+# withdraws that submission first ("Remove from Review") — it restarts the queue.
+gh workflow run store.yml -f platform=ios -f mode=submit -f replace_in_review=true
+
 # Push only the listing text and screenshots — no build, no new version.
 gh workflow run store.yml -f platform=both -f mode=listing
 

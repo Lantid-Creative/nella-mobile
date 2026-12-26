@@ -11,6 +11,8 @@ name: Store release
 #   gh workflow run store.yml -f platform=both -f mode=build    # compile only
 #   gh workflow run store.yml -f platform=both -f mode=listing  # text + images
 #   gh workflow run store.yml -f platform=both -f mode=release  # build + submit
+#   gh workflow run store.yml -f platform=ios -f mode=submit    # resubmit the newest uploaded iOS build
+#     add -f replace_in_review=true to withdraw a version already waiting for review first
 #
 # See docs/store-release.md.
 
@@ -23,9 +25,9 @@ on:
         options: [both, ios, android]
         default: both
       mode:
-        description: "build compiles only; testflight uploads a signed build to TestFlight (iOS); listing pushes text and screenshots; release also uploads and submits"
+        description: "build compiles only; testflight uploads a signed build to TestFlight (iOS); listing pushes text and screenshots; release also uploads and submits; submit (iOS) sends the newest uploaded build for review without building"
         type: choice
-        options: [release, testflight, listing, build]
+        options: [release, testflight, listing, build, submit]
         default: release
       play_track:
         description: "Android only: internal uploads a draft for testers; production sends the release to Google for review and rolls it out when approved"
@@ -36,6 +38,10 @@ on:
         description: "Optional Android versionCode override. Normally leave empty: android/version.properties is the source and must already be above Play's last upload."
         type: string
         required: false
+      replace_in_review:
+        description: "iOS only: withdraw a version already waiting for review and submit the newest build instead (goes to the back of Apple's queue)"
+        type: boolean
+        default: false
   push:
     tags:
       - "ios-v*"
@@ -57,7 +63,7 @@ jobs:
     name: App Store
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v')) ||
-      (github.event_name == 'workflow_dispatch' && (inputs.platform == 'both' || inputs.platform == 'ios'))
+      (github.event_name == 'workflow_dispatch' && inputs.mode != 'submit' && (inputs.platform == 'both' || inputs.platform == 'ios'))
     runs-on: macos-latest
     # A build and upload takes ~5 minutes; macOS minutes cost ~10x Linux, so a
     # stuck run must not sit here (review submission waits in ios-submit).
@@ -145,9 +151,12 @@ jobs:
   ios-submit:
     name: App Store review
     needs: ios
+    # submit mode skips the build job, so this job may run after a skipped one,
+    # never after a failed or cancelled build.
     if: >-
+      !failure() && !cancelled() && (
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.mode == 'release' && (inputs.platform == 'both' || inputs.platform == 'ios'))
+      (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release' || inputs.mode == 'submit') && (inputs.platform == 'both' || inputs.platform == 'ios')))
     # Waits for Apple to process the upload, then submits it. Linux on purpose.
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -164,12 +173,13 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_KEY_CONTENT }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          REPLACE_IN_REVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.replace_in_review }}
 
   android:
     name: Google Play
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/android-v')) ||
-      (github.event_name == 'workflow_dispatch' && (inputs.platform == 'both' || inputs.platform == 'android'))
+      (github.event_name == 'workflow_dispatch' && inputs.mode != 'submit' && (inputs.platform == 'both' || inputs.platform == 'android'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
