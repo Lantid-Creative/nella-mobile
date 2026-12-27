@@ -70,8 +70,8 @@ export type ChatMsg = {
   refetch?: string | undefined;
   /** A customer message Nella never got: tap to send again. This session only. */
   failed?: boolean | undefined;
-  /** Where a Nella message came from: a reply, or the inbox (alerts, support). */
-  source?: "inbox" | undefined;
+  /** Where a message came from: a reply, the inbox (alerts, support), or WhatsApp. */
+  source?: "inbox" | "whatsapp" | undefined;
   at: number;
 };
 
@@ -169,7 +169,7 @@ const messageSchema = z.object({
     .optional(),
   reactions: z.array(z.string().max(8)).max(5).optional(),
   refetch: z.string().max(200).optional(),
-  source: z.literal("inbox").optional(),
+  source: z.enum(["inbox", "whatsapp"]).optional(),
 });
 
 /** Normalise Nigerian numbers to 10 digits after +234 (e.g. 8012345678). */

@@ -3,6 +3,7 @@
 // blocked, kept only in this component's state), and every card action.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { StatementDownload } from "@/components/statement-download";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -747,6 +748,9 @@ export function VirtualCardCard({
       {showTxns && (
         <div className="mt-3 border-t border-border pt-3">
           <TxnSearch initial={null} />
+          <div className="mt-3">
+            <StatementDownload kind="card" />
+          </div>
         </div>
       )}
 

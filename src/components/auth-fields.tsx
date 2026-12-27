@@ -10,6 +10,22 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { formatPhone } from "@/lib/mobile-ux";
 import { cn } from "@/lib/utils";
 
+/**
+ * One look for every sign-in and sign-up field (owner, 27 Dec 2026: "i don't
+ * like how the fields are looking"): a soft filled box that turns white with a
+ * clear blue edge while you type in it, the same height and corners
+ * everywhere, a red edge when something is wrong.
+ */
+export const FIELD_SHELL =
+  "rounded-[18px] border-[1.5px] border-transparent bg-muted/70 transition-[background-color,border-color,box-shadow] duration-150 dark:bg-white/[0.07]";
+export const FIELD_FOCUS = "bg-card border-primary ring-4 ring-primary/15 dark:bg-white/[0.04]";
+export const FIELD_INVALID = "border-destructive/70 bg-destructive/5";
+/** A plain text input in the same style. */
+export const AUTH_INPUT = cn(
+  FIELD_SHELL,
+  "h-[58px] w-full min-w-0 px-4 text-[17px] font-semibold text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground/60 focus:border-primary focus:bg-card focus:ring-4 focus:ring-primary/15 dark:focus:bg-white/[0.04]",
+);
+
 export function PhoneField({
   value,
   onChange,
@@ -26,11 +42,12 @@ export function PhoneField({
   return (
     <div
       className={cn(
-        "flex h-14 w-full items-center rounded-2xl border bg-card transition-shadow focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/10",
-        invalid ? "border-destructive/60" : "border-input",
+        FIELD_SHELL,
+        "flex h-[58px] w-full items-center gap-1 pl-2 focus-within:border-primary focus-within:bg-card focus-within:ring-4 focus-within:ring-primary/15 dark:focus-within:bg-white/[0.04]",
+        invalid && FIELD_INVALID,
       )}
     >
-      <span className="flex h-full shrink-0 items-center gap-1.5 border-r border-border pl-4 pr-3 text-base font-semibold">
+      <span className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-background/90 px-2.5 text-[15px] font-semibold shadow-[0_1px_2px_rgb(0_0_0/6%)] dark:bg-white/[0.08]">
         <NigeriaFlag />
         +234
       </span>
@@ -38,7 +55,7 @@ export function PhoneField({
         aria-label="Phone number"
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
-        className="h-full min-w-0 flex-1 bg-transparent px-3 text-lg font-semibold tracking-wide tabular-nums text-foreground outline-none placeholder:font-medium placeholder:text-muted-foreground/70"
+        className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-[18px] font-semibold tracking-[0.04em] tabular-nums text-foreground outline-none placeholder:font-normal placeholder:tracking-normal placeholder:text-muted-foreground/55"
         inputMode="tel"
         enterKeyHint="next"
         autoComplete="tel-national"
@@ -114,12 +131,7 @@ export function DigitBoxes({
         onBlur={() => setFocused(false)}
         onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, length))}
       />
-      <div
-        className={cn(
-          "grid gap-2.5",
-          length === 4 ? "mx-auto max-w-72 grid-cols-4" : "grid-cols-6",
-        )}
-      >
+      <div className={cn("grid w-full", length === 4 ? "grid-cols-4 gap-3" : "grid-cols-6 gap-2")}>
         {boxes.map((digit, i) => {
           const active = focused && !disabled && i === Math.min(value.length, length - 1);
           return (
@@ -127,20 +139,22 @@ export function DigitBoxes({
               key={i}
               aria-hidden="true"
               className={cn(
-                "flex aspect-square max-h-16 items-center justify-center rounded-2xl border-2 bg-card text-2xl font-extrabold tabular-nums transition-all duration-150",
+                FIELD_SHELL,
+                "flex items-center justify-center text-[26px] font-extrabold tabular-nums",
+                length === 4 ? "h-16" : "h-14",
                 invalid
-                  ? "border-destructive/50"
+                  ? FIELD_INVALID
                   : active
-                    ? "border-primary ring-4 ring-primary/10"
+                    ? FIELD_FOCUS
                     : digit
-                      ? "border-primary/40"
-                      : "border-input",
+                      ? "border-primary/25 bg-card dark:bg-white/[0.04]"
+                      : "",
                 disabled && "opacity-60",
               )}
             >
               {digit ? (
                 secret ? (
-                  <span className="h-3.5 w-3.5 rounded-full bg-foreground" />
+                  <span className="h-3 w-3 rounded-full bg-foreground" />
                 ) : (
                   digit
                 )
@@ -172,8 +186,10 @@ export function DobFields({ value, onChange }: { value: string; onChange: (iso: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day, month, year]);
 
-  const box =
-    "h-16 w-full min-w-0 rounded-2xl border-2 border-input bg-card text-center text-2xl font-extrabold tabular-nums text-foreground outline-none transition-shadow placeholder:text-lg placeholder:font-semibold placeholder:text-muted-foreground/60 focus:border-primary focus:ring-4 focus:ring-primary/10";
+  const box = cn(
+    AUTH_INPUT,
+    "text-center text-[22px] font-extrabold tabular-nums placeholder:text-base",
+  );
   const part = (label: string, children: React.ReactNode) => (
     <label className="block min-w-0">
       <span className="mb-1.5 block text-center text-xs font-semibold uppercase tracking-wide text-muted-foreground">

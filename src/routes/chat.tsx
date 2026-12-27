@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   ArrowDown,
@@ -47,7 +47,6 @@ import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
 import { greeting, paymentSteps } from "@/lib/chat-ux";
 import { quoteText } from "@/components/message-gestures";
-import { NellaCamera } from "@/components/nella-camera";
 import { hasNativeCamera, takeNativePhoto } from "@/lib/native-camera";
 import { draftFromPreview } from "@/lib/preview-workspace";
 import { PaymentApproval, type BiometricOutcome } from "@/components/payment-approval";
@@ -86,7 +85,8 @@ import {
   isYes,
   mergeBankChoices,
 } from "@/lib/chat-intents";
-import { logout } from "@/lib/logout";
+import { bestEffort, logout } from "@/lib/logout";
+import { clearWhatsAppCursor, pollWhatsApp, type WhatsAppItem } from "@/lib/whatsapp-sync";
 import { APP_RESUME_EVENT } from "@/lib/native";
 import { FEATURES } from "@/lib/features";
 import { pickBillItem, planChoiceLabel } from "@/lib/bill-items";
@@ -249,6 +249,7 @@ function ChatPage() {
     depth: panelDepth,
     menu,
     setMenu,
+    leave: leaveSheets,
   } = useServiceNavigation();
   const [payment, setPayment] = useState<PaymentConversation | null>(null);
   const paymentRef = useRef(payment);
@@ -297,9 +298,7 @@ function ChatPage() {
   const setPanel = (next: AppPanel | null) => {
     // Nella for Business is its own screen (26 Dec 2026).
     if (next === "business") {
-      setMenu(false);
-      changePanel(null);
-      void navigate({ to: "/business" });
+      leaveSheets(() => void navigate({ to: "/business" }));
       return;
     }
     if (next && (next in SERVICE_LABELS || next === "services")) {
@@ -317,7 +316,7 @@ function ChatPage() {
   const followsBottom = useRef(true);
   const [confirmClear, setConfirmClear] = useState(false);
   const [notice, setNotice] = useState("");
-  const [cameraOpen, setCameraOpen] = useState(false);
+  const [, setCameraOpen] = useState(false);
   const [pendingPhoto, setPendingPhoto] = useState<{ file: File; url: string } | null>(null);
   const [snapBusy, setSnapBusy] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -425,6 +424,16 @@ function ChatPage() {
     void biometricSupport().then(setBio);
   }, [phone, navigate]);
 
+  // Nella for Business opens at once from the menu: its code loads while idle.
+  const router = useRouter();
+  useEffect(() => {
+    const t = setTimeout(
+      () => void router.preloadRoute({ to: "/business" }).catch(() => undefined),
+      2500,
+    );
+    return () => clearTimeout(t);
+  }, [router]);
+
   // The inbox: credit alerts, payout results, support replies, reminders and
   // insights arrive as Nella messages with cards — on open, on resume, on a
   // push and every 60 s while Nella is on screen.
@@ -450,9 +459,32 @@ function ChatPage() {
     if (chips?.length) setSuggestions(chips);
     refreshBalance();
   };
+  const showWhatsApp = useRef<(items: WhatsAppItem[]) => void>(() => undefined);
+  showWhatsApp.current = (items) => {
+    const known = new Set(msgsRef.current.map((m) => m.id));
+    const fresh = items.filter((item) => !known.has(`wa-${item.id}`));
+    if (!fresh.length) return;
+    const merged = [
+      ...msgsRef.current,
+      ...fresh.map((item): ChatMsg => ({
+        id: `wa-${item.id}`,
+        role: item.from === "you" ? "user" : "nella",
+        text: item.text,
+        source: "whatsapp",
+        at: Math.min(Date.now(), Date.parse(item.at)),
+      })),
+    ].sort((a, b) => a.at - b.at);
+    commit(merged);
+  };
   const pollNow = useCallback(() => {
     if (!phone || inboxBusy.current) return;
     inboxBusy.current = true;
+    // WhatsApp → app (one way): the WhatsApp conversation joins this chat.
+    void pollWhatsApp(phone)
+      .then((items) => showWhatsApp.current(items))
+      .catch(() => {
+        /* an older server, or offline: nothing to add */
+      });
     void pollInbox(phone)
       .then((items) => showInbox.current(items))
       .catch(() => {
@@ -1544,13 +1576,17 @@ function ChatPage() {
           ? "Nella can’t use your camera. Allow it in your phone’s Settings › Apps › Nella."
           : "Nella can’t open your photos. Allow it in your phone’s Settings › Apps › Nella.",
       );
-    else if (result.kind === "failed") setNotice("Couldn’t get that photo. Try again.");
+    // The phone's own camera or picker would not answer: the standard file
+    // picker opens the same camera app and the photo library.
+    else if (result.kind === "failed")
+      (source === "camera" ? cameraInputRef : galleryInputRef).current?.click();
   };
 
+  // The camera people already use (owner, 27 Dec 2026): the phone's own camera
+  // app in the installed app, and the browser's camera picker on the web.
   const openCamera = () => {
     if (!FEATURES.photoPayments) return;
     if (hasNativeCamera()) void nativePhoto("camera");
-    else if (typeof navigator.mediaDevices?.getUserMedia === "function") setCameraOpen(true);
     else cameraInputRef.current?.click();
   };
 
@@ -1772,6 +1808,10 @@ function ChatPage() {
           section={settings}
           onSection={setSettings}
           onClose={() => setSettings(null)}
+          onBack={() => {
+            setSettings(null);
+            setMenu(true);
+          }}
           onFreeze={() => {
             setSettings(null);
             changePanel("security");
@@ -1914,9 +1954,13 @@ function ChatPage() {
             const leaving = user.phone;
             // While the session still works: stop pushes to this phone and
             // take back its biometric key.
-            void Promise.allSettled([unregisterPush(), revokeBiometric(leaving)])
+            void Promise.all([
+              bestEffort(unregisterPush),
+              bestEffort(() => revokeBiometric(leaving)),
+            ])
               .then(() => {
                 clearInboxCursor(leaving);
+                clearWhatsAppCursor(leaving);
                 return logout();
               })
               .finally(() => {
@@ -1979,13 +2023,7 @@ function ChatPage() {
                 <Button
                   variant="ghost"
                   className="h-11 text-xs text-muted-foreground"
-                  onClick={() =>
-                    window.open(
-                      "https://wa.me/2348079574994?text=" +
-                        encodeURIComponent("Hi Nella, I'd like to finish opening my account."),
-                      "_blank",
-                    )
-                  }
+                  onClick={() => send("I'd like to finish opening my account")}
                 >
                   <Shield />
                   Finish opening your account
@@ -2069,6 +2107,8 @@ function ChatPage() {
         onBack={panelBack}
         depth={panelDepth}
         user={user}
+        onAsk={(t) => leaveSheets(() => send(t))}
+        onOpenSettings={(section) => leaveSheets(() => setSettings(section))}
       />
       <div className="chat-composer mx-auto w-full max-w-2xl shrink-0 px-2 sm:px-5">
         {pendingPhoto && (
@@ -2199,16 +2239,6 @@ function ChatPage() {
               <X className="h-4 w-4" />
             </Button>
           </div>
-        )}
-        {cameraOpen && (
-          <NellaCamera
-            onCapture={(file, url) => acceptPhoto(file, url)}
-            onClose={() => setCameraOpen(false)}
-            onFallback={() => {
-              setCameraOpen(false);
-              cameraInputRef.current?.click();
-            }}
-          />
         )}
         <input
           ref={cameraInputRef}

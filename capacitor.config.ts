@@ -49,7 +49,9 @@ const config: CapacitorConfig = {
       animation: "FADE",
     },
     SplashScreen: {
-      launchShowDuration: 1500,
+      // A fallback only: the app hides it as soon as its first screen is drawn.
+      launchShowDuration: 700,
+      launchFadeOutDuration: 120,
       backgroundColor: "#080D18",
       androidScaleType: "CENTER_CROP",
       showSpinner: false,

@@ -165,7 +165,7 @@ export function ChatThread({
                 <p
                   className={`nc-time mt-1 text-[10px] text-muted-foreground ${mine ? "text-right" : "pl-9"}`}
                 >
-                  {m.source === "inbox" ? "Alert · " : ""}
+                  {m.source === "inbox" ? "Alert · " : m.source === "whatsapp" ? "WhatsApp · " : ""}
                   {time(m.at)}
                 </p>
               )

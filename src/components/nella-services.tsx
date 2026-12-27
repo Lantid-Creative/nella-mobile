@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
   ArrowLeft,
@@ -39,6 +40,11 @@ import {
 import { useBackHandler } from "@/hooks/use-back-handler";
 import { shareText } from "@/components/cards/parts";
 import { NellaMascot } from "@/components/nella-mascot";
+import { ReceiptImage } from "@/components/chat/receipt-image";
+import { StatementDownload } from "@/components/statement-download";
+import { ReferralsPanel } from "@/components/referrals-panel";
+import { ScheduledPanel, SupportPanel } from "@/components/menu-panels";
+import { ReceiptPdfButton } from "@/components/receipt-pdf-button";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { naira } from "@/lib/chat-store";
 import {
@@ -56,7 +62,6 @@ import {
 } from "@/lib/api";
 import { SERVICE_LABELS, type AppPanel, type ReceiptPreview } from "@/lib/app-provisions";
 
-const WHATSAPP = "https://wa.me/2348079574994";
 const SUPPORT_EMAIL = "support@usenella.com";
 
 const TITLES: Record<AppPanel, string> = {
@@ -74,6 +79,22 @@ const TITLES: Record<AppPanel, string> = {
   business: "Nella for business",
   referrals: "Referrals & ambassadors",
 };
+/**
+ * The menu shows what is possible; the chat does it all (owner, 27 Dec 2026:
+ * "one can just ask nella in chat without even going to menu"). Each screen
+ * carries a line to say it in chat instead, and a tap sends it.
+ */
+export const ASK_NELLA: Partial<Record<AppPanel, string[]>> = {
+  activity: ["Receipt for my last transfer", "Show my transactions this week"],
+  insights: ["Statement for last month", "Where did my money go this month?"],
+  beneficiaries: ["Show my saved recipients"],
+  scheduled: ["Show my scheduled payments"],
+  referrals: ["My referral code", "Withdraw my referral bonus"],
+  account: ["What’s my account number?", "My balance"],
+  notifications: ["Turn off insight alerts"],
+  security: ["Freeze my account"],
+  support: ["Talk to a person"],
+};
 const FIELD =
   "mt-2 h-12 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base outline-none focus:border-primary focus:ring-2 focus:ring-ring/20";
 type SupportDraft = { category: string; reference: string; details: string };
@@ -87,12 +108,18 @@ export function NellaServices({
   onBack,
   depth,
   user,
+  onAsk,
+  onOpenSettings,
 }: {
   panel: AppPanel | null;
   onChange: (panel: AppPanel | null) => void;
   onBack: () => void;
   depth: number;
   user: PublicUser;
+  /** Close the menu and say this to Nella in the chat. */
+  onAsk?: (text: string) => void;
+  /** Close the menu and open a Settings section (PIN, alerts). */
+  onOpenSettings?: (section: "security" | "notifications") => void;
 }) {
   const [support, setSupport] = useState<SupportDraft>({
     category: "Transfer issue",
@@ -164,12 +191,33 @@ export function NellaServices({
             resetKey={panel}
             variant="panel"
           >
+            {panel && onAsk && ASK_NELLA[panel] ? (
+              <div className="mb-4 rounded-2xl bg-primary/5 px-3.5 py-3">
+                <p className="text-xs font-semibold text-muted-foreground">
+                  Or just ask Nella in the chat:
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {ASK_NELLA[panel]!.map((t) => (
+                    <Button
+                      key={t}
+                      variant="plain"
+                      size="none"
+                      onClick={() => onAsk(t)}
+                      className="h-9 rounded-full border border-primary/30 bg-background px-3 text-xs font-semibold text-primary hover:bg-primary/10"
+                    >
+                      “{t}”
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             <PanelBody
               panel={panel}
               onChange={onChange}
               user={user}
               support={support}
               setSupport={setSupport}
+              onOpenSettings={onOpenSettings}
             />
           </ErrorBoundary>
         </div>
@@ -184,7 +232,9 @@ function PanelBody({
   user,
   support,
   setSupport,
+  onOpenSettings,
 }: {
+  onOpenSettings?: ((section: "security" | "notifications") => void) | undefined;
   support: SupportDraft;
   setSupport: Dispatch<SetStateAction<SupportDraft>>;
   panel: AppPanel | null;
@@ -213,7 +263,7 @@ function PanelBody({
             <p className="mt-1 text-sm text-muted-foreground">
               {user.onboardingComplete
                 ? "Your Nella account is open and ready."
-                : "Your account is still being set up. Chat with us on WhatsApp to finish it."}
+                : "Your account is still being set up. Tell Nella “finish my account” in the chat, or message the team below."}
             </p>
           </div>
         </div>
@@ -230,22 +280,16 @@ function PanelBody({
           <p className="mt-1 text-xs text-muted-foreground">
             {user.onboardingComplete
               ? "Completed — your Nella account is active."
-              : "Opening or updating an account happens with our team on WhatsApp."}
+              : "Nella asks for what is still needed (NIN, BVN, address) right in the chat."}
           </p>
         </div>
         <Info
           title="Never share your PIN or OTP"
           text="Nella will never ask for your PIN in chat or on a call. If someone does, stop and contact support."
         />
-        <Button className="h-12 w-full" asChild>
-          <a
-            href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I need help with my account.")}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Chat with support
-            <ArrowRight />
-          </a>
+        <Button className="h-12 w-full" onClick={() => onChange("support")}>
+          Message the Nella team
+          <ArrowRight />
         </Button>
       </div>
     );
@@ -266,7 +310,7 @@ function PanelBody({
         <Empty
           icon={Bell}
           title="Alerts arrive in chat"
-          text="Payment confirmations and receipts come from Nella in the chat and by WhatsApp, so there is nothing to switch on in the app."
+          text="Payment confirmations, receipts and alerts come from Nella right here in the chat, with a notification on your phone."
         />
         <div className="divide-y divide-border">
           {[
@@ -283,26 +327,19 @@ function PanelBody({
             </div>
           ))}
         </div>
-        <Info
-          title="Device push is not switched on"
-          text="This version of the app does not send push notifications. Your WhatsApp messages from Nella are the record of what happened."
-        />
+        {onOpenSettings ? (
+          <Button
+            variant="outline"
+            className="h-12 w-full"
+            onClick={() => onOpenSettings("notifications")}
+          >
+            Choose which alerts you get
+            <ArrowRight />
+          </Button>
+        ) : null}
       </div>
     );
-  if (panel === "scheduled")
-    return (
-      <div className="space-y-5">
-        <Empty
-          icon={FileText}
-          title="Automatic payments are not available"
-          text="Recurring transfers and standing orders are not part of Nella today. Nothing you prepare here is scheduled."
-        />
-        <Button variant="outline" className="h-12 w-full" onClick={() => onChange("services")}>
-          Make a one-off payment
-          <ArrowRight />
-        </Button>
-      </div>
-    );
+  if (panel === "scheduled") return <ScheduledPanel onMakePayment={() => onChange("transfer")} />;
   if (panel === "security")
     return (
       <div className="space-y-4">
@@ -312,135 +349,23 @@ function PanelBody({
         />
         <AppLockSetting user={user} />
         <div className="divide-y divide-border">
-          {["Forgot payment PIN", "Change payment PIN", "Freeze my account"].map((label) => (
-            <Action key={label} label={label} onClick={() => setSecurityStep(label)} />
-          ))}
+          {onOpenSettings ? (
+            <Action
+              label="Change or reset your PIN, biometrics"
+              onClick={() => onOpenSettings("security")}
+            />
+          ) : null}
+          <Action label="Freeze my account" onClick={() => setSecurityStep("Freeze my account")} />
         </div>
-        {securityStep === "Freeze my account" && <FreezeAccount user={user} />}
-        {securityStep && securityStep !== "Freeze my account" && (
-          <div role="status" className="border-t border-border pt-4">
-            <h3 className="font-bold">{securityStep}</h3>
-            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-              PIN changes are done with our support team after we verify it is you. Message us on
-              WhatsApp and we will take you through it.
-            </p>
-            <Button className="mt-3 h-11" asChild>
-              <a
-                href={`${WHATSAPP}?text=${encodeURIComponent(
-                  `Hi Nella, I need help with: ${securityStep.toLowerCase()}.`,
-                )}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <CircleHelp />
-                Message support
-              </a>
-            </Button>
-          </div>
+        {securityStep === "Freeze my account" && (
+          <FreezeAccount user={user} onHelp={() => onChange("support")} />
         )}
       </div>
     );
   if (panel === "support")
-    return (
-      <div className="space-y-4">
-        <Info
-          title="Never share your PIN or OTP"
-          text="Support will never ask for your PIN, your OTP or your bank password. Describe the issue and include a transaction reference when you have one."
-        />
-        <label className="block text-sm font-semibold">
-          Issue
-          <select
-            className={FIELD}
-            value={supportCategory}
-            onChange={(event) => setSupportCategory(event.target.value)}
-          >
-            {[
-              "Transfer issue",
-              "Airtime or data",
-              "Bill payment",
-              "Account opening",
-              "Security concern",
-              "Something else",
-            ].map((option) => (
-              <option key={option}>{option}</option>
-            ))}
-          </select>
-        </label>
-        <RecentPaymentPicker reference={reference} onPick={setReference} />
-        <label className="block text-sm font-semibold">
-          Transaction reference{" "}
-          <span className="font-normal text-muted-foreground">(optional)</span>
-          <input
-            maxLength={120}
-            autoCapitalize="characters"
-            autoComplete="off"
-            enterKeyHint="next"
-            className={FIELD}
-            value={reference}
-            onChange={(event) => setReference(event.target.value)}
-            placeholder="Reference from your receipt"
-          />
-        </label>
-        <label className="block text-sm font-semibold">
-          What happened?
-          <textarea
-            maxLength={1000}
-            enterKeyHint="enter"
-            className={`${FIELD} h-28 resize-none py-3`}
-            value={details}
-            onChange={(event) => setDetails(event.target.value)}
-            placeholder="Describe the problem without sensitive details"
-          />
-        </label>
-        <Button className="h-12 w-full" asChild>
-          <a
-            href={`${WHATSAPP}?text=${encodeURIComponent(
-              [
-                `Hi Nella, I need help with ${supportCategory.toLowerCase()}.`,
-                reference ? `Reference: ${reference}` : "",
-                details,
-              ]
-                .filter(Boolean)
-                .join("\n"),
-            )}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Message us on WhatsApp
-            <ArrowRight />
-          </a>
-        </Button>
-        <Button variant="outline" className="h-12 w-full" asChild>
-          <a
-            href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
-              `Nella support — ${supportCategory}`,
-            )}&body=${encodeURIComponent(
-              [reference ? `Reference: ${reference}` : "", details].filter(Boolean).join("\n"),
-            )}`}
-          >
-            Email {SUPPORT_EMAIL}
-          </a>
-        </Button>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Support replies arrive on WhatsApp, usually within a few minutes during working hours.
-        </p>
-      </div>
-    );
+    return <SupportPanel reference={reference} category={supportCategory} email={SUPPORT_EMAIL} />;
   if (panel === "insights") return <InsightsPanel onChange={onChange} />;
-  if (panel === "referrals")
-    return (
-      <div className="space-y-5">
-        <Empty
-          icon={FileText}
-          title="Referrals are invite-only"
-          text="There is no public referral code in the app yet. If you would like to refer someone, message us and the team will handle it."
-        />
-        <Button variant="outline" className="h-12 w-full" onClick={() => onChange("support")}>
-          Ask about referrals
-          <ArrowRight />
-        </Button>
-      </div>
-    );
+  if (panel === "referrals") return <ReferralsPanel />;
   return (
     <div className="space-y-4">
       <Info
@@ -461,15 +386,11 @@ function PanelBody({
           <span className="shrink-0 text-xs text-muted-foreground">Via support</span>
         </div>
       ))}
-      <Button variant="outline" className="h-12 w-full" asChild>
-        <a
-          href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I'd like to use Nella for my business.")}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          Talk to the team
+      <Button className="h-12 w-full" asChild>
+        <Link to="/business">
+          Open Nella for Business
           <ArrowRight />
-        </a>
+        </Link>
       </Button>
     </div>
   );
@@ -584,6 +505,7 @@ function ActivityPanel({ onReport }: { onReport: (reference: string) => void }) 
   const topRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<ApiReceipt | null>(null);
+  const [receiptRef, setReceiptRef] = useState("");
   const [receiptError, setReceiptError] = useState("");
   const [loadingRef, setLoadingRef] = useState("");
   // Android back from a receipt returns to the list, like the "All activity" button.
@@ -613,6 +535,7 @@ function ActivityPanel({ onReport }: { onReport: (reference: string) => void }) 
     setReceiptError("");
     try {
       setReceipt(await fetchReceipt(reference));
+      setReceiptRef(reference);
       requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: "start" }));
     } catch (e: unknown) {
       setReceiptError(errorText(e, "That receipt could not be loaded."));
@@ -643,19 +566,29 @@ function ActivityPanel({ onReport }: { onReport: (reference: string) => void }) 
           <ArrowLeft />
           All activity
         </Button>
-        <div className="rounded-xl border border-border bg-card p-4">
-          <p className="text-xs font-bold text-muted-foreground">RECEIPT</p>
-          <p className="mt-1 break-words text-sm font-semibold">{receipt.title}</p>
-          <p className="mt-1 text-2xl font-extrabold tabular-nums">{naira(receipt.amount)}</p>
-          <dl className="mt-4 space-y-2.5 text-sm">
-            {receipt.rows.map(([key, value]) => (
-              <div key={key} className="flex justify-between gap-3">
-                <dt className="shrink-0 text-muted-foreground">{key}</dt>
-                <dd className="min-w-0 break-all text-right font-semibold">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
+        {/* The same receipt picture as WhatsApp, with Share; the details
+            stand in while it loads or if the picture cannot be made. */}
+        <ReceiptImage
+          reference={receiptRef || receipt.rows.find(([key]) => key === "Reference")?.[1] || ""}
+          fallback={
+            <div className="rounded-xl border border-border bg-card p-4">
+              <p className="text-xs font-bold text-muted-foreground">RECEIPT</p>
+              <p className="mt-1 break-words text-sm font-semibold">{receipt.title}</p>
+              <p className="mt-1 text-2xl font-extrabold tabular-nums">{naira(receipt.amount)}</p>
+              <dl className="mt-4 space-y-2.5 text-sm">
+                {receipt.rows.map(([key, value]) => (
+                  <div key={key} className="flex justify-between gap-3">
+                    <dt className="shrink-0 text-muted-foreground">{key}</dt>
+                    <dd className="min-w-0 break-all text-right font-semibold">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          }
+        />
+        <ReceiptPdfButton
+          reference={receiptRef || receipt.rows.find(([key]) => key === "Reference")?.[1] || ""}
+        />
         <Button variant="outline" className="h-12 w-full" onClick={() => void reportFrom(receipt)}>
           <CircleHelp />
           Report a problem with this payment
@@ -855,11 +788,9 @@ function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => voi
         ))}
       </dl>
       {error && <p className="text-sm text-destructive">{error}</p>}
-      <Info
-        title="Printable statements"
-        text="PDF statements are arranged with support while we finish the in-app statement view."
-      />
-      <Button className="h-12 w-full" onClick={() => onChange("activity")}>
+      <StatementDownload kind="account" />
+      <StatementDownload kind="card" />
+      <Button variant="outline" className="h-12 w-full" onClick={() => onChange("activity")}>
         <ReceiptText />
         View activity &amp; receipts
       </Button>
@@ -868,7 +799,7 @@ function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => voi
 }
 
 /** The emergency stop: lost phone, SIM swap, a payment you did not make. */
-function FreezeAccount({ user }: { user: PublicUser }) {
+function FreezeAccount({ user, onHelp }: { user: PublicUser; onHelp: () => void }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(
     user.status === "FROZEN"
@@ -917,19 +848,9 @@ function FreezeAccount({ user }: { user: PublicUser }) {
           {error}
         </p>
       )}
-      <Button variant="outline" className="h-11 w-full" asChild>
-        <a
-          href={`${WHATSAPP}?text=${encodeURIComponent(
-            done
-              ? "Hi Nella, I froze my account and need help."
-              : "Hi Nella, I need help with: freeze my account.",
-          )}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <CircleHelp />
-          Message support
-        </a>
+      <Button variant="outline" className="h-11 w-full" onClick={onHelp}>
+        <CircleHelp />
+        Message support
       </Button>
     </div>
   );

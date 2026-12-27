@@ -16,6 +16,34 @@ import { clearPending } from "./payment-reconcile";
 import { unregisterPush } from "./push";
 import { rememberAccount } from "./remembered-account";
 
+/**
+ * A clean-up step that may not hold up signing out: a native plugin that never
+ * answers or a slow network used to leave the session on the phone, and the
+ * sign-in page then sent the customer straight back to the chat (owner, 27 Dec
+ * 2026: "log out is not working").
+ */
+export function bestEffort(step: () => Promise<unknown>, ms = 4_000): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    let run: Promise<unknown>;
+    try {
+      run = step();
+    } catch {
+      run = Promise.resolve();
+    }
+    run.then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+    );
+  });
+}
+
 export async function logout(): Promise<void> {
   // The sign-in page greets them by name and asks only for the PIN.
   const user = currentUser();
@@ -24,12 +52,13 @@ export async function logout(): Promise<void> {
     if (/^0\d{10}$/.test(national)) rememberAccount(national, user.fullName);
   }
   try {
-    // While the session is still valid: stop pushes to this phone first.
-    await unregisterPush();
-    // The business opened on this phone, and its WhatsApp proof, go too.
-    await forgetBusiness();
-    await signOut();
+    // While the session is still valid: stop pushes to this phone first, and
+    // the business opened on this phone (with its WhatsApp proof) goes too.
+    // Both at once, each with a time limit: neither can stop the sign-out.
+    await Promise.all([bestEffort(unregisterPush), bestEffort(forgetBusiness)]);
   } finally {
+    // signOut drops the session on the phone first, then tells the server.
+    await bestEffort(signOut, 9_000);
     clearLockSetting();
     clearPending();
   }

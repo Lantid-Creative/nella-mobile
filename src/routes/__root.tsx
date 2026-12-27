@@ -97,11 +97,35 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * The native splash goes the moment the first screen is drawn, not after a
+ * fixed 1.5 s (capacitor.config.ts keeps a short fallback in case this never
+ * runs).
+ */
+function useHideSplashWhenDrawn() {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const id = requestAnimationFrame(() => {
+      void import("@capacitor/core")
+        .then(({ Capacitor }) =>
+          Capacitor.isNativePlatform()
+            ? import("@capacitor/splash-screen").then(({ SplashScreen }) =>
+                SplashScreen.hide({ fadeOutDuration: 120 }),
+              )
+            : undefined,
+        )
+        .catch(() => undefined);
+    });
+    return () => cancelAnimationFrame(id);
+  }, []);
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   useThemeSync();
   useNativeShell();
   useAppSession();
+  useHideSplashWhenDrawn();
 
   return (
     <QueryClientProvider client={queryClient}>

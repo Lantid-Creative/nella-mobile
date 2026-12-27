@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { currentUser, initSession } from "@/lib/api";
 import { NellaMascot } from "@/components/nella-mascot";
@@ -28,25 +28,34 @@ export const Route = createFileRoute("/")({
 
 function SplashScreen() {
   const navigate = useNavigate();
+  const router = useRouter();
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
-    // The session comes out of the Keychain / Keystore asynchronously.
+    // Speed (owner, 27 Dec 2026: "crazily fast"): both next screens start
+    // loading while the session comes out of the Keychain / Keystore, and a
+    // signed-in customer goes straight to the chat with no pause.
+    void router.preloadRoute({ to: "/chat" }).catch(() => undefined);
+    void router.preloadRoute({ to: "/auth" }).catch(() => undefined);
     let t: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false;
     const go = () => {
+      if (currentUser()) {
+        navigate({ to: "/chat", replace: true });
+        return;
+      }
       setLeaving(true);
-      setTimeout(() => navigate({ to: currentUser() ? "/chat" : "/auth", replace: true }), 260);
+      setTimeout(() => navigate({ to: "/auth", replace: true }), 200);
     };
     void initSession().then(() => {
-      // A short beat so the brand does not flash, not a fixed wait on every launch.
-      if (!cancelled) t = setTimeout(go, currentUser() ? 150 : 600);
+      // A new visitor sees the brand for a moment; a customer does not wait.
+      if (!cancelled) t = setTimeout(go, currentUser() ? 0 : 450);
     });
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [navigate]);
+  }, [navigate, router]);
 
   return (
     <main

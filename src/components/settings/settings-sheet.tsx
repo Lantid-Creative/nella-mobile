@@ -1,5 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import {
+  ArrowLeft,
   Bell,
   ChevronDown,
   KeyRound,
@@ -67,6 +68,7 @@ export function SettingsSheet({
   section,
   onSection,
   onClose,
+  onBack,
   onFreeze,
   onLanguage,
 }: {
@@ -74,6 +76,8 @@ export function SettingsSheet({
   section: SettingsSection;
   onSection: (section: SettingsSection) => void;
   onClose: () => void;
+  /** Back to the profile menu it was opened from (owner, 27 Dec 2026). */
+  onBack?: () => void;
   /** The emergency freeze lives in the existing security view. */
   onFreeze: () => void;
   onLanguage: (lang: Lang) => void;
@@ -84,7 +88,20 @@ export function SettingsSheet({
       <DialogContent className="nella-profile nella-profile-expanded bottom-0 left-0 top-auto flex flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-3xl p-0 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
         <SheetGrabber />
         <div {...drag} className="shrink-0 px-5 pt-3 sm:pt-6">
-          <DialogTitle>Settings</DialogTitle>
+          <div className="flex items-center gap-2">
+            {onBack ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="-ml-2 h-11 w-11 shrink-0"
+                aria-label="Back to your profile"
+                onClick={onBack}
+              >
+                <ArrowLeft />
+              </Button>
+            ) : null}
+            <DialogTitle>Settings</DialogTitle>
+          </div>
           <DialogDescription>How Nella keeps your money safe and talks to you.</DialogDescription>
           <div
             role="tablist"

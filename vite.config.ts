@@ -26,6 +26,8 @@ export default defineConfig({
             { path: "/" },
             { path: "/auth" },
             { path: "/chat" },
+            // A business notification opens here straight from a cold start.
+            { path: "/business" },
             // The stores open the policy from the listing; it has to resolve in
             // the native shell too, not just on the web host.
             { path: "/privacy" },

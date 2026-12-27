@@ -44,5 +44,30 @@ export function useServiceNavigation() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
   const setMenu = (open: boolean) => change(open ? "profile" : null);
-  return { panel, change, back, depth, menu, setMenu };
+  /**
+   * Close every sheet, then run `then` once the browser history has stepped
+   * back. Going to another screen straight away lost the race: the sheets'
+   * history.go(-n) landed after the navigation and undid it, so "Nella for
+   * Business" in the profile menu did nothing (owner, 27 Dec 2026).
+   */
+  const leave = (then: () => void) => {
+    const count = stack.current.length;
+    if (count === 0) {
+      change(null);
+      then();
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.removeEventListener("popstate", finish);
+      then();
+    };
+    window.addEventListener("popstate", finish);
+    // A WebView that never reports the step still moves on.
+    setTimeout(finish, 500);
+    change(null);
+  };
+  return { panel, change, back, depth, menu, setMenu, leave };
 }

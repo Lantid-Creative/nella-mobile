@@ -31,7 +31,7 @@ import { useBackHandler } from "@/hooks/use-back-handler";
 import { externalClick } from "@/lib/open-external";
 import { PRIVACY_URL, TERMS_URL } from "@/lib/store-links";
 import { NellaMascot } from "@/components/nella-mascot";
-import { DigitBoxes, DobFields, PhoneField } from "@/components/auth-fields";
+import { AUTH_INPUT, DigitBoxes, DobFields, PhoneField } from "@/components/auth-fields";
 import { rememberAccount } from "@/lib/remembered-account";
 import { cn } from "@/lib/utils";
 import nellaLogoLight from "@/assets/nella-footer-logo.png";
@@ -62,8 +62,7 @@ interface Props {
   onUseSignIn: (phone: string) => void;
 }
 
-const field =
-  "h-14 w-full min-w-0 rounded-2xl border border-input bg-card px-4 text-lg font-semibold outline-none transition-shadow focus:border-primary focus:ring-4 focus:ring-primary/10";
+const field = AUTH_INPUT;
 
 export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
   const [step, setStep] = useState<SignupStep>("phone");
@@ -554,7 +553,7 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
               <a href={PRIVACY_URL} onClick={externalClick} className="font-semibold text-primary">
                 Privacy notice
               </a>
-              . Your account is held with VFD Microfinance Bank, licensed by the CBN.
+              . Your account is held with our CBN-licensed partner bank.
             </p>
           )}
         </div>

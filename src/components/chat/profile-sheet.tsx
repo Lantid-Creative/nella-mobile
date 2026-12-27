@@ -1,7 +1,8 @@
 import { useRef } from "react";
 import {
   Bell,
-  ChevronDown,
+  CalendarClock,
+  Gift,
   ChevronRight,
   CircleHelp,
   History,
@@ -285,18 +286,17 @@ export function ProfileSheet({
                 label="Spending & statements"
                 onClick={() => onOpen("insights")}
               />
-            </div>
-            <details className="rounded-2xl border border-border bg-card [&>button]:rounded-none [&>button]:border-t [&>button]:border-border">
-              <summary className="flex min-h-12 cursor-pointer items-center justify-between rounded-2xl px-3 text-[15px] font-semibold [[open]>&]:text-foreground">
-                More from Nella
-                <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform [[open]>summary>&]:rotate-180" />
-              </summary>
               <ProfileAction
-                icon={UsersRound}
+                icon={CalendarClock}
+                label="Scheduled payments"
+                onClick={() => onOpen("scheduled")}
+              />
+              <ProfileAction
+                icon={Gift}
                 label="Referrals & ambassadors"
                 onClick={() => onOpen("referrals")}
               />
-            </details>
+            </div>
             {confirmClear ? (
               <div className="mt-2 rounded-xl bg-muted p-3">
                 <p className="text-sm font-semibold">Clear this chat?</p>
