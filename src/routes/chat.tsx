@@ -286,6 +286,9 @@ function ChatPage() {
   const [bio, setBio] = useState<BiometricSupport | null>(null);
   const [enrolling, setEnrolling] = useState(false);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
+  // Settings → Emergency → "Freeze my account" lands on the freeze itself,
+  // not on a menu where it has to be found and tapped again.
+  const [freezeFirst, setFreezeFirst] = useState(false);
   const [refetching, setRefetching] = useState<ReadonlySet<string>>(new Set());
   // A push that arrived while Nella is open: a small banner instead of a system one.
   const [toast, setToast] = useState<{ title: string; body: string } | null>(null);
@@ -1814,6 +1817,7 @@ function ChatPage() {
           }}
           onFreeze={() => {
             setSettings(null);
+            setFreezeFirst(true);
             changePanel("security");
           }}
           onLanguage={(next) => {
@@ -1974,6 +1978,13 @@ function ChatPage() {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <main
           ref={scrollRef}
+          // A picture that arrives after its message (the receipt after a
+          // payment) makes the thread taller: keep following the bottom so its
+          // Share button is on screen without scrolling.
+          onLoadCapture={(event) => {
+            if (event.target instanceof HTMLImageElement && followsBottom.current)
+              scrollToLatest(reducedMotion() ? "auto" : "smooth");
+          }}
           // A finger or wheel on the thread is the customer: their scroll counts at once.
           onTouchStart={() => (autoScrollUntil.current = 0)}
           onWheel={() => (autoScrollUntil.current = 0)}
@@ -2103,10 +2114,17 @@ function ChatPage() {
       )}
       <NellaServices
         panel={panel}
-        onChange={closePanel}
-        onBack={panelBack}
+        onChange={(next) => {
+          setFreezeFirst(false);
+          closePanel(next);
+        }}
+        onBack={() => {
+          setFreezeFirst(false);
+          panelBack();
+        }}
         depth={panelDepth}
         user={user}
+        openFreeze={freezeFirst && panel === "security"}
         onAsk={(t) => leaveSheets(() => send(t))}
         onOpenSettings={(section) => leaveSheets(() => setSettings(section))}
       />

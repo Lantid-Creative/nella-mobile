@@ -47,6 +47,7 @@ import { ScheduledPanel, SupportPanel } from "@/components/menu-panels";
 import { ReceiptPdfButton } from "@/components/receipt-pdf-button";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { naira } from "@/lib/chat-store";
+import { spending } from "@/lib/api-v2";
 import {
   ApiError,
   balance as fetchBalance,
@@ -110,12 +111,15 @@ export function NellaServices({
   user,
   onAsk,
   onOpenSettings,
+  openFreeze = false,
 }: {
   panel: AppPanel | null;
   onChange: (panel: AppPanel | null) => void;
   onBack: () => void;
   depth: number;
   user: PublicUser;
+  /** Open Security with "Freeze my account" already showing (from Settings → Emergency). */
+  openFreeze?: boolean;
   /** Close the menu and say this to Nella in the chat. */
   onAsk?: (text: string) => void;
   /** Close the menu and open a Settings section (PIN, alerts). */
@@ -218,6 +222,7 @@ export function NellaServices({
               support={support}
               setSupport={setSupport}
               onOpenSettings={onOpenSettings}
+              openFreeze={openFreeze}
             />
           </ErrorBoundary>
         </div>
@@ -233,8 +238,10 @@ function PanelBody({
   support,
   setSupport,
   onOpenSettings,
+  openFreeze,
 }: {
   onOpenSettings?: ((section: "security" | "notifications") => void) | undefined;
+  openFreeze: boolean;
   support: SupportDraft;
   setSupport: Dispatch<SetStateAction<SupportDraft>>;
   panel: AppPanel | null;
@@ -251,6 +258,9 @@ function PanelBody({
   useEffect(() => {
     setSecurityStep("");
   }, [user.phone]);
+  useEffect(() => {
+    if (openFreeze) setSecurityStep("Freeze my account");
+  }, [openFreeze]);
   if (panel === null) return null;
   if (panel in SERVICE_LABELS || panel === "services") return null;
   if (panel === "onboarding")
@@ -744,23 +754,36 @@ function BeneficiariesPanel({ onChange }: { onChange: (panel: AppPanel | null) =
 }
 
 function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => void }) {
-  const [totals, setTotals] = useState<{ inMinor: number; outMinor: number; count: number } | null>(
+  // This month's totals, as the chat's spending card counts them; the
+  // latest payments only if that cannot be read.
+  const [totals, setTotals] = useState<{ inMinor: number; outMinor: number; label: string } | null>(
     null,
   );
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
-    fetchHistory(1, 100)
-      .then((page) => {
-        if (!active) return;
-        const inMinor = page.transactions
-          .filter((t) => t.type === "credit")
-          .reduce((n, t) => n + Number(t.amountMinor), 0);
-        const outMinor = page.transactions
-          .filter((t) => t.type === "debit")
-          .reduce((n, t) => n + Number(t.amountMinor), 0);
-        setTotals({ inMinor, outMinor, count: page.transactions.length });
+    spending("month")
+      .then((card) => {
+        if (active)
+          setTotals({
+            inMinor: card.totalInKobo,
+            outMinor: card.totalOutKobo,
+            label: card.label || "This month",
+          });
       })
+      .catch(() =>
+        fetchHistory(1, 100).then((page) => {
+          if (!active) return;
+          const inMinor = page.transactions
+            .filter((t) => t.type === "credit")
+            .reduce((n, t) => n + Number(t.amountMinor), 0);
+          const outMinor = page.transactions
+            .filter((t) => t.type === "debit")
+            .reduce((n, t) => n + Number(t.amountMinor), 0);
+          const n = page.transactions.length;
+          setTotals({ inMinor, outMinor, label: `Your last ${n} payment${n === 1 ? "" : "s"}` });
+        }),
+      )
       .catch((e: unknown) => {
         if (active) setError(errorText(e, "Your spending could not be loaded right now."));
       });
@@ -771,8 +794,8 @@ function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => voi
 
   return (
     <div className="space-y-5">
-      <p className="text-sm text-muted-foreground">
-        Totals from your last {totals?.count ?? 0} transactions.
+      <p className="text-sm font-semibold text-muted-foreground">
+        {totals ? totals.label : error ? "Money in and out" : "Adding up your money…"}
       </p>
       <dl className="divide-y divide-border text-sm">
         {(
@@ -807,6 +830,14 @@ function FreezeAccount({ user, onHelp }: { user: PublicUser; onHelp: () => void 
       : "",
   );
   const [error, setError] = useState("");
+  // Only support can undo it, so a stray tap must not freeze the account.
+  const [sure, setSure] = useState(false);
+  // It opens below the fold of the half-height sheet: bring it on screen, or
+  // the tap on "Freeze my account" looks like it did nothing.
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    boxRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [sure]);
   const freeze = async () => {
     setBusy(true);
     setError("");
@@ -822,7 +853,7 @@ function FreezeAccount({ user, onHelp }: { user: PublicUser; onHelp: () => void 
     }
   };
   return (
-    <div role="status" className="space-y-3 border-t border-border pt-4">
+    <div ref={boxRef} role="status" className="scroll-mb-4 space-y-3 border-t border-border pt-4">
       <h3 className="font-bold">Freeze my account</h3>
       {done ? (
         <p className="text-sm leading-relaxed text-foreground">{done}</p>
@@ -832,15 +863,35 @@ function FreezeAccount({ user, onHelp }: { user: PublicUser; onHelp: () => void 
             Lost your phone, or see a payment you did not make? Freezing stops all money leaving
             your account straight away. Money can still come in. To unfreeze, contact support.
           </p>
-          <Button
-            variant="destructive"
-            className="h-12 w-full"
-            disabled={busy}
-            onClick={() => void freeze()}
-          >
-            <LockKeyhole />
-            {busy ? "Freezing…" : "Freeze my account now"}
-          </Button>
+          {sure ? (
+            <div className="space-y-2 rounded-2xl bg-destructive/5 p-3">
+              <p className="text-sm font-semibold">
+                Freeze it now? Only our support team can unfreeze it.
+              </p>
+              <Button
+                variant="destructive"
+                className="h-12 w-full"
+                disabled={busy}
+                onClick={() => void freeze()}
+              >
+                <LockKeyhole />
+                {busy ? "Freezing…" : "Yes, freeze my account"}
+              </Button>
+              <Button
+                variant="ghost"
+                className="h-11 w-full"
+                disabled={busy}
+                onClick={() => setSure(false)}
+              >
+                Don’t freeze
+              </Button>
+            </div>
+          ) : (
+            <Button variant="destructive" className="h-12 w-full" onClick={() => setSure(true)}>
+              <LockKeyhole />
+              Freeze my account now
+            </Button>
+          )}
         </>
       )}
       {error && (

@@ -293,13 +293,15 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
       </div>
       {custom && (
         <form
-          className="mt-2 grid grid-cols-[1fr_1fr_auto] items-end gap-2"
+          // Two dates side by side, "Show" under them: three across left each date
+          // too narrow on a 360px phone and the year ran under the calendar icon.
+          className="mt-2 grid grid-cols-2 items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             load(from, to);
           }}
         >
-          <label className="text-[11px] font-semibold">
+          <label className="min-w-0 text-[11px] font-semibold">
             From
             <input
               type="date"
@@ -309,7 +311,7 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
               className={cn(FIELD, "mt-1 h-11 px-2 text-base")}
             />
           </label>
-          <label className="text-[11px] font-semibold">
+          <label className="min-w-0 text-[11px] font-semibold">
             To
             <input
               type="date"
@@ -319,8 +321,8 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
               className={cn(FIELD, "mt-1 h-11 px-2 text-base")}
             />
           </label>
-          <Button type="submit" className="h-10 rounded-xl" disabled={loading}>
-            Go
+          <Button type="submit" className="col-span-2 h-11 rounded-xl" disabled={loading}>
+            Show these dates
           </Button>
         </form>
       )}

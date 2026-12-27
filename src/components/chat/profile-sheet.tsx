@@ -26,7 +26,7 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { PublicUser } from "@/lib/api";
 import type { AppPanel } from "@/lib/app-provisions";
-import { nationalPhone } from "@/lib/chat-store";
+import { formatPhone } from "@/lib/mobile-ux";
 import { useTheme } from "@/lib/theme";
 import type { SettingsSection } from "@/components/settings/settings-sheet";
 
@@ -196,7 +196,7 @@ export function ProfileSheet({
             <div className="flex items-start justify-between">
               <div>
                 <p className="break-all font-bold">{user.fullName ?? "Nella account"}</p>
-                <p className="text-xs text-muted-foreground">+234 {nationalPhone(user.phone)}</p>
+                <p className="text-xs text-muted-foreground">+234 {formatPhone(user.phone)}</p>
               </div>
             </div>
             <div className="my-3 h-px bg-border" />

@@ -78,7 +78,7 @@ export function BiometricEnroll({
         if (!open && !busy) onDone(step === "done");
       }}
     >
-      <DialogContent className="nella-approval left-0 top-auto bottom-0 translate-x-0 translate-y-0 rounded-t-3xl px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-6 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
+      <DialogContent className="nella-approval left-0 top-auto bottom-0 max-h-[calc(var(--app-height,100dvh)-1rem)] overflow-y-auto translate-x-0 translate-y-0 rounded-t-3xl px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-6 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
         <SheetGrabber className="absolute left-1/2 top-0 h-6 w-32 -translate-x-1/2" />
         <span className="mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/15 text-primary">
           <BiometricIcon kind={kind} className="h-8 w-8" />

@@ -60,7 +60,7 @@ export function PhoneField({
         enterKeyHint="next"
         autoComplete="tel-national"
         autoFocus={autoFocus}
-        placeholder="707 443 0088"
+        placeholder="803 123 4567"
         value={value}
         onChange={(e) => onChange(formatPhone(e.target.value))}
       />

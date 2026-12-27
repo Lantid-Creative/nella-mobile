@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Minus, Plus } from "lucide-react";
+import { ChevronDown, Minus, Plus, Search } from "lucide-react";
 import { biz, naira, type BizOrder, type BizRole } from "@/lib/business-api";
 import { cn } from "@/lib/utils";
 import {
@@ -12,6 +12,7 @@ import {
   BizLoading,
   errorWords,
   inputClass,
+  phoneWords,
   whenLagos,
 } from "./business-ui";
 
@@ -35,11 +36,21 @@ const STATUS: Record<string, string> = {
   DELIVERED: "Delivered",
   CANCELLED: "Cancelled",
 };
+/** An order status in words ("OUT_FOR_DELIVERY" → "Out for delivery" for one the app does not know yet). */
+export function orderStatusWords(status: string): string {
+  if (STATUS[status]) return STATUS[status]!;
+  const s = String(status || "")
+    .replace(/_/g, " ")
+    .toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
 const CHANNEL: Record<string, string> = { WHATSAPP: "WhatsApp", WEB: "Shop", POS: "Counter" };
 
 export function OrdersTab({ businessId, role }: { businessId: string; role: BizRole }) {
   const [filter, setFilter] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
+  // Cancelling tells the customer, so it takes a second tap.
+  const [cancelling, setCancelling] = useState<string | null>(null);
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: ["biz", businessId, "orders", filter],
@@ -52,7 +63,10 @@ export function OrdersTab({ businessId, role }: { businessId: string; role: BizR
   });
   const cancel = useMutation({
     mutationFn: (id: string) => biz.cancelOrder(id),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["biz", businessId] }),
+    onSuccess: () => {
+      setCancelling(null);
+      void qc.invalidateQueries({ queryKey: ["biz", businessId] });
+    },
   });
   const canMove = role !== "Accountant";
   return (
@@ -99,7 +113,10 @@ export function OrdersTab({ businessId, role }: { businessId: string; role: BizR
             type="button"
             className="flex w-full items-center justify-between gap-3 text-left"
             aria-expanded={openId === o.id}
-            onClick={() => setOpenId(openId === o.id ? null : o.id)}
+            onClick={() => {
+              setCancelling(null);
+              setOpenId(openId === o.id ? null : o.id);
+            }}
           >
             <span className="min-w-0">
               <span className="block truncate font-semibold">{o.customer || "Walk-in"}</span>
@@ -119,22 +136,48 @@ export function OrdersTab({ businessId, role }: { businessId: string; role: BizR
                       : "text-muted-foreground",
                 )}
               >
-                {STATUS[o.status] || o.status}
+                {orderStatusWords(o.status)}
               </span>
             </span>
           </button>
           {openId === o.id ? (
             <div className="mt-3 space-y-2 border-t border-border pt-3">
               {o.items.map((i, n) => (
-                <div key={n} className="flex justify-between text-sm">
-                  <span>
+                <div key={n} className="flex justify-between gap-3 text-sm">
+                  <span className="min-w-0 break-words">
                     {i.qty} × {i.name}
                   </span>
-                  <span>{naira(i.qty * i.priceMinor)}</span>
+                  <span className="shrink-0">{naira(i.qty * i.priceMinor)}</span>
                 </div>
               ))}
-              {o.phone ? <p className="text-xs text-muted-foreground">{o.phone}</p> : null}
-              {canMove && NEXT[o.status] ? (
+              {o.phone ? (
+                <p className="text-xs text-muted-foreground">{phoneWords(o.phone)}</p>
+              ) : null}
+              {canMove && NEXT[o.status] && cancelling === o.id ? (
+                <div className="space-y-2 rounded-xl bg-destructive/5 p-3">
+                  <p className="text-sm">
+                    Cancel this order? Nella tells {o.customer || "the customer"} it is cancelled.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <BizButton
+                      className="h-11"
+                      variant="destructive"
+                      busy={cancel.isPending}
+                      onClick={() => cancel.mutate(o.id)}
+                    >
+                      Yes, cancel
+                    </BizButton>
+                    <BizButton
+                      className="h-11"
+                      variant="outline"
+                      disabled={cancel.isPending}
+                      onClick={() => setCancelling(null)}
+                    >
+                      Keep order
+                    </BizButton>
+                  </div>
+                </div>
+              ) : canMove && NEXT[o.status] ? (
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <BizButton
                     className="h-11"
@@ -147,8 +190,8 @@ export function OrdersTab({ businessId, role }: { businessId: string; role: BizR
                     <BizButton
                       className="h-11"
                       variant="outline"
-                      disabled={cancel.isPending}
-                      onClick={() => cancel.mutate(o.id)}
+                      disabled={advance.isPending}
+                      onClick={() => setCancelling(o.id)}
                     >
                       Cancel order
                     </BizButton>
@@ -175,12 +218,16 @@ export function SellTab({ businessId }: { businessId: string }) {
   const [search, setSearch] = useState("");
   const [done, setDone] = useState<string | null>(null);
 
-  const rows = useMemo(() => {
+  const cartRef = useRef<HTMLDivElement>(null);
+  const allRows = useMemo(() => {
     const out: Array<{
       key: string;
       id: string;
       variantId?: string;
       name: string;
+      /** The option ("With drinks") on its own line, so two options never look the same. */
+      option?: string;
+      title: string;
       priceMinor: number;
       stock: number;
     }> = [];
@@ -194,6 +241,8 @@ export function SellTab({ businessId }: { businessId: string }) {
             id: p.id,
             variantId: o.id,
             name: `${p.name} · ${o.label}`,
+            option: o.label,
+            title: p.name,
             priceMinor: o.priceMinor || p.priceMinor,
             stock: o.stock,
           });
@@ -202,24 +251,39 @@ export function SellTab({ businessId }: { businessId: string }) {
           key: `${p.id}|`,
           id: p.id,
           name: p.name,
+          title: p.name,
           priceMinor: p.priceMinor,
           stock: p.stock,
         });
     }
+    return out;
+  }, [products.data]);
+  const rows = useMemo(() => {
     const s = search.trim().toLowerCase();
-    return s ? out.filter((r) => r.name.toLowerCase().includes(s)) : out;
-  }, [products.data, search]);
-  const all = useMemo(() => new Map(rows.map((r) => [r.key, r])), [rows]);
+    return s ? allRows.filter((r) => r.name.toLowerCase().includes(s)) : allRows;
+  }, [allRows, search]);
+  // Every product, so an item already in the cart keeps its price and option
+  // while a search hides it from the list.
+  const all = useMemo(() => new Map(allRows.map((r) => [r.key, r])), [allRows]);
   const lines = Object.entries(cart)
     .filter(([, n]) => n > 0)
     .map(([k, n]) => ({
-      ...(all.get(k) || { key: k, id: k.split("|")[0]!, name: "Item", priceMinor: 0, stock: 0 }),
+      ...(all.get(k) || {
+        key: k,
+        id: k.split("|")[0]!,
+        name: "Item",
+        title: "Item",
+        priceMinor: 0,
+        stock: 0,
+      }),
       qty: n,
     }));
   const total = lines.reduce((s, l) => s + l.qty * l.priceMinor, 0);
   const count = lines.reduce((s, l) => s + l.qty, 0);
-  const add = (key: string, d: number, stock: number) =>
+  const add = (key: string, d: number, stock: number) => {
+    setDone(null);
     setCart((c) => ({ ...c, [key]: Math.max(0, Math.min(stock, (c[key] || 0) + d)) }));
+  };
 
   const sale = useMutation({
     mutationFn: () =>
@@ -243,27 +307,28 @@ export function SellTab({ businessId }: { businessId: string }) {
   if (products.isLoading) return <BizLoading />;
   return (
     <div className="space-y-3 pb-28">
-      {done ? (
-        <p
-          className="rounded-xl bg-primary/10 px-3 py-2 text-sm font-semibold text-primary"
-          role="status"
-        >
-          {done}
-        </p>
-      ) : null}
       <BizError text={products.error ? errorWords(products.error) : null} />
-      <input
-        className={inputClass}
-        type="search"
-        placeholder="Search products"
-        aria-label="Search products"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
+      {/* The same search field as Products, next door. */}
+      <label className="relative block">
+        <span className="sr-only">Find a product</span>
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <input
+          className={cn(inputClass, "pl-9")}
+          type="search"
+          enterKeyHint="search"
+          placeholder="Find a product"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </label>
       {!rows.length ? (
         <BizEmpty
-          title="No products to sell"
-          text="Add products on the website dashboard (Catalogue)."
+          title={search.trim() ? "No product matches that" : "No products to sell"}
+          text={
+            search.trim()
+              ? "Check the spelling, or clear the search."
+              : "Products added under Products (next to Sell) show here."
+          }
         />
       ) : null}
       {rows.map((r) => (
@@ -272,21 +337,27 @@ export function SellTab({ businessId }: { businessId: string }) {
           className="flex items-center justify-between gap-3 border-b border-border py-2"
         >
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">{r.name}</p>
+            <p className="line-clamp-2 break-words text-sm font-semibold">{r.title}</p>
+            {r.option ? (
+              <p className="truncate text-xs font-semibold text-primary">{r.option}</p>
+            ) : null}
             <p className="text-xs text-muted-foreground">
               {naira(r.priceMinor)} · {r.stock} left
             </p>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               aria-label={`One less ${r.name}`}
-              className="grid h-11 w-11 place-items-center rounded-full border border-border"
+              disabled={!cart[r.key]}
+              className="grid h-11 w-11 place-items-center rounded-full border border-border disabled:opacity-40"
               onClick={() => add(r.key, -1, r.stock)}
             >
               <Minus className="size-4" />
             </button>
-            <span className="w-7 text-center font-mono text-sm">{cart[r.key] || 0}</span>
+            <span aria-live="polite" className="w-7 text-center text-sm font-semibold tabular-nums">
+              {cart[r.key] || 0}
+            </span>
             <button
               type="button"
               aria-label={`One more ${r.name}`}
@@ -300,59 +371,86 @@ export function SellTab({ businessId }: { businessId: string }) {
         </div>
       ))}
 
+      {done && !count ? (
+        // Where the cart was, so the cashier sees it without scrolling up.
+        <p
+          className="rounded-xl bg-primary/10 px-3 py-2 text-sm font-semibold text-primary"
+          role="status"
+        >
+          {done}
+        </p>
+      ) : null}
       {count ? (
-        <BizCard className="space-y-3">
-          <p className="flex justify-between font-bold">
-            <span>
-              {count} item{count === 1 ? "" : "s"}
-            </span>
-            <span>{naira(total)}</span>
-          </p>
-          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Payment method">
-            {["Cash", "Card", "Transfer"].map((m) => (
-              <button
-                key={m}
-                type="button"
-                role="radio"
-                aria-checked={method === m}
-                onClick={() => setMethod(m)}
-                className={cn(
-                  "min-h-11 rounded-xl border text-sm font-semibold",
-                  method === m ? "border-primary bg-primary/5 text-primary" : "border-border",
-                )}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <BizField label="Customer (optional)">
-              <input
-                className={inputClass}
-                value={buyer.name}
-                onChange={(e) => setBuyer({ ...buyer, name: e.target.value })}
-              />
-            </BizField>
-            <BizField label="Phone (optional)">
-              <input
-                className={inputClass}
-                inputMode="tel"
-                value={buyer.phone}
-                onChange={(e) => setBuyer({ ...buyer, phone: e.target.value })}
-              />
-            </BizField>
-          </div>
-          <BizError text={sale.error ? errorWords(sale.error) : null} />
-          <BizButton
-            busy={sale.isPending}
-            onClick={() => {
-              setDone(null);
-              sale.mutate();
-            }}
-          >
-            Record {method.toLowerCase()} payment · {naira(total)}
-          </BizButton>
-        </BizCard>
+        // Rides above the tab bar while the cart is further down the list.
+        <button
+          type="button"
+          onClick={() => cartRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          className="biz-above-tabs sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-10 flex h-12 w-full items-center justify-between gap-3 rounded-2xl bg-primary px-4 text-[15px] font-bold text-primary-foreground shadow-lg"
+        >
+          <span className="tabular-nums">
+            {count} item{count === 1 ? "" : "s"} · {naira(total)}
+          </span>
+          <span className="flex items-center gap-1 text-sm">
+            Take payment
+            <ChevronDown className="size-4" />
+          </span>
+        </button>
+      ) : null}
+      {count ? (
+        <div ref={cartRef} className="scroll-mt-20">
+          <BizCard className="space-y-3">
+            <p className="flex justify-between font-bold">
+              <span>
+                {count} item{count === 1 ? "" : "s"}
+              </span>
+              <span>{naira(total)}</span>
+            </p>
+            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Payment method">
+              {["Cash", "Card", "Transfer"].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={method === m}
+                  onClick={() => setMethod(m)}
+                  className={cn(
+                    "min-h-11 rounded-xl border text-sm font-semibold",
+                    method === m ? "border-primary bg-primary/5 text-primary" : "border-border",
+                  )}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <BizField label="Customer (optional)">
+                <input
+                  className={inputClass}
+                  value={buyer.name}
+                  onChange={(e) => setBuyer({ ...buyer, name: e.target.value })}
+                />
+              </BizField>
+              <BizField label="Phone (optional)">
+                <input
+                  className={inputClass}
+                  inputMode="tel"
+                  value={buyer.phone}
+                  onChange={(e) => setBuyer({ ...buyer, phone: e.target.value })}
+                />
+              </BizField>
+            </div>
+            <BizError text={sale.error ? errorWords(sale.error) : null} />
+            <BizButton
+              busy={sale.isPending}
+              onClick={() => {
+                setDone(null);
+                sale.mutate();
+              }}
+            >
+              Record {method.toLowerCase()} payment · {naira(total)}
+            </BizButton>
+          </BizCard>
+        </div>
       ) : null}
     </div>
   );

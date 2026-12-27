@@ -118,7 +118,7 @@ export function ProductsPanel({ businessId, role }: { businessId: string; role: 
               <p className="text-xs text-muted-foreground">
                 {naira(p.priceMinor)}
                 {p.options.length ? ` · ${p.options.length} options` : ""}
-                {!p.active ? " · off" : ""}
+                {!p.active ? " · not for sale" : ""}
               </p>
             </div>
             <span
@@ -196,8 +196,8 @@ function ProductSheet({
   };
   return (
     <Dialog open={product !== null} onOpenChange={(o) => !o && !act.isPending && onClose()}>
-      <DialogContent className="max-w-sm rounded-2xl">
-        <DialogTitle>{product?.name}</DialogTitle>
+      <DialogContent className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl">
+        <DialogTitle className="break-words pr-10 leading-snug">{product?.name}</DialogTitle>
         {product ? (
           <div className="space-y-4">
             {hasOptions ? (
@@ -378,8 +378,8 @@ function AddProductSheet({
   const ready = name.trim().length > 1 && !Number.isNaN(koboFromTyped(price));
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="max-w-sm rounded-2xl">
-        <DialogTitle>Add a product</DialogTitle>
+      <DialogContent className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl">
+        <DialogTitle className="break-words pr-10 leading-snug">Add a product</DialogTitle>
         <div className="space-y-3">
           <BizField label="Name">
             <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />

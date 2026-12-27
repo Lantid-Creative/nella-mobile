@@ -154,7 +154,9 @@ export function CardShell({
           <h3 id={id} className="truncate text-sm font-bold leading-tight">
             {title}
           </h3>
-          {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
+          {subtitle && (
+            <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{subtitle}</p>
+          )}
         </div>
         {right}
       </header>

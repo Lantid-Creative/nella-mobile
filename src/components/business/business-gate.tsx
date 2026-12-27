@@ -150,6 +150,7 @@ export function BusinessGate({ onPersonal }: { onPersonal: () => void }) {
 /** The first time on this phone: a WhatsApp code proves the number, as on the website. */
 function CodeStep({ onDone }: { onDone: () => void }) {
   const [sent, setSent] = useState(false);
+  const [resent, setResent] = useState(false);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -158,7 +159,9 @@ function CodeStep({ onDone }: { onDone: () => void }) {
     setError(null);
     try {
       await sendBusinessCode();
+      setResent(sent);
       setSent(true);
+      setCode("");
     } catch (e) {
       setError(errorWords(e));
     } finally {
@@ -184,8 +187,8 @@ function CodeStep({ onDone }: { onDone: () => void }) {
         <div>
           <p className="font-semibold">Confirm it’s you, once on this phone</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            We send a 6-digit code to your WhatsApp. After that, your Nella PIN or fingerprint opens
-            your business on this phone.
+            We send a 6-digit code to your WhatsApp. After that, this phone opens your business
+            without a code.
           </p>
         </div>
       </BizCard>
@@ -197,6 +200,11 @@ function CodeStep({ onDone }: { onDone: () => void }) {
             void verify();
           }}
         >
+          <p role="status" className="text-sm text-muted-foreground">
+            {resent
+              ? "A new code is on its way. Use the newest one."
+              : "Code sent. Open WhatsApp, then type the code here."}
+          </p>
           <BizField label="Code from WhatsApp" hint="It expires in 10 minutes.">
             <input
               className={`${inputClass} text-center font-mono text-xl tracking-[0.4em]`}
@@ -235,7 +243,7 @@ const STATUS_WORDS: Record<string, string> = {
   AWAITING_OWNER:
     "Your business is ready. Send “hi” to Nella on WhatsApp from this number to switch it on.",
   SUSPENDED:
-    "This business is suspended. Message Nella support on WhatsApp and our team will help.",
+    "This business is suspended. Message our team from Help & support in your Nella menu and we will help.",
 };
 
 /** No business on this number yet: the application, or where it stands. */

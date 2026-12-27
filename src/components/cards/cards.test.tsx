@@ -309,8 +309,10 @@ describe("RequestCard", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Show QR code" }));
     expect(screen.getByRole("img", { name: /QR code to pay ₦10,000/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(mocked.cancelRequest).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(screen.getByRole("button", { name: "Yes, cancel" }));
     });
     expect(mocked.cancelRequest).toHaveBeenCalledWith("r1");
     expect(screen.getByText("cancelled")).toBeInTheDocument();

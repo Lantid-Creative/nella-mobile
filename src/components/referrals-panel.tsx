@@ -305,7 +305,7 @@ function ApplyForm({
     }
   };
   const field =
-    "mt-1 w-full rounded-xl border border-border bg-background px-3.5 text-[15px] text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25";
+    "mt-1 w-full rounded-xl border border-border bg-background px-3.5 text-base text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25";
   return (
     <form className="space-y-3" onSubmit={(e) => void submit(e)}>
       <label className="block text-xs font-semibold text-muted-foreground">

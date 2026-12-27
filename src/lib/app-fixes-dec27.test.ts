@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { bestEffort } from "./logout";
 import { useServiceNavigation } from "@/hooks/use-service-navigation";
-import { lagosDay, rangeFor } from "@/components/statement-download";
+import { dayWords, lagosDay, rangeFor } from "@/components/statement-download";
 import { readWhatsApp } from "./whatsapp-sync";
 import { readAmbassador } from "@/components/referrals-panel";
 import { base64Blob } from "./native-camera";
@@ -65,6 +65,10 @@ describe("statement dates", () => {
     expect(rangeFor("this_month", now)).toEqual({ from: "2026-12-01", to: "2026-12-27" });
     expect(rangeFor("last_month", now)).toEqual({ from: "2026-11-01", to: "2026-11-30" });
     expect(rangeFor("three_months", now)).toEqual({ from: "2026-10-01", to: "2026-12-27" });
+  });
+  it("the chosen range reads as words on screen", () => {
+    expect(dayWords("2026-12-01")).toBe("1 Dec 2026");
+    expect(dayWords("not a day")).toBe("not a day");
   });
   it("January's last month is December of last year", () => {
     expect(rangeFor("last_month", new Date("2027-01-05T10:00:00Z"))).toEqual({

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CalendarDays,
+  ChevronRight,
   ExternalLink,
   HandCoins,
   LayoutDashboard,
@@ -34,7 +35,7 @@ import {
   errorWords,
   whenLagos,
 } from "./business-ui";
-import { OrdersTab, SellTab } from "./business-sales";
+import { orderStatusWords, OrdersTab, SellTab } from "./business-sales";
 import { BookingsTab, ChatsTab } from "./business-agent";
 import { Approvals, MoneyTab, RequestPaymentSheet } from "./business-money";
 import { ProductsPanel } from "./business-products";
@@ -91,8 +92,14 @@ export function BusinessWorkspace({
   onSignedOut: () => void;
 }) {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<BizTab>(() => pushedTab() ?? "today");
+  const [tab, setTabState] = useState<BizTab>(() => pushedTab() ?? "today");
+  // A new tab opens at its top, not wherever the last one was scrolled to.
+  const setTab = (t: BizTab) => {
+    setTabState(t);
+    window.scrollTo({ top: 0 });
+  };
   const [menu, setMenu] = useState(false);
+  const [sellView, setSellView] = useState<"sell" | "products">("sell");
   const me = useQuery({ queryKey: ["biz", open.business.id, "me"], queryFn: biz.me, retry: false });
 
   // A session the server no longer honours goes back to the gate.
@@ -107,7 +114,7 @@ export function BusinessWorkspace({
     [role, me.data?.features, me.data?.products],
   );
   useEffect(() => {
-    if (!tabs.includes(tab)) setTab("today");
+    if (!tabs.includes(tab)) setTabState("today");
   }, [tabs, tab]);
 
   const leave = async (then: () => void) => {
@@ -120,7 +127,7 @@ export function BusinessWorkspace({
   const nav = (
     <nav
       aria-label="Business"
-      className="sticky bottom-0 z-20 grid border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
+      className="biz-tabbar sticky bottom-0 z-20 grid border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
       style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
     >
       {tabs.map((t) => {
@@ -184,13 +191,23 @@ export function BusinessWorkspace({
           {tab === "today" ? (
             <TodayTab
               businessId={open.business.id}
-              onOpen={setTab}
+              onOpen={(t, view) => {
+                if (view) setSellView(view);
+                setTab(t);
+              }}
               role={role}
               canRequest={me.data.products !== "agent"}
             />
           ) : null}
           {tab === "orders" ? <OrdersTab businessId={open.business.id} role={role} /> : null}
-          {tab === "sell" ? <SellOrProducts businessId={open.business.id} role={role} /> : null}
+          {tab === "sell" ? (
+            <SellOrProducts
+              businessId={open.business.id}
+              role={role}
+              view={sellView}
+              onView={setSellView}
+            />
+          ) : null}
           {tab === "money" ? <MoneyTab businessId={open.business.id} role={role} /> : null}
           {tab === "bookings" ? (
             <BookingsTab
@@ -204,8 +221,8 @@ export function BusinessWorkspace({
       ) : null}
 
       <Dialog open={menu} onOpenChange={setMenu}>
-        <DialogContent className="max-w-sm rounded-2xl">
-          <DialogTitle>{open.business.name}</DialogTitle>
+        <DialogContent className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl">
+          <DialogTitle className="break-words pr-10 leading-snug">{open.business.name}</DialogTitle>
           <div className="mt-2 space-y-2">
             <BizButton
               variant="outline"
@@ -235,8 +252,17 @@ export function BusinessWorkspace({
 }
 
 /** Sell at the counter, or look after the products (price, stock, photo, new ones). */
-function SellOrProducts({ businessId, role }: { businessId: string; role: BizRole }) {
-  const [view, setView] = useState<"sell" | "products">("sell");
+function SellOrProducts({
+  businessId,
+  role,
+  view,
+  onView: setView,
+}: {
+  businessId: string;
+  role: BizRole;
+  view: "sell" | "products";
+  onView: (v: "sell" | "products") => void;
+}) {
   return (
     <div className="space-y-4">
       <div
@@ -276,7 +302,7 @@ function TodayTab({
   canRequest,
 }: {
   businessId: string;
-  onOpen: (t: BizTab) => void;
+  onOpen: (t: BizTab, sellView?: "sell" | "products") => void;
   role: BizRole;
   canRequest: boolean;
 }) {
@@ -292,10 +318,21 @@ function TodayTab({
     retry: false,
   });
   const qc = useQueryClient();
+  // "Not received" tells the customer their payment has not arrived: one more tap.
+  const [doubting, setDoubting] = useState<string | null>(null);
+  const [decided, setDecided] = useState<string | null>(null);
   const decide = useMutation({
-    mutationFn: ({ id, received }: { id: string; received: boolean }) =>
+    mutationFn: ({ id, received }: { id: string; received: boolean; name: string }) =>
       biz.claimDecide(id, received),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["biz", businessId] }),
+    onSuccess: (_r, v) => {
+      setDoubting(null);
+      setDecided(
+        v.received
+          ? `Marked as paid. Nella has told ${v.name}.`
+          : `Nella has told ${v.name} the money has not arrived.`,
+      );
+      void qc.invalidateQueries({ queryKey: ["biz", businessId] });
+    },
   });
   if (q.isLoading) return <BizLoading />;
   if (q.error) return <BizError text={errorWords(q.error)} />;
@@ -319,48 +356,108 @@ function TodayTab({
             label="Waiting on you"
             value={String(o.pendingOrders)}
             highlight={o.pendingOrders > 0}
+            opens
           />
         </button>
-        <Stat
-          label="Low on stock"
-          value={String(o.lowStockCount)}
-          highlight={o.lowStockCount > 0}
-        />
+        {role === "Accountant" ? (
+          <Stat
+            label="Low on stock"
+            value={String(o.lowStockCount)}
+            highlight={o.lowStockCount > 0}
+          />
+        ) : (
+          <button type="button" onClick={() => onOpen("sell", "products")} className="text-left">
+            <Stat
+              label="Low on stock"
+              value={String(o.lowStockCount)}
+              highlight={o.lowStockCount > 0}
+              opens
+            />
+          </button>
+        )}
       </div>
 
+      {decided ? (
+        <p
+          role="status"
+          className="rounded-xl bg-primary/10 px-3 py-2 text-sm font-semibold text-primary"
+        >
+          {decided}
+        </p>
+      ) : null}
       {pendingClaims.length ? (
         <section className="space-y-2">
           <h2 className="text-sm font-bold">Customers say they paid</h2>
           <p className="text-xs text-muted-foreground">
             Check your bank app, then confirm. Nella tells the customer.
           </p>
-          {pendingClaims.map((c) => (
-            <BizCard key={c.id} className="space-y-2">
-              <div className="flex justify-between gap-2">
-                <p className="font-semibold">
-                  {c.customerName || "Customer"} · {c.orderCode}
-                </p>
-                <p className="font-semibold">{naira(c.amountMinor)}</p>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <BizButton
-                  className="h-11"
-                  busy={decide.isPending}
-                  onClick={() => decide.mutate({ id: c.id, received: true })}
-                >
-                  It’s in
-                </BizButton>
-                <BizButton
-                  className="h-11"
-                  variant="outline"
-                  disabled={decide.isPending}
-                  onClick={() => decide.mutate({ id: c.id, received: false })}
-                >
-                  Not received
-                </BizButton>
-              </div>
-            </BizCard>
-          ))}
+          {pendingClaims.map((c) => {
+            const name = c.customerName || "the customer";
+            const mine = decide.isPending && decide.variables?.id === c.id;
+            return (
+              <BizCard key={c.id} className="space-y-2">
+                <div className="flex justify-between gap-2">
+                  <p className="min-w-0 break-words font-semibold">
+                    {c.customerName || "Customer"} · {c.orderCode}
+                  </p>
+                  <p className="shrink-0 font-semibold">{naira(c.amountMinor)}</p>
+                </div>
+                {doubting === c.id ? (
+                  <p className="text-sm text-muted-foreground">
+                    Nella will tell {name} the money has not arrived. Sure?
+                  </p>
+                ) : null}
+                <div className="grid grid-cols-2 gap-2">
+                  {doubting === c.id ? (
+                    <>
+                      <BizButton
+                        className="h-11"
+                        variant="destructive"
+                        busy={mine}
+                        disabled={decide.isPending}
+                        onClick={() => {
+                          setDecided(null);
+                          decide.mutate({ id: c.id, received: false, name });
+                        }}
+                      >
+                        Yes, not in
+                      </BizButton>
+                      <BizButton
+                        className="h-11"
+                        variant="outline"
+                        disabled={decide.isPending}
+                        onClick={() => setDoubting(null)}
+                      >
+                        Back
+                      </BizButton>
+                    </>
+                  ) : (
+                    <>
+                      <BizButton
+                        className="h-11"
+                        busy={mine && decide.variables?.received === true}
+                        disabled={decide.isPending}
+                        onClick={() => {
+                          setDecided(null);
+                          decide.mutate({ id: c.id, received: true, name });
+                        }}
+                      >
+                        It’s in
+                      </BizButton>
+                      <BizButton
+                        className="h-11"
+                        variant="outline"
+                        disabled={decide.isPending}
+                        onClick={() => setDoubting(c.id)}
+                      >
+                        Not received
+                      </BizButton>
+                    </>
+                  )}
+                </div>
+              </BizCard>
+            );
+          })}
           <BizError text={decide.error ? errorWords(decide.error) : null} />
         </section>
       ) : null}
@@ -369,15 +466,20 @@ function TodayTab({
         <h2 className="text-sm font-bold">Latest orders</h2>
         {o.recent.length ? (
           o.recent.slice(0, 5).map((r) => (
-            <BizCard key={r.id} className="flex items-center justify-between gap-3 py-3">
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => onOpen("orders")}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left"
+            >
               <div className="min-w-0">
-                <p className="truncate font-semibold">{r.customer || r.code}</p>
+                <p className="truncate font-semibold">{r.customer || "Walk-in"}</p>
                 <p className="text-xs text-muted-foreground">
-                  {r.code} · {whenLagos(r.createdAt)} · {r.status.replace(/_/g, " ").toLowerCase()}
+                  {r.code} · {whenLagos(r.createdAt)} · {orderStatusWords(r.status)}
                 </p>
               </div>
               <p className="shrink-0 font-semibold">{naira(r.totalMinor)}</p>
-            </BizCard>
+            </button>
           ))
         ) : (
           <BizEmpty
@@ -391,9 +493,17 @@ function TodayTab({
         <section className="space-y-2">
           <h2 className="text-sm font-bold">Running low</h2>
           {o.lowStock.slice(0, 5).map((p) => (
-            <div key={p.id} className="flex justify-between border-b border-border py-2 text-sm">
-              <span>{p.name}</span>
-              <span className={cn("font-semibold", p.stock <= 0 ? "text-destructive" : "")}>
+            <div
+              key={p.id}
+              className="flex justify-between gap-3 border-b border-border py-2 text-sm"
+            >
+              <span className="min-w-0">{p.name}</span>
+              <span
+                className={cn(
+                  "shrink-0 whitespace-nowrap font-semibold",
+                  p.stock <= 0 ? "text-destructive" : "",
+                )}
+              >
                 {p.stock} left
               </span>
             </div>
@@ -404,7 +514,18 @@ function TodayTab({
   );
 }
 
-function Stat({ label, value, highlight }: { label: string; value: string; highlight?: boolean }) {
+function Stat({
+  label,
+  value,
+  highlight,
+  opens,
+}: {
+  label: string;
+  value: string;
+  highlight?: boolean;
+  /** Tapping it opens the list behind the number: show the arrow. */
+  opens?: boolean;
+}) {
   return (
     <div
       className={cn(
@@ -412,7 +533,10 @@ function Stat({ label, value, highlight }: { label: string; value: string; highl
         highlight ? "border-primary/40 bg-primary/5" : "border-border bg-card",
       )}
     >
-      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
+        {label}
+        {opens ? <ChevronRight aria-hidden className="size-4 shrink-0" /> : null}
+      </p>
       <p className="mt-1 text-2xl font-bold">{value}</p>
     </div>
   );

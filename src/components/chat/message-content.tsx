@@ -110,7 +110,14 @@ function ReceiptMessage({ card }: { card: Extract<Card, { kind: "receipt" }> }) 
       </dl>
     </div>
   );
-  return card.reference ? <ReceiptImage reference={card.reference} fallback={plain} /> : plain;
+  // A prepaid meter token is typed into the meter: keep it one tap away even
+  // when the receipt is shown as a picture.
+  const token = card.rows.find(([key]) => /token/i.test(key))?.[1];
+  return card.reference ? (
+    <ReceiptImage reference={card.reference} fallback={plain} token={token} />
+  ) : (
+    plain
+  );
 }
 
 function Row({ k, v }: { k: string; v: string }) {

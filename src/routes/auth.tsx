@@ -71,7 +71,7 @@ function AuthPage() {
     setNeedsWhatsAppPin(false);
     const normalized = normalizePhone(phone);
     if (!normalized) {
-      setError("Enter the phone number on your Nella account, e.g. 707 443 0088.");
+      setError("Enter the phone number on your Nella account, e.g. 803 123 4567.");
       return;
     }
     setBusy(true);
@@ -96,9 +96,9 @@ function AuthPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    // 0807 443 0088, 8074430088 and +234 807 443 0088 are the same line.
+    // 0803 123 4567, 8031234567 and +234 803 123 4567 are the same line.
     if (!normalizePhone(phone)) {
-      setError("Enter the phone number on your Nella account, e.g. 707 443 0088.");
+      setError("Enter the phone number on your Nella account, e.g. 803 123 4567.");
       return;
     }
     if (!/^\d{4}$/.test(pin)) {

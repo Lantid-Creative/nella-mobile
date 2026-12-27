@@ -248,13 +248,26 @@ html[data-chat-keyboard] .chat-composer {
   padding-top: 0.375rem;
   padding-bottom: 0.375rem;
 }
+/* Keep the status-bar room: on iPhone the web view still sits under the
+   status bar and Dynamic Island while the keyboard is open. */
 html[data-chat-keyboard] .chat-surface > header {
-  padding-top: 0.5rem;
+  padding-top: max(0.5rem, env(safe-area-inset-top));
   padding-bottom: 0.5rem;
 }
 html[data-chat-keyboard] .chat-welcome-mascot {
   width: 5rem;
   height: 5rem;
+}
+/* Business screens: while someone types on the page (search, a reply, the
+   counter's customer name) the keyboard already takes half the phone, so the
+   tab bar steps aside instead of sitting on top of the keyboard. */
+html:has(main :is(input:not([type="checkbox"], [type="radio"]), textarea):focus) .biz-tabbar {
+  display: none;
+}
+/* What rides above the tab bar (the reply box, the cart bar) drops to the
+   keyboard while the tab bar is away. */
+html:has(main :is(input:not([type="checkbox"], [type="radio"]), textarea):focus) .biz-above-tabs {
+  bottom: 0;
 }
 .auth-surface {
   background: var(--background);
@@ -625,6 +638,20 @@ html[data-chat-keyboard] .nella-approval {
   }
   img {
     -webkit-user-drag: none;
+  }
+  /* iPhone draws date and time fields at their own minimum width, wider
+     than half a phone, so two side by side spill out of the card (owner,
+     27 Dec 2026: statement "Pick dates"). Let them shrink to their box and
+     keep the value on the left like every other field. */
+  input:where([type="date"], [type="datetime-local"], [type="time"], [type="month"]) {
+    -webkit-appearance: none;
+    appearance: none;
+    min-width: 0;
+    max-width: 100%;
+    text-align: left;
+  }
+  input:where([type="date"], [type="datetime-local"], [type="time"], [type="month"])::-webkit-date-and-time-value {
+    text-align: left;
   }
   /* Words people may want to copy keep normal selection. */
   input,

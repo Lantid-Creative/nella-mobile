@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Pause, Play, ScanLine, Send, Ticket } from "lucide-react";
 import { biz, type BizAppointment, type BizRole, type BizTicketCheck } from "@/lib/business-api";
@@ -14,6 +14,7 @@ import {
   BizLoading,
   errorWords,
   inputClass,
+  phoneWords,
   whenLagos,
 } from "./business-ui";
 
@@ -193,8 +194,8 @@ function MoveSheet({
       open={booking !== null}
       onOpenChange={(o) => !o && !move.isPending && (move.reset(), onClose())}
     >
-      <DialogContent className="max-w-sm rounded-2xl">
-        <DialogTitle>Move this booking</DialogTitle>
+      <DialogContent className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl">
+        <DialogTitle className="break-words pr-10 leading-snug">Move this booking</DialogTitle>
         {booking ? (
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
@@ -284,8 +285,8 @@ function TicketCheckSheet({ open, onClose }: { open: boolean; onClose: () => voi
   };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="max-w-sm rounded-2xl">
-        <DialogTitle>Check in tickets</DialogTitle>
+      <DialogContent className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl">
+        <DialogTitle className="break-words pr-10 leading-snug">Check in tickets</DialogTitle>
         <div className="space-y-3">
           {result ? (
             <div
@@ -415,7 +416,9 @@ export function ChatsTab({ businessId, role }: { businessId: string; role: BizRo
         >
           <span className="min-w-0 flex-1">
             <span className="flex items-center justify-between gap-2">
-              <span className="truncate font-semibold">{c.customerName || c.customerPhone}</span>
+              <span className="truncate font-semibold">
+                {c.customerName || phoneWords(c.customerPhone)}
+              </span>
               {c.lastMessageAt ? (
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {whenLagos(c.lastMessageAt, { hour: "2-digit", minute: "2-digit" })}
@@ -443,6 +446,18 @@ export function ChatsTab({ businessId, role }: { businessId: string; role: BizRo
   );
 }
 
+/** A message with no words, by what it is ("image" → "Photo"), never a raw type. */
+const KIND_WORDS: Record<string, string> = {
+  image: "Photo",
+  audio: "Voice note",
+  voice: "Voice note",
+  video: "Video",
+  document: "Document",
+  sticker: "Sticker",
+  location: "Location",
+  contacts: "Contact card",
+};
+
 const AUTHOR: Record<string, string> = {
   customer: "",
   nella: "Nella",
@@ -466,6 +481,12 @@ function Thread({
     refetchInterval: 15_000,
   });
   const [text, setText] = useState("");
+  // Open on the newest message, and follow new ones, like any chat.
+  const endRef = useRef<HTMLDivElement>(null);
+  const count = q.data?.messages.length ?? 0;
+  useEffect(() => {
+    if (count) endRef.current?.scrollIntoView({ block: "end" });
+  }, [count]);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["biz", businessId] });
   const reply = useMutation({
     mutationFn: () => biz.reply(id, text.trim()),
@@ -493,7 +514,7 @@ function Thread({
         <>
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <p className="truncate font-bold">{t.customerName || t.customerPhone}</p>
+              <p className="truncate font-bold">{t.customerName || phoneWords(t.customerPhone)}</p>
               <p className="text-xs text-muted-foreground">
                 {t.ownerHolds ? "You are answering. Nella waits." : "Nella is answering."}
               </p>
@@ -535,17 +556,20 @@ function Thread({
                       {AUTHOR[m.author]}
                     </p>
                   ) : null}
-                  <p className="whitespace-pre-wrap break-words">{m.text || `[${m.type}]`}</p>
+                  <p className={cn("whitespace-pre-wrap break-words", !m.text && "italic")}>
+                    {m.text || KIND_WORDS[m.type] || "Message"}
+                  </p>
                   <p className="mt-0.5 text-right text-[11px] opacity-70">
                     {whenLagos(m.createdAt, { hour: "2-digit", minute: "2-digit" })}
                   </p>
                 </div>
               </div>
             ))}
+            <div ref={endRef} className="scroll-mb-40" />
           </div>
           {t.windowOpen ? (
             <form
-              className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] flex gap-2 bg-background py-2"
+              className="biz-above-tabs sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] flex gap-2 bg-background py-2"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (text.trim()) reply.mutate();

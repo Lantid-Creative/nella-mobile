@@ -9,6 +9,7 @@ import {
   MonitorSmartphone,
   ShieldAlert,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +23,7 @@ import {
 import { BiometricIcon } from "@/components/chat/biometric-icon";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ApiError, type PublicUser } from "@/lib/api";
+import { isNativeShell } from "@/lib/native";
 import { profileEmail, setProfileEmail } from "@/lib/api-v2";
 import {
   biometricEnabled,
@@ -85,10 +87,14 @@ export function SettingsSheet({
   const drag = useSheetDrag();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="nella-profile nella-profile-expanded bottom-0 left-0 top-auto flex flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-3xl p-0 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
+      <DialogContent
+        showCloseButton={false}
+        className="nella-profile nella-profile-expanded bottom-0 left-0 top-auto flex flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-3xl p-0 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl"
+      >
         <SheetGrabber />
-        <div {...drag} className="shrink-0 px-5 pt-3 sm:pt-6">
-          <div className="flex items-center gap-2">
+        <div {...drag} className="shrink-0 px-5 pt-1 sm:pt-6">
+          {/* Back, title and close on one row, like the other menu screens. */}
+          <div className="-mr-2 flex items-center gap-2">
             {onBack ? (
               <Button
                 variant="ghost"
@@ -100,7 +106,16 @@ export function SettingsSheet({
                 <ArrowLeft />
               </Button>
             ) : null}
-            <DialogTitle>Settings</DialogTitle>
+            <DialogTitle className="min-w-0 flex-1">Settings</DialogTitle>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-11 w-11 shrink-0 text-muted-foreground"
+              aria-label="Close"
+              onClick={onClose}
+            >
+              <X />
+            </Button>
           </div>
           <DialogDescription>How Nella keeps your money safe and talks to you.</DialogDescription>
           <div
@@ -235,7 +250,9 @@ function SecuritySettings({ user, onFreeze }: { user: PublicUser; onFreeze: () =
           label={`Approve with ${label}`}
           description={
             support && !support.available
-              ? "Set up fingerprint or face unlock on this phone first, or use the Nella phone app."
+              ? isNativeShell()
+                ? "Turn on fingerprint or face unlock in your phone’s settings first, then come back here."
+                : "Approving with biometrics works in the Nella phone app."
               : "Payments up to ₦5,000 and showing your card details. Larger payments still need your PIN."
           }
           checked={enabled}

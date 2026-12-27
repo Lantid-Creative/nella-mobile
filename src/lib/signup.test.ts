@@ -100,10 +100,10 @@ describe("address and referral", () => {
 describe("sign-up client", () => {
   it("starts with a normalized phone and the device header", async () => {
     route(() => json({ ok: true }));
-    await expect(startSignup("0807 443 0088")).resolves.toEqual({ phone: "08074430088" });
+    await expect(startSignup("0803 123 4567")).resolves.toEqual({ phone: "08031234567" });
     const [url, init] = fetchMock.mock.calls[0]! as [string, RequestInit];
     expect(url).toMatch(/\/api\/mobile\/v1\/signup\/start$/);
-    expect(bodyOf(0)).toEqual({ phone: "08074430088" });
+    expect(bodyOf(0)).toEqual({ phone: "08031234567" });
     expect((init.headers as Record<string, string>)["x-nella-device"]).toMatch(/^[0-9a-f]{32}$/);
   });
 
@@ -115,7 +115,7 @@ describe("sign-up client", () => {
 
   it("maps server error codes to friendly messages and steps", async () => {
     route(() => json({ error: { code: "account_exists", message: "exists" } }, 409));
-    const err = await startSignup("08074430088").catch((e: unknown) => e);
+    const err = await startSignup("08031234567").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SignupError);
     expect(err).toMatchObject({ code: "account_exists", step: "phone" });
     expect((err as Error).message).toMatch(/already has a Nella account/);
@@ -123,7 +123,7 @@ describe("sign-up client", () => {
 
   it("treats ok:false business refusals as errors", async () => {
     route(() => json({ ok: false, code: "code_expired", message: "expired" }));
-    await expect(verifySignup("08074430088", "123456")).rejects.toMatchObject({
+    await expect(verifySignup("08031234567", "123456")).rejects.toMatchObject({
       code: "code_expired",
       step: "otp",
     });
@@ -131,8 +131,8 @@ describe("sign-up client", () => {
 
   it("returns the sign-up token", async () => {
     route(() => json({ ok: true, signupToken: "tok" }));
-    await expect(verifySignup("08074430088", "123456")).resolves.toEqual({ signupToken: "tok" });
-    expect(bodyOf(0)).toEqual({ phone: "08074430088", code: "123456" });
+    await expect(verifySignup("08031234567", "123456")).resolves.toEqual({ signupToken: "tok" });
+    expect(bodyOf(0)).toEqual({ phone: "08031234567", code: "123456" });
   });
 
   it("checks details locally before completing", async () => {
@@ -168,7 +168,7 @@ describe("sign-up client", () => {
       accessToken: "a",
       refreshToken: "r",
       expiresIn: 900,
-      user: { phone: "2348074430088", fullName: "ADA OBI" },
+      user: { phone: "2348031234567", fullName: "ADA OBI" },
     };
     route(() => json(session));
     const res = await completeSignup({
@@ -197,7 +197,7 @@ describe("sign-up client", () => {
       "fetch",
       vi.fn(() => Promise.reject(new TypeError("fail"))),
     );
-    const err = toSignupError(await startSignup("08074430088").catch((e: unknown) => e));
+    const err = toSignupError(await startSignup("08031234567").catch((e: unknown) => e));
     expect(err.code).toBe("offline");
     expect(err.message).toMatch(/offline/);
   });

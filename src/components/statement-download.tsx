@@ -18,6 +18,18 @@ export function lagosDay(d: Date): string {
   return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
 }
 
+/** "2026-12-01" as "1 Dec 2026" for the screen (the PDF request keeps the ISO day). */
+export function dayWords(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number) as [number, number, number];
+  if (!y || !m || !d) return ymd;
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 export type RangeKey = "this_month" | "last_month" | "three_months" | "custom";
 
 /** The dates behind each quick choice, ending today at the latest. */
@@ -100,8 +112,7 @@ export function StatementDownload({ kind = "account" }: { kind?: StatementKind }
           {kind === "card" ? "Card statement (PDF)" : "Account statement (PDF)"}
         </h3>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          Pick the dates, then save or share the PDF. You can also just ask Nella: “statement for
-          last month”.
+          Pick the dates, then save or share the PDF.
         </p>
       </div>
       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Statement dates">
@@ -114,25 +125,27 @@ export function StatementDownload({ kind = "account" }: { kind?: StatementKind }
             variant="plain"
             size="none"
             onClick={() => setKey(k)}
-            className={`h-9 rounded-full border px-3.5 text-xs font-semibold ${key === k ? "border-primary bg-primary text-primary-foreground" : "border-border text-foreground hover:bg-accent"}`}
+            className={`h-10 rounded-full border px-4 text-xs font-semibold ${key === k ? "border-primary bg-primary text-primary-foreground" : "border-border text-foreground hover:bg-accent"}`}
           >
             {label}
           </Button>
         ))}
       </div>
       {key === "custom" ? (
-        <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs font-semibold text-muted-foreground">
+        // One under the other on a small phone: side by side, a 16px date
+        // (16px so iPhone does not zoom in) runs under the calendar icon.
+        <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
+          <label className="block min-w-0 text-xs font-semibold text-muted-foreground">
             From
             <input
               type="date"
               value={from}
               max={to || lagosDay(new Date())}
               onChange={(e) => setFrom(e.target.value)}
-              className="mt-1 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground"
+              className="mt-1 block h-11 w-full min-w-0 max-w-full appearance-none rounded-xl border border-border bg-background px-3 text-left text-base text-foreground [&::-webkit-date-and-time-value]:text-left"
             />
           </label>
-          <label className="text-xs font-semibold text-muted-foreground">
+          <label className="block min-w-0 text-xs font-semibold text-muted-foreground">
             To
             <input
               type="date"
@@ -140,13 +153,13 @@ export function StatementDownload({ kind = "account" }: { kind?: StatementKind }
               min={from}
               max={lagosDay(new Date())}
               onChange={(e) => setTo(e.target.value)}
-              className="mt-1 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground"
+              className="mt-1 block h-11 w-full min-w-0 max-w-full appearance-none rounded-xl border border-border bg-background px-3 text-left text-base text-foreground [&::-webkit-date-and-time-value]:text-left"
             />
           </label>
         </div>
       ) : (
         <p className="text-xs text-muted-foreground tabular-nums">
-          {range.from} to {range.to}
+          {dayWords(range.from)} – {dayWords(range.to)}
         </p>
       )}
       <Button

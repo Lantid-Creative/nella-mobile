@@ -197,7 +197,11 @@ export function ScheduledPanel({ onMakePayment }: { onMakePayment: () => void })
   return (
     <div className="space-y-4">
       {items.length ? (
-        <ScheduledCard card={{ kind: "scheduled", items }} ctx={quietCtx(setNote)} />
+        // The card's own "Schedule a payment" button goes to the chat (it did nothing here).
+        <ScheduledCard
+          card={{ kind: "scheduled", items }}
+          ctx={{ ...quietCtx(setNote), say: () => onMakePayment() }}
+        />
       ) : (
         <p className="rounded-2xl border border-border p-4 text-sm text-muted-foreground">
           {error ||
@@ -205,9 +209,11 @@ export function ScheduledPanel({ onMakePayment }: { onMakePayment: () => void })
         </p>
       )}
       {note && <p className="text-sm font-semibold text-primary">{note}</p>}
-      <Button variant="outline" className="h-12 w-full" onClick={onMakePayment}>
-        Schedule a payment in chat
-      </Button>
+      {items.length ? null : (
+        <Button variant="outline" className="h-12 w-full" onClick={onMakePayment}>
+          Schedule a payment in chat
+        </Button>
+      )}
     </div>
   );
 }

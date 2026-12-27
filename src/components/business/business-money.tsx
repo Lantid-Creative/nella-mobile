@@ -48,12 +48,14 @@ export function MoneyTab({ businessId, role }: { businessId: string; role: BizRo
     return (
       <BizEmpty
         title="No business bank account yet"
-        text="Open one with Nella on WhatsApp: say “open business bank account”."
+        text="Open one with Nella on WhatsApp: say “open business bank account”. You will need a director’s BVN and NIN."
       />
     );
   }
   return (
     <div className="space-y-4">
+      {/* A withdrawal waits here for the owner's PIN, as on the Today tab. */}
+      {role === "Owner" ? <Approvals businessId={businessId} /> : null}
       <BizCard className="bg-primary/5">
         <p className="text-xs text-muted-foreground">Business balance</p>
         <p className="mt-1 text-3xl font-bold">{naira(w.balanceMinor)}</p>
@@ -89,7 +91,7 @@ export function MoneyTab({ businessId, role }: { businessId: string; role: BizRo
                   )}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">
+                  <p className="line-clamp-2 break-words text-sm font-medium">
                     {e.memo || (credit ? "Money in" : "Money out")}
                   </p>
                   <p className="text-xs text-muted-foreground">{whenLagos(e.createdAt)}</p>
@@ -127,9 +129,12 @@ export function Approvals({ businessId }: { businessId: string }) {
     refetchInterval: 30_000,
   });
   const [approving, setApproving] = useState<BizApproval | null>(null);
+  // Declining cannot be undone (whoever asked starts again): one more tap.
+  const [declining, setDeclining] = useState<string | null>(null);
   const qc = useQueryClient();
   const decline = useMutation({
     mutationFn: (reference: string) => declineBusinessPayment(reference),
+    onSuccess: () => setDeclining(null),
     onSettled: () => void qc.invalidateQueries({ queryKey: ["biz", businessId] }),
   });
   const list = q.data || [];
@@ -156,19 +161,48 @@ export function Approvals({ businessId }: { businessId: string }) {
               ) : null}
             </div>
           </div>
+          {declining === a.reference ? (
+            <p className="text-sm text-muted-foreground">
+              Decline this payment? Nothing is sent
+              {a.startedBy ? `, and ${a.startedBy} has to ask again` : ""}.
+            </p>
+          ) : null}
           <div className="grid grid-cols-2 gap-2">
-            <BizButton className="h-11" onClick={() => setApproving(a)}>
-              <ShieldCheck />
-              Approve
-            </BizButton>
-            <BizButton
-              className="h-11"
-              variant="outline"
-              disabled={decline.isPending}
-              onClick={() => decline.mutate(a.reference)}
-            >
-              Decline
-            </BizButton>
+            {declining === a.reference ? (
+              <>
+                <BizButton
+                  className="h-11"
+                  variant="destructive"
+                  busy={decline.isPending}
+                  onClick={() => decline.mutate(a.reference)}
+                >
+                  Yes, decline
+                </BizButton>
+                <BizButton
+                  className="h-11"
+                  variant="outline"
+                  disabled={decline.isPending}
+                  onClick={() => setDeclining(null)}
+                >
+                  Back
+                </BizButton>
+              </>
+            ) : (
+              <>
+                <BizButton className="h-11" onClick={() => setApproving(a)}>
+                  <ShieldCheck />
+                  Approve
+                </BizButton>
+                <BizButton
+                  className="h-11"
+                  variant="outline"
+                  disabled={decline.isPending}
+                  onClick={() => setDeclining(a.reference)}
+                >
+                  Decline
+                </BizButton>
+              </>
+            )}
           </div>
         </BizCard>
       ))}
@@ -243,8 +277,10 @@ export function ApprovePinSheet({
         if (!o && !busy) onDone();
       }}
     >
-      <DialogContent className="max-w-sm rounded-2xl">
-        <DialogTitle>{done ? "Done" : "Approve with your PIN"}</DialogTitle>
+      <DialogContent className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl">
+        <DialogTitle className="break-words pr-10 leading-snug">
+          {done ? "Done" : "Approve with your PIN"}
+        </DialogTitle>
         {approval ? (
           <DialogDescription>
             {naira(approval.amountMinor)}
@@ -326,8 +362,8 @@ function WithdrawSheet({
   };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="max-w-sm rounded-2xl">
-        <DialogTitle>Withdraw</DialogTitle>
+      <DialogContent className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl">
+        <DialogTitle className="break-words pr-10 leading-snug">Withdraw</DialogTitle>
         {req.data ? (
           <div className="space-y-3">
             <p className="text-sm">
@@ -336,14 +372,23 @@ function WithdrawSheet({
             </p>
             <p className="text-sm text-muted-foreground">
               {isOwner
-                ? "Approve it with your PIN under “Waiting for your PIN” on the Today tab."
+                ? "Nothing has left yet. Approve it with your PIN under “Waiting for your PIN”, at the top of this page."
                 : req.data.message}
             </p>
             <BizButton onClick={close}>Done</BizButton>
           </div>
         ) : (
           <div className="space-y-3">
-            <BizField label="Amount (₦)">
+            <BizField
+              label="Amount (₦)"
+              hint={
+                kobo >= 10_000
+                  ? `You are withdrawing ${naira(kobo)}.`
+                  : amount.trim()
+                    ? "Enter at least ₦100."
+                    : undefined
+              }
+            >
               <input
                 className={inputClass}
                 inputMode="decimal"
@@ -352,10 +397,11 @@ function WithdrawSheet({
                 placeholder="e.g. 50,000"
               />
             </BizField>
-            <BizField label="Account number">
+            <BizField label="Account number" hint="The 10-digit account to send it to.">
               <input
                 className={inputClass}
                 inputMode="numeric"
+                placeholder="0123456789"
                 maxLength={10}
                 value={account}
                 onChange={(e) => setAccount(e.target.value.replace(/\D/g, ""))}
@@ -412,8 +458,8 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
   };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="max-w-sm rounded-2xl">
-        <DialogTitle>Request payment</DialogTitle>
+      <DialogContent className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl">
+        <DialogTitle className="break-words pr-10 leading-snug">Request payment</DialogTitle>
         {req.data ? (
           <div className="space-y-3">
             <p className="text-sm">

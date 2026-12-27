@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { formatPhone } from "@/lib/mobile-ux";
 
 /** An app screen: a top bar under the status bar, the content scrolling below. */
 export function BizScreen({
@@ -91,7 +92,7 @@ export function BizField({
   children,
 }: {
   label: string;
-  hint?: string;
+  hint?: string | undefined;
   children: ReactNode;
 }) {
   return (
@@ -138,6 +139,13 @@ export function errorWords(
   fallback = "Something went wrong. Please try again.",
 ): string {
   return e instanceof Error && e.message ? e.message : fallback;
+}
+
+/** A Nigerian number as people read it, "+234 803 123 4567"; anything else as it came. */
+export function phoneWords(raw: string | null | undefined): string {
+  const s = String(raw || "").trim();
+  const d = s.replace(/\D/g, "");
+  return /^(?:234|0)?[789][01]\d{8}$/.test(d) ? `+234 ${formatPhone(d)}` : s;
 }
 
 /** Lagos-time date and time for a list row. */

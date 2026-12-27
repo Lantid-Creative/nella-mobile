@@ -4,15 +4,25 @@
 // While it loads, or if it cannot be fetched, the plain receipt (`fallback`)
 // is shown instead, so the customer always has their reference.
 import { useEffect, useState, type ReactNode } from "react";
-import { Loader2, Share2 } from "lucide-react";
+import { Check, Copy, Loader2, Share2 } from "lucide-react";
 import { apiBlob } from "@/lib/api";
-import { shareFile } from "@/components/cards/parts";
+import { shareFile, Toast, useCopy } from "@/components/cards/parts";
 import { Button } from "@/components/ui/button";
 
 export const receiptImagePath = (reference: string) =>
   `/api/mobile/v1/receipt/image?reference=${encodeURIComponent(reference)}`;
 
-export function ReceiptImage({ reference, fallback }: { reference: string; fallback: ReactNode }) {
+export function ReceiptImage({
+  reference,
+  fallback,
+  token,
+}: {
+  reference: string;
+  fallback: ReactNode;
+  /** A prepaid meter token, copied with one tap (it is typed into the meter). */
+  token?: string | undefined;
+}) {
+  const { copied, copy, toast } = useCopy();
   const [image, setImage] = useState<{ url: string; blob: Blob } | "failed" | null>(null);
   const [sharing, setSharing] = useState(false);
   const [note, setNote] = useState("");
@@ -67,6 +77,25 @@ export function ReceiptImage({ reference, fallback }: { reference: string; fallb
         className="block h-auto w-full bg-white"
         draggable={false}
       />
+      {token ? (
+        <div className="mx-3 mt-3 flex items-center gap-2 rounded-2xl bg-secondary px-3 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-semibold text-muted-foreground">Meter token</p>
+            <p className="selectable break-words font-mono text-sm font-bold tracking-wider">
+              {token}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 shrink-0 rounded-full px-4 font-semibold"
+            onClick={() => void copy("token", token, "Token copied")}
+          >
+            {copied === "token" ? <Check /> : <Copy />}
+            {copied === "token" ? "Copied" : "Copy"}
+          </Button>
+        </div>
+      ) : null}
       <figcaption className="flex items-center gap-2 p-3">
         <Button
           type="button"
@@ -78,6 +107,7 @@ export function ReceiptImage({ reference, fallback }: { reference: string; fallb
         </Button>
       </figcaption>
       {note && <p className="px-4 pb-3 text-xs text-destructive">{note}</p>}
+      <Toast message={toast} />
     </figure>
   );
 }

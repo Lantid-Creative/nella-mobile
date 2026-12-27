@@ -1,7 +1,7 @@
 import { ApiError } from "./api";
 /**
  * A phone number as shown beside the fixed "+234": the 10 digits after the
- * country code, "707 443 0088". People type it with the 0 or the 234 out of
+ * country code, "803 123 4567". People type it with the 0 or the 234 out of
  * habit, so both are dropped as they type.
  */
 export function formatPhone(raw: string) {
@@ -9,9 +9,7 @@ export function formatPhone(raw: string) {
   if (value.startsWith("234")) value = value.slice(3);
   if (value.startsWith("0")) value = value.slice(1);
   value = value.slice(0, 10);
-  return [value.slice(0, 3), value.slice(3, 6), value.slice(6)]
-    .filter(Boolean)
-    .join(" ");
+  return [value.slice(0, 3), value.slice(3, 6), value.slice(6)].filter(Boolean).join(" ");
 }
 export const loginPinReady = (phone: string, pin: string) =>
   /^(?:234|0)?[789][01]\d{8}$/.test(phone.replace(/\D/g, "")) && /^\d{4}$/.test(pin);
@@ -19,8 +17,8 @@ export const loginPinReady = (phone: string, pin: string) =>
 /**
  * The one shape the API is given: an 11-digit national number (0XXXXXXXXXX).
  *
- * People type what they know — "0807 443 0088", "8074430088", "+234 807 443
- * 0088" — and a reviewer copies whatever the store console shows. All of them
+ * People type what they know — "0803 123 4567", "8031234567", "+234 803 123
+ * 4567" — and a reviewer copies whatever the store console shows. All of them
  * are the same line, so normalise before the request instead of rejecting the
  * one that is not the canonical shape.
  */

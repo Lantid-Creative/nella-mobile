@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { tabsFor } from "./business-workspace";
 import { koboFromTyped } from "./business-money";
+import { orderStatusWords } from "./business-sales";
+import { phoneWords } from "./business-ui";
 import { businessPushTab, pushOpenTarget } from "@/lib/notification-route";
 
 describe("business tabs by role", () => {
   const all = { bookings: true, agent: true };
   it("owner of a business with both sees every tab, money included", () => {
-    expect(tabsFor("Owner", all, "both")).toEqual(["today", "orders", "sell", "money", "bookings", "chats"]);
+    expect(tabsFor("Owner", all, "both")).toEqual([
+      "today",
+      "orders",
+      "sell",
+      "money",
+      "bookings",
+      "chats",
+    ]);
   });
   it("a cashier never sees money or chats", () => {
     const t = tabsFor("Cashier", all, "both");
@@ -51,5 +60,18 @@ describe("business notifications", () => {
   it("leave personal pushes alone", () => {
     expect(pushOpenTarget({ open: "chat" })).toBe("chat");
     expect(pushOpenTarget({ open: "security" })).toBe("security");
+  });
+});
+
+describe("business words on screen", () => {
+  it("an order status the app does not know yet reads as words, not CODE_CASE", () => {
+    expect(orderStatusWords("PENDING")).toBe("Not paid");
+    expect(orderStatusWords("OUT_FOR_DELIVERY")).toBe("Out for delivery");
+  });
+  it("a customer's number reads as +234 803 123 4567", () => {
+    expect(phoneWords("2348031234567")).toBe("+234 803 123 4567");
+    expect(phoneWords("08031234567")).toBe("+234 803 123 4567");
+    expect(phoneWords("+44 20 7946 0000")).toBe("+44 20 7946 0000");
+    expect(phoneWords(null)).toBe("");
   });
 });

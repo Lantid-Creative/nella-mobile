@@ -29,6 +29,8 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
   const [qr, setQr] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  // The link stops working for good, so cancelling asks once more.
+  const [confirming, setConfirming] = useState(false);
   const { copied, copy, toast, showToast } = useCopy();
   useEffect(() => setRequests(card.requests), [card.requests]);
 
@@ -50,6 +52,7 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
       const res = await cancelRequest(r.id);
       if (!res.ok) throw new Error(res.message || "That request couldn’t be cancelled.");
       setRequests((list) => list.map((x) => (x.id === r.id ? { ...x, status: "cancelled" } : x)));
+      setConfirming(false);
       showToast("Request cancelled");
     } catch (e: unknown) {
       setError(e instanceof Error && e.message ? e.message : "That request couldn’t be cancelled.");
@@ -166,7 +169,24 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
         </Notice>
       )}
 
-      {single?.status === "open" && (
+      {single?.status === "open" && confirming && (
+        <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-destructive/5 px-3 py-2 text-xs">
+          <span>Cancel this request? The link stops working.</span>
+          <span className="flex shrink-0 gap-1">
+            <ActionButton
+              variant="danger"
+              busy={busy === single.id}
+              onClick={() => void cancel(single)}
+            >
+              Yes, cancel
+            </ActionButton>
+            <ActionButton variant="ghost" onClick={() => setConfirming(false)}>
+              Keep
+            </ActionButton>
+          </span>
+        </div>
+      )}
+      {single?.status === "open" && !confirming && (
         <ActionRow className="mt-3">
           <ActionButton icon={Share2} variant="primary" onClick={() => void share(single)}>
             Share link
@@ -178,12 +198,7 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
           >
             QR code
           </ActionButton>
-          <ActionButton
-            icon={XCircle}
-            variant="ghost"
-            busy={busy === single.id}
-            onClick={() => void cancel(single)}
-          >
+          <ActionButton icon={XCircle} variant="ghost" onClick={() => setConfirming(true)}>
             Cancel
           </ActionButton>
         </ActionRow>
