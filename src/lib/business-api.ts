@@ -9,7 +9,7 @@
 //    the sales agent's chats). The token is kept in the phone's protected store
 //    and is opened again (silently, on a device that already proved its number)
 //    when it runs out.
-import { ApiError, apiBase, apiRequest, currentDeviceId } from "./api";
+import { ApiError, apiBase, apiRequest, currentDeviceId, currentUser } from "./api";
 import { secureGet, secureRemove, secureSet } from "./secure-store";
 
 export type BizRole = "Owner" | "Manager" | "Accountant" | "Cashier";
@@ -19,6 +19,22 @@ export interface BizSeat {
   businessId: string;
   name: string;
   role: BizRole;
+  /** The number the seat belongs to (this login's own, or a linked one). Older servers: absent. */
+  phone?: string;
+  /** From a business number linked to this login (27 Dec 2026). */
+  linked?: boolean;
+  /** This device may open it now. Older servers: absent (use BizHome.trusted). */
+  trusted?: boolean;
+}
+
+/** A business number linked to this login. */
+export interface BizLink {
+  phone: string;
+  how: "code" | "merge";
+  linkedAt: string;
+  /** The link's code was confirmed on this device. */
+  trusted: boolean;
+  businesses: number;
 }
 
 export interface BizApplication {
@@ -38,7 +54,12 @@ export interface BizApplication {
 
 export interface BizHome {
   seats: BizSeat[];
+  /** This device proved the login's own number. */
   trusted: boolean;
+  /** Business numbers linked to this login (empty on older servers). */
+  links: BizLink[];
+  /** This is a personal sign-in (older servers: true). */
+  hasPersonal: boolean;
   notice: string | null;
   canApply: boolean;
   personalVerified: boolean;
@@ -58,8 +79,153 @@ const JSON_POST = (body: unknown): RequestInit => ({
   body: JSON.stringify(body ?? {}),
 });
 
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const ROLES: BizRole[] = ["Owner", "Manager", "Accountant", "Cashier"];
+
+/** The business home as the screens use it, whatever an older server sent. */
+export function readBizHome(value: unknown): BizHome {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const seats = (Array.isArray(v["seats"]) ? v["seats"] : []).flatMap((raw): BizSeat[] => {
+    const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const businessId = str(s["businessId"]);
+    if (!businessId) return [];
+    const role = ROLES.includes(s["role"] as BizRole) ? (s["role"] as BizRole) : "Cashier";
+    return [
+      {
+        businessId,
+        name: str(s["name"]) || "Your business",
+        role,
+        ...(str(s["phone"]) ? { phone: str(s["phone"]) } : {}),
+        ...(typeof s["linked"] === "boolean" ? { linked: s["linked"] } : {}),
+        ...(typeof s["trusted"] === "boolean" ? { trusted: s["trusted"] } : {}),
+      },
+    ];
+  });
+  const links = (Array.isArray(v["links"]) ? v["links"] : []).flatMap((raw): BizLink[] => {
+    const l = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const phone = str(l["phone"]);
+    if (!phone) return [];
+    return [
+      {
+        phone,
+        how: l["how"] === "merge" ? "merge" : "code",
+        linkedAt: str(l["linkedAt"]),
+        trusted: l["trusted"] === true,
+        businesses: typeof l["businesses"] === "number" ? l["businesses"] : 0,
+      },
+    ];
+  });
+  return {
+    seats,
+    trusted: v["trusted"] === true,
+    links,
+    hasPersonal: v["hasPersonal"] !== false,
+    notice: str(v["notice"]) || null,
+    canApply: v["canApply"] === true,
+    personalVerified: v["personalVerified"] === true,
+    application: (v["application"] as BizApplication | null | undefined) ?? null,
+  };
+}
+
+// The last answer, per login, so the switcher and the business side draw at
+// once while a fresh one loads.
+let homeCache: { phone: string; home: BizHome; at: number } | null = null;
+const listeners = new Set<(home: BizHome) => void>();
+
+/** The business home last loaded for this number in this launch, if any. */
+export function cachedBusinessHome(phone: string | null | undefined): BizHome | null {
+  return phone && homeCache?.phone === phone ? homeCache.home : null;
+}
+
+/** The cached home for this number is younger than `maxAgeMs`. */
+export function businessHomeFresh(phone: string | null | undefined, maxAgeMs: number): boolean {
+  return !!phone && homeCache?.phone === phone && Date.now() - homeCache.at < maxAgeMs;
+}
+
+/** Called with every fresh business home (the switcher and the gate stay in step). */
+export function onBusinessHome(listener: (home: BizHome) => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 export async function businessHome(): Promise<BizHome> {
-  return apiRequest<BizHome>("/api/mobile/v1/business");
+  const phone = currentUser()?.phone ?? "";
+  const home = readBizHome(await apiRequest<unknown>("/api/mobile/v1/business"));
+  homeCache = { phone, home, at: Date.now() };
+  for (const l of listeners) l(home);
+  return home;
+}
+
+let homeInFlight: Promise<BizHome> | null = null;
+
+/** A fresh business home, shared by everyone asking at the same moment. */
+export function loadBusinessHome(): Promise<BizHome> {
+  homeInFlight ??= businessHome().finally(() => {
+    homeInFlight = null;
+  });
+  return homeInFlight;
+}
+
+/** Load it in the background when the cached one is older than `maxAgeMs`. */
+export function prefetchBusinessHome(maxAgeMs = 60_000): void {
+  const phone = currentUser()?.phone;
+  if (homeCache && homeCache.phone === phone && Date.now() - homeCache.at < maxAgeMs) return;
+  void loadBusinessHome().catch(() => undefined);
+}
+
+/** Forget the cached home (sign-out, or the login changed). */
+export function forgetBusinessHome(): void {
+  homeCache = null;
+}
+
+// What the business side should do first when it opens ("Apply for a
+// business" or "Add a business on another number" tapped in the chat).
+export type BusinessIntent = "apply" | "status" | null;
+let intent: BusinessIntent = null;
+export function setBusinessIntent(next: BusinessIntent): void {
+  intent = next;
+}
+export function takeBusinessIntent(): BusinessIntent {
+  const i = intent;
+  intent = null;
+  return i;
+}
+
+// ------------------------------------------------- business numbers linked --
+
+/** Send the business WhatsApp code to another number, to link its businesses. */
+export async function sendLinkCode(phone: string): Promise<{ expiresIn: number }> {
+  const r = await apiRequest<{ expiresIn?: number }>(
+    "/api/mobile/v1/business/link-code",
+    JSON_POST({ phone }),
+  );
+  return { expiresIn: typeof r?.expiresIn === "number" ? r.expiresIn : 600 };
+}
+
+/** Check that number's code: its businesses join this login, and this phone may open them. */
+export async function verifyLinkCode(phone: string, code: string): Promise<BizLink | null> {
+  const r = await apiRequest<{ link?: BizLink }>(
+    "/api/mobile/v1/business/link-verify",
+    JSON_POST({ phone, code }),
+  );
+  forgetBusinessHome();
+  return r?.link ?? null;
+}
+
+/** Remove a linked number: its businesses leave this login (and its app sessions end). */
+export async function unlinkNumber(phone: string): Promise<boolean> {
+  const r = await apiRequest<{ unlinked?: boolean }>(
+    "/api/mobile/v1/business/unlink",
+    JSON_POST({ phone }),
+  );
+  forgetBusinessHome();
+  if (opened) {
+    // The business open on this phone may have come from that number.
+    const home = await businessHome().catch(() => null);
+    if (home && !home.seats.some((s) => s.businessId === opened?.business.id))
+      await closeBusiness();
+  }
+  return r?.unlinked !== false;
 }
 
 export async function sendBusinessCode(): Promise<void> {
@@ -77,6 +243,11 @@ let opened: OpenBusiness | null = null;
 function isOpen(v: unknown): v is OpenBusiness {
   const o = v as OpenBusiness | null;
   return !!o && typeof o.token === "string" && typeof o.expiresAt === "number" && !!o.business?.id;
+}
+
+/** The business open on this phone as already loaded in this launch (no storage read). */
+export function openedBusinessNow(): OpenBusiness | null {
+  return opened;
 }
 
 /** The business open on this phone, if its session has not run out. */
@@ -116,6 +287,7 @@ export async function forgetBusiness(): Promise<void> {
   } catch {
     /* signed out already, or offline: the server forgets it when the app session ends */
   }
+  forgetBusinessHome();
   await closeBusiness();
 }
 

@@ -53,6 +53,9 @@ describe("api.ts against the server's real shapes", () => {
       bankName: "VFD Microfinance Bank",
       onboardingComplete: false,
       kycStep: 0,
+      // An older server or build never said: a personal account, business count unknown.
+      hasPersonal: true,
+      businesses: null,
     });
     expect(readPublicUser(null).phone).toBe("");
   });

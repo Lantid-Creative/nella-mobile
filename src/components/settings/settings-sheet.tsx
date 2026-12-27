@@ -752,3 +752,47 @@ function EmailSettings() {
     </Group>
   );
 }
+
+/**
+ * Security for a business-only sign-in (27 Dec 2026): change the app PIN and
+ * see the signed-in devices. No biometric approval, NIN/BVN reset or account
+ * freeze — those belong to a personal account. A forgotten PIN is reset with
+ * the WhatsApp code from the sign-in screen.
+ */
+export function BusinessSecuritySettings() {
+  const [devices, setDevices] = useState<DeviceSession[] | null>(null);
+  const [devicesError, setDevicesError] = useState("");
+  useEffect(() => {
+    void fetchSessions()
+      .then(setDevices)
+      .catch((e: unknown) => setDevicesError(failure(e, "Couldn’t load your devices.")));
+  }, []);
+  return (
+    <>
+      <Group title="PIN" icon={<KeyRound className="h-3.5 w-3.5" />}>
+        <Expandable title="Change PIN" icon={<KeyRound className="h-4 w-4" />}>
+          {(close) => <ChangePin onChanged={close} />}
+        </Expandable>
+        <p className="px-2 pb-2 text-xs leading-relaxed text-muted-foreground">
+          Forgot it? Log out, then tap “Forgot PIN?” — we send a code to your WhatsApp.
+        </p>
+      </Group>
+      <Group title="Signed-in devices" icon={<MonitorSmartphone className="h-3.5 w-3.5" />}>
+        {devices === null && !devicesError && (
+          <p className="px-2 py-3 text-sm text-muted-foreground">Loading…</p>
+        )}
+        {devicesError && <p className="px-2 py-3 text-sm text-destructive">{devicesError}</p>}
+        {devices?.length === 0 && (
+          <p className="px-2 py-3 text-sm text-muted-foreground">No other devices.</p>
+        )}
+        {devices?.map((d) => (
+          <DeviceRow
+            key={d.id}
+            device={d}
+            onRevoked={() => setDevices((list) => list?.filter((x) => x.id !== d.id) ?? null)}
+          />
+        ))}
+      </Group>
+    </>
+  );
+}

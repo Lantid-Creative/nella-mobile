@@ -30,6 +30,7 @@ import {
   billItems,
   beneficiaries,
   currentUser,
+  hasPersonalAccount,
   history as fetchHistory,
   initSession,
   me,
@@ -100,6 +101,14 @@ import {
 import nellaLogo from "@/assets/nella-nav-logo.png";
 import nellaLogoDark from "@/assets/nella-footer-logo.png";
 import { ProfileSheet } from "@/components/chat/profile-sheet";
+import {
+  AccountList,
+  AccountSwitcherSheet,
+  useBusinessHome,
+  type SwitcherView,
+} from "@/components/account-switcher";
+import { lastSide, rememberSide, takeLaunch, type SwitcherEntry } from "@/lib/account-side";
+import { prefetchBusinessHome, setBusinessIntent } from "@/lib/business-api";
 import { ChatThread } from "@/components/chat/chat-thread";
 import { ApprovalSheet, type ApprovalRequest } from "@/components/chat/approval-sheet";
 import { PhotoReview } from "@/components/chat/photo-review";
@@ -363,6 +372,14 @@ function ChatPage() {
         navigate({ to: "/auth", replace: true });
         return;
       }
+      // A business-only sign-in has no chat; opened straight onto the chat at
+      // launch, the side used last wins.
+      const launch = takeLaunch();
+      if (!hasPersonalAccount(u) || (launch && lastSide(u.phone)?.side === "business")) {
+        navigate({ to: "/business", replace: true });
+        return;
+      }
+      rememberSide(u.phone, "personal");
       setUser(u);
       setLang(storedLang(u.phone));
       load(u.phone);
@@ -397,7 +414,9 @@ function ChatPage() {
     const refresh = () => {
       void me()
         .then((fresh) => {
-          if (active) setUser(fresh);
+          if (!active) return;
+          if (!hasPersonalAccount(fresh)) navigate({ to: "/business", replace: true });
+          else setUser(fresh);
         })
         .catch(() => {
           /* offline: keep what we have; an expired session redirects globally */
@@ -418,7 +437,7 @@ function ChatPage() {
       active = false;
       window.removeEventListener(APP_RESUME_EVENT, refresh);
     };
-  }, [phone]);
+  }, [phone, navigate]);
 
   // Push (native only; asks once, politely) and what this phone offers for biometrics.
   useEffect(() => {
@@ -427,15 +446,46 @@ function ChatPage() {
     void biometricSupport().then(setBio);
   }, [phone, navigate]);
 
-  // Nella for Business opens at once from the menu: its code loads while idle.
+  // Nella for Business opens at once from the menu: its code (and, for a
+  // customer with a business, its list) loads while idle.
   const router = useRouter();
+  const businesses = user?.businesses;
   useEffect(() => {
-    const t = setTimeout(
-      () => void router.preloadRoute({ to: "/business" }).catch(() => undefined),
-      2500,
-    );
+    const t = setTimeout(() => {
+      void router.preloadRoute({ to: "/business" }).catch(() => undefined);
+      if (businesses) prefetchBusinessHome();
+    }, 2500);
     return () => clearTimeout(t);
-  }, [router]);
+  }, [router, businesses]);
+
+  // The account switcher at the top of the profile sheet.
+  const [switcherView, setSwitcherView] = useState<SwitcherView | null>(null);
+  const bizHome = useBusinessHome(phone, menu || switcherView !== null);
+  const pickAccount = (e: SwitcherEntry) => {
+    switch (e.kind) {
+      case "personal":
+        setMenu(false);
+        setSwitcherView(null);
+        return;
+      case "business":
+        rememberSide(phone, "business", e.businessId);
+        setSwitcherView(null);
+        leaveSheets(() => void navigate({ to: "/business" }));
+        return;
+      case "apply":
+        setBusinessIntent(e.inReview ? "status" : "apply");
+        setSwitcherView(null);
+        leaveSheets(() => void navigate({ to: "/business" }));
+        return;
+      case "add-number":
+        setMenu(false);
+        setSwitcherView({ view: "add" });
+        return;
+      default:
+        setSwitcherView(null);
+        leaveSheets(() => void navigate({ to: "/business" }));
+    }
+  };
 
   // The inbox: credit alerts, payout results, support replies, reminders and
   // insights arrive as Nella messages with cards — on open, on resume, on a
@@ -1934,6 +1984,15 @@ function ChatPage() {
             setMenu(false);
             setSettings(section);
           }}
+          accounts={
+            <AccountList
+              user={user}
+              home={bizHome.home}
+              failed={bizHome.failed}
+              current={{ side: "personal" }}
+              onPick={pickAccount}
+            />
+          }
           confirmClear={confirmClear}
           setConfirmClear={setConfirmClear}
           onClearChat={() => {
@@ -1972,6 +2031,15 @@ function ChatPage() {
                 navigate({ to: "/auth", replace: true });
               });
           }}
+        />
+        <AccountSwitcherSheet
+          open={switcherView !== null}
+          onOpenChange={(o) => !o && setSwitcherView(null)}
+          user={user}
+          current={{ side: "personal" }}
+          initialView={switcherView ?? { view: "list" }}
+          onPick={pickAccount}
+          onLinkedPersonal={() => setSwitcherView(null)}
         />
       </header>
 

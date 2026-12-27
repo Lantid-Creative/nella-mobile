@@ -1,13 +1,23 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, LockKeyhole, MessageCircle } from "lucide-react";
-import { currentUser, initSession, signIn, takeSignedOutReason, ApiError } from "@/lib/api";
+import { ArrowRight, LockKeyhole, MessageCircle, Store } from "lucide-react";
+import {
+  currentUser,
+  hasPersonalAccount,
+  initSession,
+  signIn,
+  takeSignedOutReason,
+  ApiError,
+  type PublicUser,
+} from "@/lib/api";
+import { launchPath, rememberSide } from "@/lib/account-side";
 import { formatPhone, loginPinReady, normalizePhone, signInError } from "@/lib/mobile-ux";
 import { forgetAccount, rememberAccount, rememberedAccount } from "@/lib/remembered-account";
 import { DigitBoxes, PhoneField } from "@/components/auth-fields";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
 import { SignupFlow } from "@/components/signup-flow";
+import { BusinessSignInFlow } from "@/components/business-signin-flow";
 import nellaLogoLight from "@/assets/nella-footer-logo.png";
 
 const WHATSAPP = "https://wa.me/2348079574994";
@@ -46,14 +56,19 @@ function AuthPage() {
   const [needsWhatsAppPin, setNeedsWhatsAppPin] = useState(false);
   // "Open an account" swaps the log-in form for the step-by-step sign-up on
   // this same page (no extra route to navigate).
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [mode, setMode] = useState<"signin" | "signup" | "business">("signin");
+  // "Forgot PIN?" for a business-only sign-in: the business flow, PIN first.
+  const [forgot, setForgot] = useState(false);
+  // Where a signed-in customer goes: business-only to the business side, the
+  // rest to the side they used last.
+  const enter = (user: PublicUser | null) => navigate({ to: launchPath(user), replace: true });
 
   useEffect(() => {
     let cancelled = false;
     void initSession().then(() => {
       if (cancelled) return;
       if (currentUser()) {
-        navigate({ to: "/chat", replace: true });
+        void navigate({ to: launchPath(currentUser()), replace: true });
         return;
       }
       // Sent here because the session ran out: say so once.
@@ -77,8 +92,8 @@ function AuthPage() {
     setBusy(true);
     try {
       const res = await signIn(normalized, value);
-      rememberAccount(normalized, res.user.fullName);
-      navigate({ to: "/chat", replace: true });
+      rememberAccount(normalized, res.user.fullName, !hasPersonalAccount(res.user));
+      void enter(res.user);
     } catch (err) {
       setPin("");
       setError(signInError(err));
@@ -116,12 +131,51 @@ function AuthPage() {
     setError("");
   };
 
+  if (mode === "business") {
+    return (
+      <main className="auth-surface flex min-h-dvh flex-col">
+        <BusinessSignInFlow
+          initialPhone={
+            known ? (forgot || known.business ? known.phone : "") : (normalizePhone(phone) ?? "")
+          }
+          forgot={forgot}
+          onCancel={() => {
+            setForgot(false);
+            setMode("signin");
+          }}
+          onDone={(user) => {
+            const national = user.phone.replace(/^234/, "0");
+            if (/^0\d{10}$/.test(national)) rememberAccount(national, user.fullName, true);
+            rememberSide(user.phone, "business");
+            void navigate({ to: "/business", replace: true });
+          }}
+          onUseSignIn={(number) => {
+            setForgot(false);
+            if (number && (!known || known.phone !== number)) {
+              forgetAccount();
+              setKnown(null);
+            }
+            setPhone(formatPhone(number));
+            setPin("");
+            setError("");
+            setMode("signin");
+          }}
+          onSignup={() => {
+            setForgot(false);
+            setError("");
+            setMode("signup");
+          }}
+        />
+      </main>
+    );
+  }
+
   if (mode === "signup") {
     return (
       <main className="auth-surface flex min-h-dvh flex-col">
         <SignupFlow
           onCancel={() => setMode("signin")}
-          onDone={() => navigate({ to: "/chat", replace: true })}
+          onDone={() => void enter(currentUser())}
           onUseSignIn={(number) => {
             setPhone(formatPhone(number));
             setPin("");
@@ -245,14 +299,28 @@ function AuthPage() {
                 </p>
               )}
               <div className="flex justify-center">
-                <a
-                  href={`${WHATSAPP}?text=${encodeURIComponent("I need help resetting my Nella PIN.")}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex h-11 items-center rounded-full px-4 text-sm font-bold text-primary"
-                >
-                  Forgot PIN?
-                </a>
+                {known?.business ? (
+                  <button
+                    type="button"
+                    className="flex h-11 items-center rounded-full px-4 text-sm font-bold text-primary"
+                    onClick={() => {
+                      setError("");
+                      setForgot(true);
+                      setMode("business");
+                    }}
+                  >
+                    Forgot PIN?
+                  </button>
+                ) : (
+                  <a
+                    href={`${WHATSAPP}?text=${encodeURIComponent("I need help resetting my Nella PIN.")}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex h-11 items-center rounded-full px-4 text-sm font-bold text-primary"
+                  >
+                    Forgot PIN?
+                  </a>
+                )}
               </div>
             </div>
 
@@ -300,6 +368,18 @@ function AuthPage() {
           >
             or open one on WhatsApp
           </a>
+          <Button
+            type="button"
+            variant="secondary"
+            className="mt-3 h-13 w-full rounded-2xl text-[15px] font-bold"
+            onClick={() => {
+              setError("");
+              setForgot(false);
+              setMode("business");
+            }}
+          >
+            <Store className="text-primary" />I have a business on Nella
+          </Button>
 
           <footer className="mt-auto pt-6 text-center">
             <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-muted-foreground">

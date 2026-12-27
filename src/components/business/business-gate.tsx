@@ -1,15 +1,56 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Building2, ChevronRight, MessageCircle, ShieldCheck, Store } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  businessHome,
+  Building2,
+  ChevronDown,
+  CircleHelp,
+  KeyRound,
+  Link2,
+  LogOut,
+  MessageCircle,
+  Plus,
+  ShieldCheck,
+  UserRound,
+  X,
+} from "lucide-react";
+import { ApiError, hasPersonalAccount, type PublicUser } from "@/lib/api";
+import {
+  lastSide,
+  rememberSide,
+  seatTrusted,
+  takeNoPersonalNotice,
+  type SwitcherEntry,
+} from "@/lib/account-side";
+import {
+  cachedBusinessHome,
   closeBusiness,
+  forgetBusinessHome,
+  loadBusinessHome,
+  onBusinessHome,
   openBusiness,
   openedBusiness,
+  openedBusinessNow,
   sendBusinessCode,
+  takeBusinessIntent,
   verifyBusinessCode,
   type BizHome,
+  type BizSeat,
   type OpenBusiness,
 } from "@/lib/business-api";
+import { logout } from "@/lib/logout";
+import { useBackHandler } from "@/hooks/use-back-handler";
+import { rememberAccount } from "@/lib/remembered-account";
+import { SUPPORT_EMAIL } from "@/lib/store-links";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle, SheetGrabber } from "@/components/ui/dialog";
+import {
+  AccountList,
+  AccountSwitcherSheet,
+  AddNumberForm,
+  type SwitcherView,
+} from "@/components/account-switcher";
+import { OpenPersonalFlow } from "@/components/open-personal-flow";
+import { SupportPanel } from "@/components/menu-panels";
+import { BusinessSecuritySettings } from "@/components/settings/settings-sheet";
 import {
   BizButton,
   BizCard,
@@ -23,28 +64,72 @@ import {
 import { BusinessApply } from "./business-apply";
 import { BusinessWorkspace } from "./business-workspace";
 
+/** The seat may be opened on this phone now. */
+const usable = (home: BizHome, id: string): boolean => {
+  const seat = home.seats.find((s) => s.businessId === id);
+  return !!seat && seatTrusted(seat, home);
+};
+
 /**
- * Which door the number gets: its business (after a WhatsApp code once on this
- * phone), a choice of businesses, or the application.
+ * Which door the login gets: its business (after a WhatsApp code once on this
+ * phone), a choice of businesses (its own number's and linked numbers'), or
+ * the application. The business used last opens at once; going to the
+ * personal side keeps it open, so coming back is instant.
  */
-export function BusinessGate({ onPersonal }: { onPersonal: () => void }) {
-  const [home, setHome] = useState<BizHome | null>(null);
-  const [open, setOpen] = useState<OpenBusiness | null>(null);
+export function BusinessGate({
+  user,
+  onPersonal,
+  onUserChange,
+  onLoggedOut,
+}: {
+  user: PublicUser;
+  onPersonal: () => void;
+  /** The account changed (a personal account was opened or linked). */
+  onUserChange: (user: PublicUser) => void;
+  onLoggedOut: () => void;
+}) {
+  const personal = hasPersonalAccount(user);
+  const wanted = useRef<string | null>(lastSide(user.phone)?.businessId ?? null);
+  const intent = useRef(takeBusinessIntent());
+  const [home, setHome] = useState<BizHome | null>(() => cachedBusinessHome(user.phone));
+  const [open, setOpen] = useState<OpenBusiness | null>(() => {
+    // Back from the personal side: the business open before is still open.
+    const now = openedBusinessNow();
+    return now && (!wanted.current || wanted.current === now.business.id) ? now : null;
+  });
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [applying, setApplying] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [applying, setApplying] = useState(intent.current === "apply");
+  const [openingPersonal, setOpeningPersonal] = useState(false);
+  // "Your business application" (in review): where it stands.
+  const [statusView, setStatusView] = useState(intent.current === "status");
+  const [codeFor, setCodeFor] = useState<BizSeat | null>(null);
+  const [switcher, setSwitcher] = useState<SwitcherView | null>(null);
+  const [panel, setPanel] = useState<"security" | "support" | null>(null);
+  const [notice, setNotice] = useState(() => takeNoPersonalNotice());
   const tried = useRef(false);
+
+  useEffect(() => onBusinessHome(setHome), []);
+  // Android back steps out of the application status and a code step first.
+  useBackHandler(statusView, () => setStatusView(false));
+  useBackHandler(!!codeFor && (home?.seats.length ?? 0) > 1, () => setCodeFor(null));
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [h, saved] = await Promise.all([businessHome(), openedBusiness()]);
+      const [h, saved] = await Promise.all([loadBusinessHome(), openedBusiness()]);
       setHome(h);
-      // Still a seat on this phone: straight back in. A seat that went (staff
-      // removed, business suspended) closes it.
-      if (saved && h.trusted && h.seats.some((s) => s.businessId === saved.business.id))
-        setOpen(saved);
-      else if (saved) await closeBusiness();
+      setOpen((cur) => {
+        const candidate = cur ?? saved;
+        if (!candidate) return null;
+        // A seat that went (staff removed, suspended, number unlinked) closes it.
+        if (!usable(h, candidate.business.id)) {
+          void closeBusiness();
+          return null;
+        }
+        if (!cur && wanted.current && wanted.current !== candidate.business.id) return null;
+        return candidate;
+      });
     } catch (e) {
       setError(errorWords(e));
     }
@@ -53,41 +138,185 @@ export function BusinessGate({ onPersonal }: { onPersonal: () => void }) {
     void load();
   }, [load]);
 
-  const enter = useCallback(async (businessId: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      setOpen(await openBusiness(businessId));
-    } catch (e) {
-      setError(errorWords(e));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  // One business and the phone already proved: open it without a tap.
+  // The workspace on screen is the side to reopen next launch.
+  const openId = open?.business.id;
   useEffect(() => {
-    if (!home || open || tried.current) return;
-    if (home.trusted && home.seats.length === 1) {
-      tried.current = true;
-      void enter(home.seats[0]!.businessId);
-    }
-  }, [home, open, enter]);
+    if (openId) rememberSide(user.phone, "business", openId);
+  }, [openId, user.phone]);
 
-  if (open) {
-    return (
-      <BusinessWorkspace
-        open={open}
-        others={(home?.seats || []).filter((s) => s.businessId !== open.business.id)}
-        onSwitch={(id) => {
+  const enter = useCallback(
+    async (businessId: string) => {
+      setBusyId(businessId);
+      setError(null);
+      try {
+        const next = await openBusiness(businessId);
+        setCodeFor(null);
+        setOpen(next);
+        setSwitcher(null);
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "code_needed") {
+          const seat = home?.seats.find((s) => s.businessId === businessId) ?? null;
+          setSwitcher(null);
           setOpen(null);
-          void enter(id);
+          setCodeFor(seat ?? { businessId, name: "Your business", role: "Owner" });
+        } else setError(errorWords(e));
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [home],
+  );
+
+  // The business used last, or the only one: open it without a tap.
+  useEffect(() => {
+    if (!home || open || tried.current || applying || codeFor || statusView) return;
+    tried.current = true;
+    const target =
+      home.seats.find((s) => s.businessId === wanted.current) ??
+      (home.seats.length === 1 ? home.seats[0] : undefined);
+    if (!target) return;
+    if (seatTrusted(target, home)) void enter(target.businessId);
+    else setCodeFor(target);
+  }, [home, open, applying, codeFor, statusView, enter]);
+
+  const pick = (e: SwitcherEntry) => {
+    switch (e.kind) {
+      case "personal":
+        setSwitcher(null);
+        onPersonal();
+        return;
+      case "business":
+        if (e.active) {
+          setSwitcher(null);
+          return;
+        }
+        wanted.current = e.businessId;
+        if (e.needsCode) {
+          setSwitcher(null);
+          setOpen(null);
+          setCodeFor(home?.seats.find((s) => s.businessId === e.businessId) ?? null);
+        } else void enter(e.businessId);
+        return;
+      case "apply":
+        setSwitcher(null);
+        if (e.inReview) setStatusView(true);
+        else setApplying(true);
+        return;
+      case "open-personal":
+        setSwitcher(null);
+        setOpeningPersonal(true);
+        return;
+      case "add-number":
+        setSwitcher({ view: "add" });
+        return;
+      case "link-personal":
+        setSwitcher({ view: "link-personal" });
+        return;
+      case "business-home":
+        void load();
+        return;
+    }
+  };
+
+  const linkedPersonal = (next: PublicUser) => {
+    // The personal number's session replaced the business-only one: its
+    // businesses (this number's among them, now linked) reload.
+    const keep = open?.business.id ?? wanted.current;
+    setSwitcher(null);
+    const national = next.phone.replace(/^234/, "0");
+    if (/^0\d{10}$/.test(national)) rememberAccount(national, next.fullName, false);
+    rememberSide(next.phone, "business", keep);
+    wanted.current = keep;
+    forgetBusinessHome();
+    void closeBusiness();
+    setOpen(null);
+    setHome(null);
+    setNotice(null);
+    tried.current = false;
+    onUserChange(next);
+    void load();
+  };
+
+  const [loggingOut, setLoggingOut] = useState(false);
+  const signOut = () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    void logout().finally(() => {
+      setLoggingOut(false);
+      onLoggedOut();
+    });
+  };
+
+  // A business-only sign-in's own settings live on the business side.
+  const businessOnlyActions = (close: () => void): ReactNode =>
+    personal ? null : (
+      <BusinessOnlyActions
+        loggingOut={loggingOut}
+        onSecurity={() => {
+          close();
+          setPanel("security");
         }}
-        onPersonal={onPersonal}
-        onSignedOut={() => {
-          setOpen(null);
-          tried.current = true;
-          void load();
+        onSupport={() => {
+          close();
+          setPanel("support");
+        }}
+        onLogout={signOut}
+      />
+    );
+
+  const current = { side: "business" as const, businessId: open?.business.id ?? null };
+  const sheets = (
+    <>
+      <AccountSwitcherSheet
+        open={switcher !== null}
+        onOpenChange={(o) => !o && setSwitcher(null)}
+        user={user}
+        current={current}
+        initialView={switcher ?? { view: "list" }}
+        busyId={busyId}
+        onPick={pick}
+        onLinkedPersonal={linkedPersonal}
+        footer={businessOnlyActions(() => setSwitcher(null))}
+      />
+      <Dialog open={panel !== null} onOpenChange={(o) => !o && setPanel(null)}>
+        <DialogContent
+          showCloseButton={false}
+          className="nella-sheet left-0 top-auto flex max-h-[calc(var(--app-height,100dvh)-1rem)] flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-3xl p-0 sm:left-1/2 sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl"
+        >
+          <SheetGrabber />
+          <div className="flex shrink-0 items-center gap-2 px-5 pb-3 pt-1 sm:pt-5">
+            <DialogTitle className="min-w-0 flex-1 text-lg font-extrabold">
+              {panel === "security" ? "Security & PIN" : "Help & support"}
+            </DialogTitle>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-mr-2 h-11 w-11 shrink-0 rounded-full text-muted-foreground"
+              aria-label="Close"
+              onClick={() => setPanel(null)}
+            >
+              <X className="size-5!" />
+            </Button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+            {panel === "security" ? <BusinessSecuritySettings /> : null}
+            {panel === "support" ? (
+              <SupportPanel category="Something else" email={SUPPORT_EMAIL} />
+            ) : null}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+
+  if (openingPersonal) {
+    return (
+      <OpenPersonalFlow
+        onCancel={() => setOpeningPersonal(false)}
+        onDone={(next) => {
+          onUserChange(next);
+          rememberSide(next.phone, "personal");
+          onPersonal();
         }}
       />
     );
@@ -105,8 +334,69 @@ export function BusinessGate({ onPersonal }: { onPersonal: () => void }) {
     );
   }
 
+  if (statusView && home) {
+    return (
+      <BizScreen
+        title="Your business application"
+        onBack={() => setStatusView(false)}
+        backLabel="Back"
+      >
+        <NoBusiness home={home} onApply={() => (setStatusView(false), setApplying(true))} />
+      </BizScreen>
+    );
+  }
+
+  if (open) {
+    return (
+      <>
+        <BusinessWorkspace
+          key={open.business.id}
+          open={open}
+          onSwitcher={(view) => setSwitcher(view ?? { view: "list" })}
+          onPersonal={personal ? onPersonal : undefined}
+          onSignedOut={() => {
+            setOpen(null);
+            tried.current = true;
+            void load();
+          }}
+          menuExtra={businessOnlyActions}
+        />
+        {sheets}
+      </>
+    );
+  }
+
+  const others = (home?.seats.length ?? 0) > 1;
   return (
-    <BizScreen title="Nella for Business" onBack={onPersonal} backLabel="Back to personal">
+    <BizScreen
+      title="Nella for Business"
+      {...(personal ? { onBack: onPersonal } : {})}
+      backLabel="Back to personal"
+      center={
+        <button
+          type="button"
+          onClick={() => setSwitcher({ view: "list" })}
+          className="mx-auto flex min-h-11 min-w-0 max-w-full items-center gap-1 rounded-full px-3 hover:bg-accent"
+          aria-label="Nella for Business. Switch account"
+        >
+          <span className="truncate text-base font-bold">Nella for Business</span>
+          <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        </button>
+      }
+    >
+      {notice ? (
+        <NoPersonalNotice
+          text={notice}
+          onOpen={() => {
+            setNotice(null);
+            setOpeningPersonal(true);
+          }}
+          onLink={() => {
+            setNotice(null);
+            setSwitcher({ view: "link-personal" });
+          }}
+        />
+      ) : null}
       {!home ? (
         error ? (
           <div className="space-y-3">
@@ -116,34 +406,172 @@ export function BusinessGate({ onPersonal }: { onPersonal: () => void }) {
         ) : (
           <BizLoading />
         )
-      ) : home.seats.length && !home.trusted ? (
-        <CodeStep onDone={() => void load()} />
+      ) : codeFor ? (
+        <div className="space-y-3">
+          {codeFor.linked && codeFor.phone ? (
+            <>
+              <p className="break-words text-lg font-bold">Open {codeFor.name} on this phone</p>
+              <AddNumberForm
+                fixedPhone={codeFor.phone}
+                onDone={() => {
+                  const id = codeFor.businessId;
+                  void load().then(() => enter(id));
+                }}
+              />
+            </>
+          ) : (
+            <CodeStep
+              onDone={() => {
+                const id = codeFor.businessId;
+                void load().then(() => enter(id));
+              }}
+            />
+          )}
+          {others ? (
+            <BizButton variant="ghost" onClick={() => setCodeFor(null)}>
+              Choose another business
+            </BizButton>
+          ) : null}
+        </div>
       ) : home.seats.length ? (
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">Choose a business to open.</p>
-          {home.seats.map((s) => (
-            <button
-              key={s.businessId}
-              type="button"
-              disabled={busy}
-              onClick={() => void enter(s.businessId)}
-              className="flex min-h-16 w-full items-center gap-3 rounded-2xl border border-border bg-card px-4 text-left disabled:opacity-60"
-            >
-              <Store className="size-5 shrink-0 text-primary" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-semibold">{s.name}</span>
-                <span className="block text-xs text-muted-foreground">{s.role}</span>
-              </span>
-              <ChevronRight className="size-4 text-muted-foreground" />
-            </button>
-          ))}
-          {busy ? <BizLoading /> : null}
+          <AccountList
+            user={user}
+            home={home}
+            current={{ side: "business", businessId: null }}
+            busyId={busyId}
+            onPick={(e) => {
+              if (e.kind === "add-number") setSwitcher({ view: "add" });
+              else if (e.kind === "link-personal") setSwitcher({ view: "link-personal" });
+              else pick(e);
+            }}
+          />
           <BizError text={error} />
         </div>
       ) : (
-        <NoBusiness home={home} onApply={() => setApplying(true)} />
+        <>
+          <NoBusiness home={home} onApply={() => setApplying(true)} />
+          <BizButton
+            variant="outline"
+            className="mt-3"
+            onClick={() => setSwitcher({ view: "add" })}
+          >
+            <Plus />
+            My business is on another number
+          </BizButton>
+          {!personal ? (
+            <div className="mt-3 space-y-2">
+              <BizButton variant="outline" onClick={() => setOpeningPersonal(true)}>
+                <UserRound />
+                Open a personal account
+              </BizButton>
+              <BizButton variant="ghost" onClick={() => setSwitcher({ view: "link-personal" })}>
+                <Link2 />
+                Link my personal account
+              </BizButton>
+            </div>
+          ) : null}
+        </>
       )}
+      {!personal ? <div className="mt-6">{businessOnlyActions(() => undefined)}</div> : null}
+      {sheets}
     </BizScreen>
+  );
+}
+
+/** Security, help and log out for a business-only sign-in. */
+function BusinessOnlyActions({
+  loggingOut,
+  onSecurity,
+  onSupport,
+  onLogout,
+}: {
+  loggingOut: boolean;
+  onSecurity: () => void;
+  onSupport: () => void;
+  onLogout: () => void;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <div className="space-y-2">
+      <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+        <ActionRow icon={KeyRound} label="Security & PIN" onClick={onSecurity} />
+        <ActionRow icon={CircleHelp} label="Help & support" onClick={onSupport} />
+        <ActionRow icon={LogOut} label="Log out" onClick={() => setConfirm(true)} />
+      </div>
+      {confirm ? (
+        <div className="rounded-xl bg-muted p-3">
+          <p className="text-sm font-semibold">Log out of Nella?</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Log back in with your phone number and PIN. This phone will ask for a WhatsApp code once
+            before it opens your business again.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <Button variant="outline" className="h-11 flex-1" onClick={() => setConfirm(false)}>
+              Stay
+            </Button>
+            <Button
+              variant="destructive"
+              className="h-11 flex-1"
+              disabled={loggingOut}
+              onClick={onLogout}
+            >
+              {loggingOut ? "Logging out…" : "Log out"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ActionRow({
+  icon: Icon,
+  label,
+  onClick,
+}: {
+  icon: typeof KeyRound;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-h-12 w-full items-center gap-3 px-3 text-left text-[15px] hover:bg-accent"
+    >
+      <Icon className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1">{label}</span>
+    </button>
+  );
+}
+
+/** A personal-banking screen was asked for on a business-only sign-in. */
+function NoPersonalNotice({
+  text,
+  onOpen,
+  onLink,
+}: {
+  text: string;
+  onOpen: () => void;
+  onLink: () => void;
+}) {
+  return (
+    <BizCard className="mb-4 space-y-3 border-primary/30 bg-primary/5">
+      <div className="flex gap-3">
+        <UserRound className="mt-0.5 size-5 shrink-0 text-primary" />
+        <p className="text-sm leading-relaxed">{text}</p>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <BizButton className="h-11" onClick={onOpen}>
+          Open one
+        </BizButton>
+        <BizButton className="h-11" variant="outline" onClick={onLink}>
+          Link mine
+        </BizButton>
+      </div>
+    </BizCard>
   );
 }
 

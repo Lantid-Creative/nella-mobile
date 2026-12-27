@@ -1,26 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CalendarDays,
+  ChevronDown,
   ChevronRight,
   ExternalLink,
   HandCoins,
   LayoutDashboard,
   MessageSquare,
+  Phone,
   Repeat,
   ShoppingBag,
   ShoppingCart,
   Wallet,
 } from "lucide-react";
-import {
-  biz,
-  BusinessSignedOut,
-  closeBusiness,
-  naira,
-  type BizRole,
-  type BizSeat,
-  type OpenBusiness,
-} from "@/lib/business-api";
+import { biz, BusinessSignedOut, naira, type BizRole, type OpenBusiness } from "@/lib/business-api";
+import type { SwitcherView } from "@/components/account-switcher";
 import { openExternal } from "@/lib/open-external";
 import { BUSINESS_TAB_KEY } from "@/lib/notification-route";
 import { cn } from "@/lib/utils";
@@ -80,18 +75,20 @@ const TAB_LABEL: Record<BizTab, { label: string; icon: typeof LayoutDashboard }>
 
 export function BusinessWorkspace({
   open,
-  others,
-  onSwitch,
+  onSwitcher,
   onPersonal,
   onSignedOut,
+  menuExtra,
 }: {
   open: OpenBusiness;
-  others: BizSeat[];
-  onSwitch: (businessId: string) => void;
-  onPersonal: () => void;
+  /** The account switcher (Personal, other businesses, add a number). */
+  onSwitcher: (view?: SwitcherView) => void;
+  /** Back to the personal side; absent for a business-only sign-in. */
+  onPersonal?: (() => void) | undefined;
   onSignedOut: () => void;
+  /** More actions for the menu (a business-only sign-in: security, help, log out). */
+  menuExtra?: (close: () => void) => ReactNode;
 }) {
-  const qc = useQueryClient();
   const [tab, setTabState] = useState<BizTab>(() => pushedTab() ?? "today");
   // A new tab opens at its top, not wherever the last one was scrolled to.
   const setTab = (t: BizTab) => {
@@ -117,10 +114,10 @@ export function BusinessWorkspace({
     if (!tabs.includes(tab)) setTabState("today");
   }, [tabs, tab]);
 
-  const leave = async (then: () => void) => {
+  // Going to the personal side keeps this business open on the phone, so
+  // coming back is instant (sign-out closes it).
+  const leave = (then: () => void) => {
     setMenu(false);
-    await closeBusiness();
-    qc.removeQueries({ queryKey: ["biz"] });
     then();
   };
 
@@ -155,8 +152,24 @@ export function BusinessWorkspace({
     <BizScreen
       title={open.business.name}
       subtitle={`Nella for Business · ${role}`}
-      onBack={() => void leave(onPersonal)}
+      {...(onPersonal ? { onBack: () => leave(onPersonal) } : {})}
       backLabel="Back to personal"
+      center={
+        <button
+          type="button"
+          onClick={() => onSwitcher()}
+          aria-label={`${open.business.name}, ${role}. Switch account`}
+          className="mx-auto flex min-h-11 min-w-0 max-w-full items-center gap-1 rounded-full px-3 hover:bg-accent"
+        >
+          <span className="min-w-0 text-center">
+            <span className="block truncate text-base font-bold leading-tight">
+              {open.business.name}
+            </span>
+            <span className="block truncate text-xs text-muted-foreground">{role} · Switch</span>
+          </span>
+          <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        </button>
+      }
       right={
         <button
           type="button"
@@ -231,19 +244,23 @@ export function BusinessWorkspace({
               <ExternalLink />
               Full dashboard on the website
             </BizButton>
-            {others.map((s) => (
-              <BizButton
-                key={s.businessId}
-                variant="outline"
-                onClick={() => void leave(() => onSwitch(s.businessId))}
-              >
-                <Repeat />
-                Switch to {s.name}
-              </BizButton>
-            ))}
-            <BizButton variant="ghost" onClick={() => void leave(onPersonal)}>
-              Back to my personal account
+            <BizButton variant="outline" onClick={() => leave(() => onSwitcher())}>
+              <Repeat />
+              Switch account
             </BizButton>
+            <BizButton
+              variant="outline"
+              onClick={() => leave(() => onSwitcher({ view: "numbers" }))}
+            >
+              <Phone />
+              Business numbers
+            </BizButton>
+            {menuExtra?.(() => setMenu(false))}
+            {onPersonal ? (
+              <BizButton variant="ghost" onClick={() => leave(onPersonal)}>
+                Back to my personal account
+              </BizButton>
+            ) : null}
           </div>
         </DialogContent>
       </Dialog>

@@ -24,6 +24,19 @@ export interface PublicUser {
   bankName: string;
   onboardingComplete: boolean;
   kycStep: number;
+  /**
+   * A personal Nella account (27 Dec 2026). False for a business-only sign-in
+   * ("I have a business on Nella"): no chat, balance or personal money, only
+   * the business side. An older server never sends it: true.
+   */
+  hasPersonal: boolean;
+  /** Businesses this login can open (own number and linked numbers); null when the server did not say. */
+  businesses: number | null;
+}
+
+/** A personal account the chat and the money screens can use. */
+export function hasPersonalAccount(user: PublicUser | null | undefined): boolean {
+  return !!user && user.hasPersonal !== false;
 }
 
 export interface Transaction {
@@ -133,6 +146,14 @@ const DEVICE_KEY = "nella.device.v1";
 /** Fired on window when the session is gone and the customer must sign in again. */
 export const UNAUTHORIZED_EVENT = "nella-unauthorized";
 
+/**
+ * Fired on window when a personal-banking call was refused because this is a
+ * business-only sign-in (403 no_personal_account): the app goes to the
+ * business side and offers to open or link a personal account instead of
+ * showing an error.
+ */
+export const NO_PERSONAL_EVENT = "nella-no-personal";
+
 interface StoredSession {
   accessToken: string;
   refreshToken: string;
@@ -170,6 +191,11 @@ export function readPublicUser(value: unknown): PublicUser {
     bankName: text(v["bankName"]) || "VFD Microfinance Bank",
     onboardingComplete: v["onboardingComplete"] === true,
     kycStep: finite(v["kycStep"], 0),
+    hasPersonal: v["hasPersonal"] !== false,
+    businesses:
+      v["businesses"] === undefined || v["businesses"] === null
+        ? null
+        : Math.max(0, Math.floor(finite(v["businesses"], 0))),
   };
 }
 
@@ -351,6 +377,7 @@ function refreshSession(): Promise<boolean> {
         accessToken: string;
         refreshToken: string;
         expiresIn: number;
+        user?: unknown;
       }>("/api/mobile/v1/auth/refresh", {
         method: "POST",
         headers: { "x-nella-device": deviceId() },
@@ -359,10 +386,13 @@ function refreshSession(): Promise<boolean> {
       // Signed out (or someone else signed in) while this was in flight.
       if (session !== current) return session !== null;
       const grant = requireGrant(rotated);
+      // Newer servers send the account with the tokens (personal or business-only).
+      const fresh =
+        rotated.user && typeof rotated.user === "object" ? readPublicUser(rotated.user) : null;
       saveSession({
         ...grant,
         expiresAt: Date.now() + rotated.expiresIn * 1000,
-        user: current.user,
+        user: fresh?.phone ? fresh : current.user,
       });
       return true;
     } catch (error) {
@@ -381,6 +411,30 @@ function unauthorized(): ApiError {
   return new ApiError(401, "unauthorized", "Your session expired. Please sign in again.");
 }
 
+/**
+ * A 401 that means the session is no good. A 401 with another code is a
+ * refusal of what was typed (wrong_pin, invalid_credentials): it must never
+ * sign the customer out.
+ */
+function sessionRefused(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    error.status === 401 &&
+    (error.code === "unauthorized" || error.code === "http_401")
+  );
+}
+
+/** A personal route refused a business-only sign-in: tell the app (it rethrows as usual). */
+function noticeNoPersonal(error: unknown): void {
+  if (
+    error instanceof ApiError &&
+    error.status === 403 &&
+    error.code === "no_personal_account" &&
+    typeof window !== "undefined"
+  )
+    window.dispatchEvent(new CustomEvent(NO_PERSONAL_EVENT, { detail: error.message }));
+}
+
 /** An authenticated call: refreshes early, one silent refresh on 401, then signed out. */
 async function authed<T>(path: string, init: CallInit = {}): Promise<T> {
   await initSession();
@@ -397,7 +451,8 @@ async function authed<T>(path: string, init: CallInit = {}): Promise<T> {
       headers: { ...authHeaders(first.accessToken), ...(init.headers || {}) },
     });
   } catch (error) {
-    if (!(error instanceof ApiError) || error.status !== 401) throw error;
+    noticeNoPersonal(error);
+    if (!sessionRefused(error)) throw error;
     // Another call may already have rotated the token while this one was out.
     const rotated = session !== first && session !== null;
     if (!rotated && !(await refreshSession())) throw unauthorized();
@@ -409,8 +464,15 @@ async function authed<T>(path: string, init: CallInit = {}): Promise<T> {
         headers: { ...authHeaders(now.accessToken), ...(init.headers || {}) },
       });
     } catch (retryError) {
-      if (retryError instanceof ApiError && retryError.status === 401) {
-        if (session === now) sessionEnded("Your session expired. Please sign in again.");
+      noticeNoPersonal(retryError);
+      if (sessionRefused(retryError)) {
+        // A personal account that appeared on a business-only number says so
+        // ("Sign in again with your Nella PIN to open your personal account.").
+        const why =
+          retryError.code === "unauthorized" && retryError.message
+            ? retryError.message
+            : "Your session expired. Please sign in again.";
+        if (session === now) sessionEnded(why);
         throw unauthorized();
       }
       throw retryError;
@@ -494,6 +556,18 @@ export async function signOut(): Promise<void> {
   } catch {
     /* offline, or already expired */
   }
+}
+
+/**
+ * Replace the signed-in account's details with what the server just sent
+ * (personal/open turns a business-only sign-in into a personal one).
+ */
+export function updateStoredUser(value: unknown): PublicUser | null {
+  if (!session) return null;
+  const user = readPublicUser(value);
+  if (!user.phone) return session.user;
+  saveSession({ ...session, user });
+  return user;
 }
 
 /** Re-read the account (name, tier, KYC) after sign-in, on launch and on resume. */
@@ -824,16 +898,18 @@ export async function adoptSession(res: {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
-  user: PublicUser;
-}): Promise<void> {
+  user: unknown;
+}): Promise<PublicUser> {
   await initSession();
   const grant = requireGrant(res);
   signedOutReason = null;
+  const user = readPublicUser(res.user);
   saveSession({
     ...grant,
     expiresAt: Date.now() + finite(res.expiresIn, 1800) * 1000,
-    user: readPublicUser(res.user),
+    user,
   });
+  return user;
 }
 
 /** An authenticated binary download (statement PDF). One silent refresh on 401. */

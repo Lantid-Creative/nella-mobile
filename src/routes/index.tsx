@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { currentUser, initSession } from "@/lib/api";
+import { launchPath, takeLaunch } from "@/lib/account-side";
 import { NellaMascot } from "@/components/nella-mascot";
 import { LockKeyhole } from "lucide-react";
 import nellaFooterLogo from "@/assets/nella-footer-logo.png";
@@ -37,11 +38,14 @@ function SplashScreen() {
     // signed-in customer goes straight to the chat with no pause.
     void router.preloadRoute({ to: "/chat" }).catch(() => undefined);
     void router.preloadRoute({ to: "/auth" }).catch(() => undefined);
+    void router.preloadRoute({ to: "/business" }).catch(() => undefined);
     let t: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false;
     const go = () => {
       if (currentUser()) {
-        navigate({ to: "/chat", replace: true });
+        // The side used last (business-only sign-ins: always the business).
+        takeLaunch();
+        void navigate({ to: launchPath(currentUser()), replace: true });
         return;
       }
       setLeaving(true);
@@ -64,10 +68,10 @@ function SplashScreen() {
         if (!leaving) {
           setLeaving(true);
           void initSession().then(() =>
-            setTimeout(
-              () => navigate({ to: currentUser() ? "/chat" : "/auth", replace: true }),
-              260,
-            ),
+            setTimeout(() => {
+              takeLaunch();
+              void navigate({ to: launchPath(currentUser()), replace: true });
+            }, 260),
           );
         }
       }}

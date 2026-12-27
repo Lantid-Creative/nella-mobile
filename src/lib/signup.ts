@@ -270,6 +270,20 @@ const CODES: Record<string, { message: string; step: SignupStep | null }> = {
   },
 };
 
+/**
+ * The sentence and step for a sign-up refusal code (also used by "Open a
+ * personal account" from a business sign-in, which answers the same codes).
+ */
+export function signupProblem(
+  code: string,
+  message?: string | null,
+): { message: string; step: SignupStep | null } {
+  const known = CODES[code];
+  return known
+    ? { message: known.message, step: known.step }
+    : { message: message || "Please check your details and try again.", step: null };
+}
+
 /** Turn anything the sign-up calls throw into a SignupError the screen can show. */
 export function toSignupError(err: unknown): SignupError {
   if (err instanceof SignupError) return err;

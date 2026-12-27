@@ -9,7 +9,7 @@
 // in on this phone never sees it) and holds plain words only, with amounts
 // and account numbers masked (chat-store.ts). clearAllChats() remains for
 // removing them on purpose.
-import { currentUser, signOut } from "./api";
+import { currentUser, hasPersonalAccount, signOut } from "./api";
 import { clearLockSetting } from "./app-lock";
 import { forgetBusiness } from "./business-api";
 import { clearPending } from "./payment-reconcile";
@@ -49,7 +49,9 @@ export async function logout(): Promise<void> {
   const user = currentUser();
   if (user?.phone) {
     const national = user.phone.replace(/^234/, "0");
-    if (/^0\d{10}$/.test(national)) rememberAccount(national, user.fullName);
+    // A business-only sign-in is remembered as one: its Forgot PIN is the WhatsApp code.
+    if (/^0\d{10}$/.test(national))
+      rememberAccount(national, user.fullName, !hasPersonalAccount(user));
   }
   try {
     // While the session is still valid: stop pushes to this phone first, and

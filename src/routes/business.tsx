@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { currentUser, initSession } from "@/lib/api";
+import { currentUser, initSession, me, type PublicUser } from "@/lib/api";
+import { rememberSide } from "@/lib/account-side";
 import { BusinessGate } from "@/components/business/business-gate";
 
 /**
@@ -10,6 +11,10 @@ import { BusinessGate } from "@/components/business/business-gate";
  * owns or works for a business confirms a WhatsApp code once on this phone and
  * then opens it with the app's own PIN; a number without one can apply here,
  * the same application as the WhatsApp chat, reviewed by the same team.
+ *
+ * Business-only sign-ins (27 Dec 2026, no personal Nella account) live here:
+ * the chat sends them back, and the switcher offers to open or link a
+ * personal account.
  */
 export const Route = createFileRoute("/business")({
   head: () => ({
@@ -27,21 +32,37 @@ export const Route = createFileRoute("/business")({
 
 function BusinessPage() {
   const navigate = useNavigate();
-  const [ready, setReady] = useState(false);
+  const [user, setUser] = useState<PublicUser | null>(() => currentUser());
   useEffect(() => {
     let cancelled = false;
     void initSession().then(() => {
       if (cancelled) return;
-      if (!currentUser()) {
+      const u = currentUser();
+      if (!u) {
         void navigate({ to: "/auth", replace: true });
         return;
       }
-      setReady(true);
+      setUser(u);
+      // Fresh account details (a personal account opened on WhatsApp, say).
+      void me()
+        .then((fresh) => !cancelled && setUser(fresh))
+        .catch(() => undefined);
     });
     return () => {
       cancelled = true;
     };
   }, [navigate]);
-  if (!ready) return <div className="min-h-dvh bg-background" />;
-  return <BusinessGate onPersonal={() => void navigate({ to: "/chat" })} />;
+  if (!user) return <div className="min-h-dvh bg-background" />;
+  return (
+    <BusinessGate
+      key={user.phone}
+      user={user}
+      onUserChange={setUser}
+      onPersonal={() => {
+        rememberSide(currentUser()?.phone, "personal");
+        void navigate({ to: "/chat" });
+      }}
+      onLoggedOut={() => void navigate({ to: "/auth", replace: true })}
+    />
+  );
 }

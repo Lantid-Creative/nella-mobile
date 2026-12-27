@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import {
   Bell,
   CalendarClock,
@@ -46,6 +46,7 @@ export function ProfileSheet({
   loggingOut,
   onLogout,
   onSettings,
+  accounts,
 }: {
   menu: boolean;
   setMenu: (open: boolean) => void;
@@ -62,6 +63,8 @@ export function ProfileSheet({
   onLogout: () => void;
   /** Open a settings section (security, alerts, language, email). */
   onSettings: (section: SettingsSection) => void;
+  /** The account switcher: Personal and the businesses, one tap apart. */
+  accounts?: ReactNode;
 }) {
   const theme = useTheme();
   const dragStart = useRef<number | null>(null);
@@ -199,6 +202,14 @@ export function ProfileSheet({
                 <p className="text-xs text-muted-foreground">+234 {formatPhone(user.phone)}</p>
               </div>
             </div>
+            {accounts ? (
+              <section aria-label="Switch account" className="space-y-2">
+                <h3 className="px-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                  Switch account
+                </h3>
+                {accounts}
+              </section>
+            ) : null}
             <div className="my-3 h-px bg-border" />
             <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <span className="text-sm font-semibold" id="appearance-label">
@@ -271,11 +282,13 @@ export function ProfileSheet({
                 onClick={() => onSettings("language")}
               />
               <ProfileAction icon={Mail} label="Email" onClick={() => onSettings("email")} />
-              <ProfileAction
-                icon={Store}
-                label="Nella for Business"
-                onClick={() => onOpen("business")}
-              />
+              {accounts ? null : (
+                <ProfileAction
+                  icon={Store}
+                  label="Nella for Business"
+                  onClick={() => onOpen("business")}
+                />
+              )}
               <ProfileAction
                 icon={CircleHelp}
                 label="Help & support"

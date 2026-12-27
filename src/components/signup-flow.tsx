@@ -677,7 +677,7 @@ function SectionProgress({ current }: { current: number }) {
   );
 }
 
-function ElevenDigits({
+export function ElevenDigits({
   label,
   value,
   onChange,

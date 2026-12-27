@@ -12,10 +12,13 @@ export function BizScreen({
   backLabel = "Back",
   right,
   footer,
+  center,
   children,
 }: {
   title: string;
   subtitle?: string;
+  /** Replaces the title in the middle of the bar (the account switcher). */
+  center?: ReactNode;
   onBack?: () => void;
   backLabel?: string;
   right?: ReactNode;
@@ -39,10 +42,14 @@ export function BizScreen({
           ) : (
             <span className="w-11" />
           )}
-          <div className="min-w-0 text-center">
-            <p className="truncate text-base font-bold">{title}</p>
-            {subtitle ? <p className="truncate text-xs text-muted-foreground">{subtitle}</p> : null}
-          </div>
+          {center ?? (
+            <div className="min-w-0 text-center">
+              <p className="truncate text-base font-bold">{title}</p>
+              {subtitle ? (
+                <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+              ) : null}
+            </div>
+          )}
           <div className="flex min-w-11 justify-end">{right}</div>
         </div>
       </header>
