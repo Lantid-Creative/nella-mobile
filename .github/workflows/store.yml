@@ -27,7 +27,7 @@ on:
       mode:
         description: "build compiles only; testflight uploads a signed build to TestFlight (iOS); listing pushes text and screenshots; release also uploads and submits; submit (iOS) sends the newest uploaded build for review without building"
         type: choice
-        options: [release, testflight, listing, build, submit]
+        options: [release, testflight, listing, build, submit, testflight_cleanup]
         default: release
       play_track:
         description: "Android only: internal uploads a draft for testers; production sends the release to Google for review and rolls it out when approved"
@@ -67,7 +67,7 @@ jobs:
     name: App Store
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.mode != 'submit' && (inputs.platform == 'both' || inputs.platform == 'ios'))
+      (github.event_name == 'workflow_dispatch' && inputs.mode != 'submit' && inputs.mode != 'testflight_cleanup' && (inputs.platform == 'both' || inputs.platform == 'ios'))
     runs-on: macos-latest
     # A build and upload takes ~5 minutes; macOS minutes cost ~10x Linux, so a
     # stuck run must not sit here (review submission waits in ios-submit).
@@ -183,11 +183,33 @@ jobs:
           IOS_BUILD_INPUT: ${{ inputs.ios_build }}
           RUN_NUMBER: ${{ github.run_number }}
 
+  testflight-cleanup:
+    name: TestFlight cleanup
+    # Expires every TestFlight build except ios_build (and the build on the
+    # live or in-review version). Expiring cannot be undone.
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'testflight_cleanup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+      - name: Expire older TestFlight builds
+        run: bundle exec fastlane ios testflight_cleanup
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_KEY_CONTENT }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          IOS_BUILD_INPUT: ${{ inputs.ios_build }}
+
   android:
     name: Google Play
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/android-v')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.mode != 'submit' && (inputs.platform == 'both' || inputs.platform == 'android'))
+      (github.event_name == 'workflow_dispatch' && inputs.mode != 'submit' && inputs.mode != 'testflight_cleanup' && (inputs.platform == 'both' || inputs.platform == 'android'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

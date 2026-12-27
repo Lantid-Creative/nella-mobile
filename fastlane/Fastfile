@@ -238,6 +238,30 @@ platform :ios do
     )
   end
 
+  desc "Expire every TestFlight build except KEEP_BUILD (and any build on the live or in-review version)"
+  lane :testflight_cleanup do
+    keep = ENV["IOS_BUILD_INPUT"].to_s.strip
+    UI.user_error!("Name the build to keep (ios_build input): nothing was expired.") if keep.empty?
+    asc_api_key
+    app = Spaceship::ConnectAPI::App.find(CredentialsManager::AppfileConfig.try_fetch_value(:app_identifier))
+    builds = app.get_builds(filter: { expired: "false" }, limit: 200).to_a
+    UI.user_error!("Build #{keep} is not on TestFlight: nothing was expired.") unless builds.any? { |b| b.version.to_s == keep }
+    # Never expire what Apple is reviewing or what customers have.
+    protected_ids = []
+    app.get_app_store_versions.each do |v|
+      next if v.build.nil? || %w[PREPARE_FOR_SUBMISSION DEVELOPER_REJECTED].include?(v.app_store_state.to_s)
+      protected_ids << v.build.id
+    end
+    builds.each do |b|
+      if b.version.to_s == keep || protected_ids.include?(b.id)
+        UI.message("Keeping build #{b.version}")
+        next
+      end
+      UI.message("Expiring build #{b.version}")
+      Spaceship::ConnectAPI.patch_builds(build_id: b.id, attributes: { expired: true })
+    end
+  end
+
   desc "Build a signed app and upload it to TestFlight only: no listing, no review"
   lane :beta do
     api_key = asc_api_key
