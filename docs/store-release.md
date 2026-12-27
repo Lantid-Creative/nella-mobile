@@ -360,8 +360,9 @@ Fill them once in the console:
   ads, no gambling, no purchases → expect _Everyone / PEGI 3_.
 - **Data safety** → collected and shared, as in the table in §2b; encrypted in
   transit; no tracking.
-- **App access** → _Restricted_: sign-in required. Add the **live test account**
-  `07074430088` / `1011` as "Live Test Account" in the declaration.
+- **App access** → _Restricted_: sign-in required. Add the **live test account** (phone and PIN) as "Live Test Account" in the
+  declaration. The login is kept in the consoles and with the owner, never in
+  this public repo.
 - **Ads** → No.
 - **Government apps / Health apps** → No.
 
@@ -409,8 +410,8 @@ it in the console, or the two drift apart.
 > Below is a LIVE TEST ACCOUNT on our production service — a real Nella wallet
 > with a real balance, not a sandbox or a demo mode. Sign in with:
 >
-> Phone: +234 707 443 0088
-> PIN: 1011
+> Phone: (the test account phone, entered in App Store Connect)
+> PIN: (the test account PIN, entered in App Store Connect)
 >
 > Please do not send money to arbitrary accounts — the transfer screen validates
 > a recipient name with the bank before a payment can be quoted. Bills and
