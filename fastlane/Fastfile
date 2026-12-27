@@ -183,6 +183,10 @@ platform :ios do
       api_key: api_key,
       ipa: lane_context[SharedValues::IPA_OUTPUT_PATH],
       app_version: CONFIG.fetch("appVersion"),
+      # The Deliverfile says skip_binary_upload(true) for the listing lanes; the
+      # lanes that ship a build must say false here, or deliver sends only the
+      # text and screenshots and Apple never gets the build (27 Dec 2026).
+      skip_binary_upload: false,
       skip_app_version_update: false,
       # Waiting for Apple to process the build happens in the submit lane, on a
       # Linux runner: a macOS runner bills ~10x per minute and this wait can
@@ -290,6 +294,10 @@ platform :ios do
       api_key: api_key,
       ipa: lane_context[SharedValues::IPA_OUTPUT_PATH],
       app_version: CONFIG.fetch("appVersion"),
+      # The Deliverfile says skip_binary_upload(true) for the listing lanes; the
+      # lanes that ship a build must say false here, or deliver sends only the
+      # text and screenshots and Apple never gets the build (27 Dec 2026).
+      skip_binary_upload: false,
       skip_metadata: true,
       skip_screenshots: true,
       submit_for_review: false,
