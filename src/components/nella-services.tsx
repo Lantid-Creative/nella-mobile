@@ -43,6 +43,8 @@ import { NellaMascot } from "@/components/nella-mascot";
 import { ReceiptImage } from "@/components/chat/receipt-image";
 import { StatementDownload } from "@/components/statement-download";
 import { ReferralsPanel } from "@/components/referrals-panel";
+import { RequestsPanel } from "@/components/requests-panel";
+import { TopupsPanel } from "@/components/topups-panel";
 import { ScheduledPanel, SupportPanel } from "@/components/menu-panels";
 import { ReceiptPdfButton } from "@/components/receipt-pdf-button";
 import { ReceiptEmailButton } from "@/components/receipt-email-button";
@@ -65,6 +67,7 @@ import {
   type Transaction,
 } from "@/lib/api";
 import { SERVICE_LABELS, type AppPanel, type ReceiptPreview } from "@/lib/app-provisions";
+import { settingsShortcut } from "@/lib/settings-shortcuts";
 
 const SUPPORT_EMAIL = "support@usenella.com";
 
@@ -83,6 +86,9 @@ const TITLES: Record<AppPanel, string> = {
   insights: "Spending & statements",
   business: "Nella for business",
   referrals: "Referrals & ambassadors",
+  crypto: "Crypto",
+  requests: "Payment requests",
+  topups: "Recurring top-ups",
 };
 /**
  * The menu shows what is possible; the chat does it all (owner, 27 Dec 2026:
@@ -139,12 +145,22 @@ export function NellaServices({
   });
   const bodyRef = useRef<HTMLDivElement>(null);
   const drag = useSheetDrag();
+  // A "Freeze my account" chip opens the freeze right here (28 Dec 2026).
+  const [freezeNow, setFreezeNow] = useState(false);
   useEffect(() => {
     setSupport({ category: "Transfer issue", reference: "", details: "" });
   }, [user.phone]);
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    setFreezeNow(false);
   }, [panel]);
+  // Chips that are a settings screen open it instead of going to the chat.
+  const tapAsk = (t: string) => {
+    const shortcut = settingsShortcut(t);
+    if (shortcut === "alerts" && onOpenSettings) onOpenSettings("notifications");
+    else if (shortcut === "freeze") setFreezeNow(true);
+    else onAsk?.(t);
+  };
   return (
     <Dialog
       open={panel !== null}
@@ -213,7 +229,7 @@ export function NellaServices({
                       key={t}
                       variant="plain"
                       size="none"
-                      onClick={() => onAsk(t)}
+                      onClick={() => tapAsk(t)}
                       className="tap-44 h-9 rounded-full border border-primary/30 bg-background px-3 text-xs font-semibold text-primary hover:bg-primary/10"
                     >
                       “{t}”
@@ -230,7 +246,7 @@ export function NellaServices({
               setSupport={setSupport}
               onOpenSettings={onOpenSettings}
               onBillQuoted={onBillQuoted}
-              openFreeze={openFreeze}
+              openFreeze={openFreeze || freezeNow}
             />
           </ErrorBoundary>
         </div>
@@ -388,6 +404,8 @@ function PanelBody({
     return <SupportPanel reference={reference} category={supportCategory} email={SUPPORT_EMAIL} />;
   if (panel === "insights") return <InsightsPanel onChange={onChange} />;
   if (panel === "referrals") return <ReferralsPanel />;
+  if (panel === "requests") return <RequestsPanel />;
+  if (panel === "topups") return <TopupsPanel user={user} />;
   return (
     <div className="space-y-4">
       <Info

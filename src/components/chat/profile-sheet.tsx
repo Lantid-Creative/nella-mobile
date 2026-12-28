@@ -1,8 +1,11 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Bell,
+  Bitcoin,
   CalendarClock,
   Gift,
+  HandCoins,
+  Repeat,
   ChevronRight,
   CircleHelp,
   History,
@@ -31,6 +34,22 @@ import { useTheme } from "@/lib/theme";
 import type { SettingsSection } from "@/components/settings/settings-sheet";
 import { EmailBadge } from "@/components/settings/email-flow";
 import { useEmailState } from "@/lib/customer-email";
+import { cryptoOfferedNow, knownCryptoOffer } from "@/lib/crypto-api";
+
+/** Only when the server says crypto is open to this customer (asked once per account). */
+function useCryptoOpen(phone: string): boolean {
+  const [open, setOpen] = useState(() => knownCryptoOffer() === true);
+  useEffect(() => {
+    let live = true;
+    void cryptoOfferedNow().then((v) => {
+      if (live) setOpen(v);
+    });
+    return () => {
+      live = false;
+    };
+  }, [phone]);
+  return open;
+}
 
 /** The profile sheet behind the header avatar: account views, theme, clear chat, log out. */
 export function ProfileSheet({
@@ -69,6 +88,7 @@ export function ProfileSheet({
   accounts?: ReactNode;
 }) {
   const theme = useTheme();
+  const cryptoOpen = useCryptoOpen(user.phone);
   const dragStart = useRef<number | null>(null);
   const draggedProfile = useRef(false);
   // Pull the sheet down from its content, like a native sheet: only while the
@@ -280,7 +300,7 @@ export function ProfileSheet({
               />
               <ProfileAction
                 icon={Languages}
-                label="Language · English or Pidgin"
+                label="Language · English, Pidgin, Hausa, Yorùbá, Igbo"
                 onClick={() => onSettings("language")}
               />
               <EmailAction onClick={() => onSettings("email")} />
@@ -307,10 +327,27 @@ export function ProfileSheet({
                 onClick={() => onOpen("scheduled")}
               />
               <ProfileAction
+                icon={HandCoins}
+                label="Payment requests"
+                onClick={() => onOpen("requests")}
+              />
+              <ProfileAction
+                icon={Repeat}
+                label="Recurring top-ups"
+                onClick={() => onOpen("topups")}
+              />
+              <ProfileAction
                 icon={Gift}
                 label="Referrals & ambassadors"
                 onClick={() => onOpen("referrals")}
               />
+              {cryptoOpen && (
+                <ProfileAction
+                  icon={Bitcoin}
+                  label="Crypto · buy, sell & send"
+                  onClick={() => onOpen("crypto")}
+                />
+              )}
             </div>
             {confirmClear ? (
               <div className="mt-2 rounded-xl bg-muted p-3">

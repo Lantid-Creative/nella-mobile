@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { initBackButton, isNativeShell, syncSystemBars } from "@/lib/native";
 import { BACK_EVENT, handleBack } from "@/lib/back-stack";
+import { setSecureScreen } from "@/lib/secure-screen";
 
 /**
  * Wires the native shell: the Android back button, the system bars that
@@ -39,6 +40,11 @@ export function useNativeShell() {
     if (!isNativeShell()) return;
 
     void initBackButton();
+    // Privacy screen on from the first frame: Android already starts with
+    // FLAG_SECURE (MainActivity), but on iPhone the app-switcher cover only
+    // exists once the plugin is enabled — before, the snapshot showed the
+    // chat, balances and account numbers until a card was revealed.
+    void setSecureScreen(true);
 
     const applyBars = () => {
       const dark = document.documentElement.classList.contains("dark");

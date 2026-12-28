@@ -112,6 +112,8 @@ export interface SavingsCard {
   totalKobo: number;
   plans: SavingsPlan[];
   autosave?: { amountKobo: number; frequency: "daily" | "weekly" | "monthly"; active: boolean };
+  /** The server says interest is switched on. Until then no rate or "earn more" copy is shown. */
+  interestLive?: boolean;
 }
 
 export interface SpendingCategory {
@@ -216,8 +218,19 @@ export interface SupportCard {
   thread: SupportThread | null;
 }
 
+/** What the crypto home opens on, from the customer's words ("buy usdt 20k"). */
+export interface CryptoHomeAsk {
+  action?: "buy" | "sell" | "send" | "receive";
+  nairaKobo?: number;
+  tokens?: number;
+  all?: boolean;
+  address?: string;
+}
+
 export interface CryptoCard {
   kind: "crypto";
+  /** Buying/selling is open: draw the crypto home (GET /crypto/home). Absent = deposits only. */
+  home?: CryptoHomeAsk;
   pairs?: { pair: string; token: string; network: string }[];
   deposit?: {
     address: string;
@@ -242,6 +255,10 @@ export interface LimitsCard {
   tier: string;
   perTransferKobo: number | null; // null = no cap
   upgradeHint?: string;
+  /** The next tier: what it allows and needs (server tier-upgrade.ts). */
+  next?: { tier: string; perTransferKobo: number | null; needs: string[] };
+  /** Documents are with the team for review. */
+  upgradePending?: boolean;
 }
 
 export type Card =

@@ -3,6 +3,7 @@ import { __resetForTests } from "./api";
 import { billCategoriesV2, validateBillV2 } from "./api-v2";
 import {
   MORE_BILLS_CHIP,
+  TOPUPS_CHIP,
   __resetBillsExtraForTests,
   cleanBillId,
   customerIdLabel,
@@ -168,9 +169,9 @@ describe("bills API helpers", () => {
 
   it("drops the extra chip only when the server offers none", async () => {
     route(() => json({ ok: true, categories: ["airtime", "data"] }));
-    expect(serviceChoices(["Buy airtime"])).toEqual(["Buy airtime", MORE_BILLS_CHIP]);
+    expect(serviceChoices(["Buy airtime"])).toEqual(["Buy airtime", MORE_BILLS_CHIP, TOPUPS_CHIP]);
     await offeredExtraCategories();
-    expect(serviceChoices(["Buy airtime"])).toEqual(["Buy airtime"]);
+    expect(serviceChoices(["Buy airtime"])).toEqual(["Buy airtime", TOPUPS_CHIP]);
   });
 
   it("validates an ID and passes the provider's refusal through", async () => {

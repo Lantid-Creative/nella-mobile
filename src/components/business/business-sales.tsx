@@ -15,6 +15,8 @@ import {
   phoneWords,
   whenLagos,
 } from "./business-ui";
+import { RefundSheet } from "./business-tools";
+import { mayRefund, refundable } from "@/lib/business-tools";
 
 const FILTERS: Array<{ id: string; label: string }> = [
   { id: "", label: "All" },
@@ -46,7 +48,16 @@ export function orderStatusWords(status: string): string {
 }
 const CHANNEL: Record<string, string> = { WHATSAPP: "WhatsApp", WEB: "Shop", POS: "Counter" };
 
-export function OrdersTab({ businessId, role }: { businessId: string; role: BizRole }) {
+export function OrdersTab({
+  businessId,
+  role,
+  products,
+}: {
+  businessId: string;
+  role: BizRole;
+  /** A sales-agent-only business has no account to refund from. */
+  products?: string | undefined;
+}) {
   const [filter, setFilter] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   // Cancelling tells the customer, so it takes a second tap.
@@ -69,6 +80,8 @@ export function OrdersTab({ businessId, role }: { businessId: string; role: BizR
     },
   });
   const canMove = role !== "Accountant";
+  // A paid order can be refunded, all or part (owner and manager; the owner's PIN releases it).
+  const [refunding, setRefunding] = useState<BizOrder | null>(null);
   return (
     <div className="space-y-3">
       <div
@@ -200,10 +213,21 @@ export function OrdersTab({ businessId, role }: { businessId: string; role: BizR
                   )}
                 </div>
               ) : null}
+              {mayRefund(role) && products !== "agent" && refundable(o) ? (
+                <BizButton className="h-11" variant="outline" onClick={() => setRefunding(o)}>
+                  Refund
+                </BizButton>
+              ) : null}
             </div>
           ) : null}
         </BizCard>
       ))}
+      <RefundSheet
+        businessId={businessId}
+        order={refunding}
+        isOwner={role === "Owner"}
+        onClose={() => setRefunding(null)}
+      />
     </div>
   );
 }

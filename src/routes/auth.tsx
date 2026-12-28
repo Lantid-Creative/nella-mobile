@@ -20,6 +20,8 @@ import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
 import { SignupFlow } from "@/components/signup-flow";
 import { BusinessSignInFlow } from "@/components/business-signin-flow";
+import { ForgotPinFlow } from "@/components/forgot-pin-flow";
+import { CLOSED_NOTICE_KEY } from "@/lib/account-safety";
 import nellaLogoLight from "@/assets/nella-footer-logo.png";
 
 const WHATSAPP = "https://wa.me/2348079574994";
@@ -58,7 +60,18 @@ function AuthPage() {
   const [needsWhatsAppPin, setNeedsWhatsAppPin] = useState(false);
   // "Open an account" swaps the log-in form for the step-by-step sign-up on
   // this same page (no extra route to navigate).
-  const [mode, setMode] = useState<"signin" | "signup" | "business">("signin");
+  const [mode, setMode] = useState<"signin" | "signup" | "business" | "forgot">("signin");
+  // A calm note (not an error): the account-closure request went in, or the
+  // PIN was reset and the sign-in needs doing by hand.
+  const [notice, setNotice] = useState(() => {
+    try {
+      const text = sessionStorage.getItem(CLOSED_NOTICE_KEY) ?? "";
+      sessionStorage.removeItem(CLOSED_NOTICE_KEY);
+      return text;
+    } catch {
+      return "";
+    }
+  });
   // "Forgot PIN?" for a business-only sign-in: the business flow, PIN first.
   const [forgot, setForgot] = useState(false);
   // Where a signed-in customer goes: business-only to the business side, the
@@ -178,6 +191,39 @@ function AuthPage() {
             setForgot(false);
             setError("");
             setMode("signup");
+          }}
+        />
+      </main>
+    );
+  }
+
+  if (mode === "forgot") {
+    return (
+      <main className="auth-surface flex min-h-dvh flex-col">
+        <ForgotPinFlow
+          initialPhone={known ? known.phone : (normalizePhone(phone) ?? "")}
+          onCancel={() => setMode("signin")}
+          onDone={(user) => {
+            const national = user.phone.replace(/^234/, "0");
+            if (/^0\d{10}$/.test(national))
+              rememberAccount(national, user.fullName, !hasPersonalAccount(user));
+            void enter(user);
+          }}
+          onUseSignIn={(number, text) => {
+            if (number && known && normalizePhone(known.phone) !== number) {
+              forgetAccount();
+              setKnown(null);
+            }
+            setPhone(formatPhone(number));
+            setPin("");
+            setError("");
+            setNotice(text);
+            setMode("signin");
+          }}
+          onBusiness={() => {
+            setError("");
+            setForgot(true);
+            setMode("business");
           }}
         />
       </main>
@@ -312,6 +358,14 @@ function AuthPage() {
                   {slow ? "Still working — your connection is slow." : "Checking your PIN…"}
                 </p>
               )}
+              {notice && !error && (
+                <p
+                  role="status"
+                  className="step-enter rounded-2xl bg-primary/10 p-3 text-sm leading-relaxed text-foreground"
+                >
+                  {notice}
+                </p>
+              )}
               {error && (
                 <p
                   id="auth-error"
@@ -335,14 +389,17 @@ function AuthPage() {
                     Forgot PIN?
                   </button>
                 ) : (
-                  <a
-                    href={`${WHATSAPP}?text=${encodeURIComponent("I need help resetting my Nella PIN.")}`}
-                    target="_blank"
-                    rel="noreferrer"
+                  <button
+                    type="button"
                     className="flex h-11 items-center rounded-full px-4 text-sm font-bold text-primary"
+                    onClick={() => {
+                      setError("");
+                      setNotice("");
+                      setMode("forgot");
+                    }}
                   >
                     Forgot PIN?
-                  </a>
+                  </button>
                 )}
               </div>
             </div>

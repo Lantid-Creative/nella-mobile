@@ -41,7 +41,7 @@ export async function photoDataUrl(file: File, max = 1200): Promise<string> {
 }
 
 /** Pick a photo: the phone's camera or gallery in the app, a file in the browser. */
-async function pickPhoto(source: "camera" | "library"): Promise<File | null> {
+export async function pickPhoto(source: "camera" | "library"): Promise<File | null> {
   if (hasNativeCamera()) {
     const r = await takeNativePhoto(source);
     if (r.kind === "photo") return r.file;

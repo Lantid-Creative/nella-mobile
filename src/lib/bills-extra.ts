@@ -40,6 +40,8 @@ export const EXTRA_BILL_NOTES: Record<ExtraBillCategory, string> = {
 
 /** The chip shown with the money services. */
 export const MORE_BILLS_CHIP = "Betting, internet & exam PINs";
+/** Opens Recurring top-ups (topups-panel.tsx) from the bills choices. */
+export const TOPUPS_CHIP = "Recurring top-ups";
 
 const PROFILE_CODE = /\b(?:jamb|utme|direct\s*entry|profile)\b|\bde\b/i;
 export const needsProfileCode = (billerName: string, itemName = "") =>
@@ -199,7 +201,9 @@ export function __resetBillsExtraForTests() {
  */
 export function serviceChoices(base: string[]): string[] {
   void offeredExtraCategories().catch(() => []);
-  return offered && offered.list.length === 0 ? base : [...base, MORE_BILLS_CHIP];
+  return offered && offered.list.length === 0
+    ? [...base, TOPUPS_CHIP]
+    : [...base, MORE_BILLS_CHIP, TOPUPS_CHIP];
 }
 
 // ------------------------------------------------------------- approval ----

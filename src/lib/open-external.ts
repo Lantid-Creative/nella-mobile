@@ -10,6 +10,9 @@ import { isNativeShell } from "./native";
  * tab.
  */
 export async function openExternal(url: string): Promise<void> {
+  // Web pages, WhatsApp, e-mail and phone only: never javascript:, data: or
+  // an unknown app scheme.
+  if (!/^(?:https?:\/\/|mailto:|tel:|whatsapp:)/i.test(url)) return;
   const page =
     /^https?:\/\//i.test(url) && !/^https?:\/\/(?:wa\.me|api\.whatsapp\.com)\//i.test(url);
   if (isNativeShell() && page) {

@@ -14,8 +14,9 @@ import {
   type InboxItem,
   type IntentName,
 } from "./cards";
+import { isLang, type Lang } from "./phrases";
 
-export type Lang = "en" | "pcm";
+export type { Lang } from "./phrases";
 
 const BASE = "/api/mobile/v1";
 
@@ -307,15 +308,16 @@ export async function pollInbox(phone: string): Promise<InboxItem[]> {
 }
 
 // ---------------------------------------------------------------------------
-// Language: English or Nigerian Pidgin. Kept on the phone for converse, and on
-// the server for WhatsApp and push copy.
+// Language: English, Pidgin, Hausa, Yoruba or Igbo (phrases.ts). Kept on the
+// phone for converse, and on the server for WhatsApp and push copy.
 
 const LANG_KEY = (phone: string) => `nella.lang.v1.${phone}`;
 
 export function storedLang(phone: string | null | undefined): Lang {
   if (!phone) return "en";
   try {
-    return localStorage.getItem(LANG_KEY(phone)) === "pcm" ? "pcm" : "en";
+    const saved = localStorage.getItem(LANG_KEY(phone));
+    return isLang(saved) ? saved : "en";
   } catch {
     return "en";
   }
@@ -330,6 +332,44 @@ export async function setLanguage(phone: string, lang: Lang): Promise<void> {
     localStorage.setItem(LANG_KEY(phone), lang);
   } catch {
     /* the server keeps it; this phone asks in English until it can save */
+  }
+}
+
+/** Phones already synced this launch (sign-in or app start), so it runs once. */
+const langSynced = new Set<string>();
+
+/**
+ * Read the saved choice from the server (GET /profile/language) once per
+ * launch. The server is written first on every change, from the app or from
+ * WhatsApp, so it always holds the newest choice: when it differs from the
+ * phone (or the phone has none), the phone takes it. Returns the language to
+ * use now, or null when nothing changed or the server could not be reached.
+ */
+export async function syncLanguage(phone: string): Promise<Lang | null> {
+  if (!phone || langSynced.has(phone)) return null;
+  langSynced.add(phone);
+  try {
+    const res = await apiRequest<{ lang?: unknown }>(`${BASE}/profile/language`, {
+      timeoutMs: 10_000,
+    });
+    const lang = res?.lang;
+    if (!isLang(lang)) return null;
+    let local: string | null = null;
+    try {
+      local = localStorage.getItem(LANG_KEY(phone));
+    } catch {
+      /* no storage: still use the server's choice for this session */
+    }
+    if (local === lang) return null;
+    try {
+      localStorage.setItem(LANG_KEY(phone), lang);
+    } catch {
+      /* used for this session only */
+    }
+    return lang;
+  } catch {
+    langSynced.delete(phone);
+    return null;
   }
 }
 

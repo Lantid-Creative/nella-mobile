@@ -573,6 +573,9 @@ const lastLinks = new Map<string, BizConnectLink>();
 
 /** Open the connect page: the in-app browser in the app, a new tab in the browser build. */
 async function openConnectPage(url: string, onClosed: () => void): Promise<() => void> {
+  // Only a web page (https, or http on a local dev server): never a
+  // javascript:, data: or other scheme from a bad answer.
+  if (!/^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/)/i.test(url)) return () => {};
   if (isNativeShell()) {
     try {
       const { Browser } = await import("@capacitor/browser");

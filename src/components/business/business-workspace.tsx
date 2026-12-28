@@ -39,6 +39,8 @@ import { Approvals, MoneyTab, RequestPaymentSheet } from "./business-money";
 import { ProductsPanel } from "./business-products";
 import { BankAccountPrompt, BusinessBankScreen } from "./business-bank";
 import { AgentSetupNudge, AgentSetupScreen } from "./business-agent-setup";
+import { BusinessToolScreen, ToolButtons, ToolsGrid } from "./business-tools";
+import { toolsFor, type BizTool } from "@/lib/business-tools";
 
 export type BizTab = "today" | "orders" | "sell" | "money" | "bookings" | "chats";
 /** A full screen over the tabs: the business bank account, the sales agent's setup. */
@@ -118,6 +120,9 @@ export function BusinessWorkspace({
   const [tab, setTabState] = useState<BizTab>(() => pushedTab() ?? "today");
   const [page, setPage] = useState<BizPage | null>(initialPage ?? null);
   useBackHandler(page !== null, () => setPage(null));
+  // Payroll, expenses, refunds, reports, invoices (business-tools.tsx): a full screen too.
+  const [tool, setTool] = useState<BizTool | null>(null);
+  useBackHandler(tool !== null, () => setTool(null));
   // A new tab opens at its top, not wherever the last one was scrolled to.
   const setTab = (t: BizTab) => {
     setTabState(t);
@@ -145,6 +150,12 @@ export function BusinessWorkspace({
     () => setupPagesFor(role, me.data?.features || {}, me.data?.products),
     [role, me.data?.features, me.data?.products],
   );
+  const tools = useMemo(() => toolsFor(role, me.data?.products), [role, me.data?.products]);
+  const openTool = (t: BizTool) => {
+    setMenu(false);
+    setTool(t);
+    window.scrollTo({ top: 0 });
+  };
   const openPage = (p: BizPage) => {
     setMenu(false);
     setPage(p);
@@ -205,6 +216,21 @@ export function BusinessWorkspace({
         businessId={open.business.id}
         businessName={open.business.name}
         onBack={closePage}
+      />
+    );
+  }
+
+  if (tool && !signedOut && me.data && !me.data.mustChangePassword) {
+    return (
+      <BusinessToolScreen
+        tool={tool}
+        businessId={open.business.id}
+        businessName={open.business.name}
+        role={role}
+        onBack={() => {
+          setTool(null);
+          window.scrollTo({ top: 0 });
+        }}
       />
     );
   }
@@ -274,9 +300,13 @@ export function BusinessWorkspace({
               pages={pages}
               agentInUse={me.data.products !== "account"}
               onPage={openPage}
+              tools={tools}
+              onTool={openTool}
             />
           ) : null}
-          {tab === "orders" ? <OrdersTab businessId={open.business.id} role={role} /> : null}
+          {tab === "orders" ? (
+            <OrdersTab businessId={open.business.id} role={role} products={me.data.products} />
+          ) : null}
           {tab === "sell" ? (
             <SellOrProducts
               businessId={open.business.id}
@@ -332,6 +362,7 @@ export function BusinessWorkspace({
                 Sales agent
               </BizButton>
             ) : null}
+            <ToolButtons tools={tools} onOpen={openTool} />
             <BizButton variant="outline" onClick={() => leave(() => onSwitcher())}>
               <Repeat />
               Switch account
@@ -408,6 +439,8 @@ function TodayTab({
   pages,
   agentInUse,
   onPage,
+  tools = [],
+  onTool,
 }: {
   businessId: string;
   onOpen: (t: BizTab, sellView?: "sell" | "products") => void;
@@ -418,6 +451,9 @@ function TodayTab({
   /** The business uses the sales agent (nudge until it is live). */
   agentInUse: boolean;
   onPage: (p: BizPage) => void;
+  /** Payroll, expenses, refunds, reports, invoices for this role. */
+  tools?: BizTool[];
+  onTool?: (t: BizTool) => void;
 }) {
   const [requesting, setRequesting] = useState(false);
   const q = useQuery({
@@ -495,6 +531,8 @@ function TodayTab({
           </button>
         )}
       </div>
+
+      {onTool ? <ToolsGrid tools={tools} onOpen={onTool} /> : null}
 
       {decided ? (
         <p

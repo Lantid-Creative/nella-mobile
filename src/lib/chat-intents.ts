@@ -4,6 +4,7 @@
 // transfer ("Who should I send to?"). Problems with a payment now go to
 // support, and every reply that is not a question offers tappable next steps.
 import type { Bank } from "./api";
+import { FOLLOW_UP, type FollowUpName, type Lang } from "./phrases";
 
 /** A message about a payment that went wrong, not a request for a new one. */
 export function isPaymentProblem(text: string): boolean {
@@ -105,64 +106,25 @@ export const isNo = (text: string) =>
 export function accountFollowUp(
   name: string,
   amountNaira: number | null,
-  lang: "en" | "pcm" = "en",
+  lang: Lang = "en",
 ): { show: "card" | "savings"; hint: string } | null {
   const amount =
     amountNaira && amountNaira > 0
       ? `₦${String(Math.round(amountNaira)).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`
       : "";
-  const pcm = lang === "pcm";
-  switch (name) {
-    case "card_fund":
-      return {
-        show: "card",
-        hint: pcm
-          ? `Tap Fund for your card below${amount ? `, put ${amount}` : ""}, then approve am.`
-          : `Tap Fund on your card below${amount ? ` and enter ${amount}` : ""}. You’ll see the fee and approve before any money moves.`,
-      };
-    case "card_withdraw":
-      return {
-        show: "card",
-        hint: pcm
-          ? "Tap Move to wallet for your card below, then approve am."
-          : `Tap Move to wallet on your card below${amount ? ` and enter ${amount}` : ""}. You approve before any money moves.`,
-      };
-    case "card_reveal":
-      return {
-        show: "card",
-        hint: pcm
-          ? "Tap Show details for your card below, then approve am."
-          : "Tap Show details on your card below and approve. The details hide again after a minute.",
-      };
-    case "card_issue":
-      return {
-        show: "card",
-        hint: pcm
-          ? "Tap Get my card below to see the price, then approve am."
-          : "Tap Get my card below to see the price. Nothing is charged until you approve.",
-      };
-    case "savings_deposit":
-      return {
-        show: "savings",
-        hint: pcm
-          ? `Tap Add money below${amount ? `, put ${amount}` : ""}, then approve am.`
-          : `Tap Add money below${amount ? ` and enter ${amount}` : ""}. You approve before any money moves.`,
-      };
-    case "savings_withdraw":
-      return {
-        show: "savings",
-        hint: pcm
-          ? "Tap Withdraw below, then approve am."
-          : `Tap Withdraw below${amount ? ` and enter ${amount}` : ""}. You approve before any money moves.`,
-      };
-    case "savings_lock":
-      return {
-        show: "savings",
-        hint: pcm
-          ? "Tap Lock below, choose how long, then approve am."
-          : `Tap Lock below${amount ? `, enter ${amount}` : ""} and choose how long. You approve before any money moves.`,
-      };
-    default:
-      return null;
-  }
+  if (!Object.prototype.hasOwnProperty.call(FOLLOW_UP_SHOWS, name)) return null;
+  const show = FOLLOW_UP_SHOWS[name as FollowUpName];
+  const table = FOLLOW_UP[lang] ?? FOLLOW_UP.en;
+  return { show, hint: table[name as FollowUpName](amount) };
 }
+
+/** Which account card each follow-up opens. Hints per language: phrases.ts. */
+const FOLLOW_UP_SHOWS: Record<FollowUpName, "card" | "savings"> = {
+  card_fund: "card",
+  card_withdraw: "card",
+  card_reveal: "card",
+  card_issue: "card",
+  savings_deposit: "savings",
+  savings_withdraw: "savings",
+  savings_lock: "savings",
+};

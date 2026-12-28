@@ -53,6 +53,7 @@ import { draftFromPreview } from "@/lib/preview-workspace";
 import { PaymentApproval, type BiometricOutcome } from "@/components/payment-approval";
 import { NellaServices } from "@/components/nella-services";
 import { MORE_BILLS_CHIP, extraBillAsk, serviceChoices, setBillPrefill } from "@/lib/bills-extra";
+import { cryptoChoice } from "@/lib/crypto-api";
 import { panelForMessage, type AppPanel } from "@/lib/app-provisions";
 import { usePendingReply, isNearConversationBottom } from "@/hooks/use-chat-behavior";
 import { useServiceNavigation } from "@/hooks/use-service-navigation";
@@ -119,6 +120,8 @@ import { useChatTranscript } from "@/hooks/use-chat-transcript";
 import { Composer, type Shortcut } from "@/components/composer/composer";
 import { prepareSnap } from "@/components/composer/image-prep";
 import { SettingsSheet, type SettingsSection } from "@/components/settings/settings-sheet";
+import { UpgradeSheet } from "@/components/upgrade-sheet";
+import { settingsShortcut } from "@/lib/settings-shortcuts";
 import { BiometricEnroll } from "@/components/settings/biometric-enroll";
 import type { Approval, Card as LiveCard, CardContext, InboxItem } from "@/lib/cards";
 import {
@@ -128,10 +131,12 @@ import {
   pollInbox,
   snap,
   storedLang,
+  syncLanguage,
   takeSignupWelcome,
   transcribe,
   type Lang,
 } from "@/lib/converse";
+import { COMPOSER_PLACEHOLDER, LANGUAGE_SWITCHED } from "@/lib/phrases";
 import {
   biometricAllowed,
   biometricEnabled,
@@ -156,7 +161,9 @@ import {
   type PushReceivedDetail,
 } from "@/lib/push";
 import { afterUnlock, pushOpenTarget } from "@/lib/notification-route";
-import { initDeepLinks } from "@/lib/deep-links";
+import { initDeepLinks, initRequestLinks } from "@/lib/deep-links";
+import { PAY_REQUEST_EVENT, paymentsPanelFor, startPayRequest } from "@/lib/money-requests";
+import { readTopupAsk, setTopupPrefill } from "@/lib/topups";
 
 export const Route = createFileRoute("/chat")({
   head: () => ({
@@ -298,6 +305,8 @@ function ChatPage() {
   // Settings → Emergency → "Freeze my account" lands on the freeze itself,
   // not on a menu where it has to be found and tapped again.
   const [freezeFirst, setFreezeFirst] = useState(false);
+  // "Raise my limit" / "upgrade my account" opens the upgrade screen (28 Dec 2026).
+  const [upgrading, setUpgrading] = useState(false);
   const [refetching, setRefetching] = useState<ReadonlySet<string>>(new Set());
   // A push that arrived while Nella is open: a small banner instead of a system one.
   const [toast, setToast] = useState<{ title: string; body: string } | null>(null);
@@ -311,6 +320,12 @@ function ChatPage() {
     // Nella for Business is its own screen (26 Dec 2026).
     if (next === "business") {
       leaveSheets(() => void navigate({ to: "/business" }));
+      return;
+    }
+    // Crypto is a chat card (buy, sell, send, receive), like the services list.
+    if (next === "crypto") {
+      changePanel(null);
+      send("My crypto");
       return;
     }
     if (next && (next in SERVICE_LABELS || next === "services")) {
@@ -382,6 +397,10 @@ function ChatPage() {
       rememberSide(u.phone, "personal");
       setUser(u);
       setLang(storedLang(u.phone));
+      // Chosen on WhatsApp (or another phone)? The server's choice wins once per launch.
+      void syncLanguage(u.phone).then((next) => {
+        if (next && !cancelled) setLang(next);
+      });
       load(u.phone);
       // A brand-new customer from the in-app sign-up gets a welcome.
       const welcome = takeSignupWelcome();
@@ -1326,7 +1345,7 @@ function ChatPage() {
     const service = paymentService(t);
     if (service === "services") {
       setPayment(null);
-      setChatChoices(serviceChoices(Object.values(SERVICE_LABELS)));
+      setChatChoices([...serviceChoices(Object.values(SERVICE_LABELS)), ...cryptoChoice()]);
       nellaSays([{ text: "What would you like to pay for?" }]);
       return;
     }
@@ -1387,7 +1406,7 @@ function ChatPage() {
       }
       if (plan?.kind === "services") {
         setPayment(null);
-        setChatChoices(serviceChoices(Object.values(SERVICE_LABELS)));
+        setChatChoices([...serviceChoices(Object.values(SERVICE_LABELS)), ...cryptoChoice()]);
         nellaSays([{ text: result.reply || "Which bill would you like to pay?" }]);
         return;
       }
@@ -1486,6 +1505,17 @@ function ChatPage() {
       nellaSays([{ text: PROBLEM_REPLY }]);
       return;
     }
+    // Payment requests and recurring top-ups have their own screens; "top up
+    // my MTN 1000 every Monday" opens the top-up form filled in.
+    const ownPanel = paymentsPanelFor(t);
+    if (ownPanel) {
+      const ask = ownPanel === "topups" ? readTopupAsk(t) : null;
+      if (ask && (ask.amountNaira || ask.network || ask.size)) setTopupPrefill(ask);
+      setChatChoices([]);
+      inputRef.current?.blur();
+      setPanel(ownPanel);
+      return;
+    }
     // Betting, internet and exam PINs have their own screen: the server lists
     // only what Nella offers, and the usual approval sheet moves the money.
     const extraBill = t === MORE_BILLS_CHIP ? null : extraBillAsk(t);
@@ -1502,7 +1532,7 @@ function ChatPage() {
       const service = /^\d{10}$/.test(t) ? null : paymentService(t);
       if (service === "services") {
         setPayment(null);
-        setChatChoices(serviceChoices(Object.values(SERVICE_LABELS)));
+        setChatChoices([...serviceChoices(Object.values(SERVICE_LABELS)), ...cryptoChoice()]);
         nellaSays([{ text: "What would you like to pay for?" }]);
         return;
       }
@@ -1548,6 +1578,20 @@ function ChatPage() {
     if (payment?.field === "review" && /^\d{4}$/.test(t)) {
       setText("");
       setNotice("Keep your PIN out of chat. Tap Approve payment and enter it in the secure sheet.");
+      return;
+    }
+    // Settings asks open their screen, which confirms on its own (28 Dec 2026).
+    const shortcut = !payment ? settingsShortcut(t) : null;
+    if (shortcut) {
+      setText("");
+      inputRef.current?.blur();
+      if (shortcut === "alerts") setSettings("notifications");
+      else if (shortcut === "delete_account") setSettings("security");
+      else if (shortcut === "upgrade") setUpgrading(true);
+      else {
+        setFreezeFirst(true);
+        changePanel("security");
+      }
       return;
     }
     const receiptRef = !payment ? t.match(/^receipt\s+([a-z0-9-]{6,})$/i)?.[1] : undefined;
@@ -1786,6 +1830,26 @@ function ChatPage() {
     [],
   );
 
+  // Paying a request: a usenella.com/r/CODE link or QR code that opened the
+  // app, or "Pay" in Payment requests. The sheets close; the approval sheet
+  // shows who is asking and how much (money-requests.ts).
+  const leaveRef = useRef(leaveSheets);
+  leaveRef.current = leaveSheets;
+  useEffect(() => {
+    if (!phone) return;
+    const pay = (code: string) => leaveRef.current(() => void startPayRequest(code, ctx));
+    const onEvent = (event: Event) => {
+      const code = (event as CustomEvent<unknown>).detail;
+      if (typeof code === "string") pay(code);
+    };
+    window.addEventListener(PAY_REQUEST_EVENT, onEvent);
+    const stop = initRequestLinks(pay);
+    return () => {
+      stop();
+      window.removeEventListener(PAY_REQUEST_EVENT, onEvent);
+    };
+  }, [phone, ctx]);
+
   // The thread is memoised: typing in the composer re-renders this page on
   // every key, and redrawing every bubble and card each time made typing lag
   // on slower phones. Its handlers are stable and read the latest state.
@@ -1895,6 +1959,7 @@ function ChatPage() {
           }}
         />
       )}
+      {upgrading && <UpgradeSheet onClose={() => setUpgrading(false)} />}
       {enrolling && bio && (
         <BiometricEnroll
           phone={user.phone}
@@ -1925,12 +1990,11 @@ function ChatPage() {
           }}
           onLanguage={(next) => {
             setLang(next);
-            post({
-              text:
-                next === "pcm"
-                  ? "Oya! I go dey yarn you for Pidgin from now. Wetin you wan do?"
-                  : "Done — I’ll reply in English from now. What would you like to do?",
-            });
+            post({ text: LANGUAGE_SWITCHED[next] });
+          }}
+          onAsk={(t) => {
+            setSettings(null);
+            send(t);
           }}
         />
       )}
@@ -2392,11 +2456,7 @@ function ChatPage() {
             if (followsBottom.current) requestAnimationFrame(() => scrollToLatest());
           }}
           placeholder={
-            payment && payment.field !== "review"
-              ? "Type your answer…"
-              : lang === "pcm"
-                ? "Yarn Nella…"
-                : "Message Nella…"
+            payment && payment.field !== "review" ? "Type your answer…" : COMPOSER_PLACEHOLDER[lang]
           }
         />
       </div>

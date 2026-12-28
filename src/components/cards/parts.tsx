@@ -347,6 +347,26 @@ export async function copyText(value: string): Promise<boolean> {
   }
 }
 
+/** How long a copied card secret (number, CVV, PIN) stays on the clipboard. */
+export const SECRET_CLIPBOARD_MS = 60_000;
+
+let secretClipboardTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Wipe a copied card secret from the clipboard after a minute: other apps,
+ * keyboards and clipboard history can read whatever stays there. Not read
+ * back first (on iPhone that shows a paste prompt), so a newer copy within
+ * the minute is cleared too, as password managers do. Keeps running after
+ * the card closes.
+ */
+export function clearSecretFromClipboardLater(ms = SECRET_CLIPBOARD_MS): void {
+  if (secretClipboardTimer) clearTimeout(secretClipboardTimer);
+  secretClipboardTimer = setTimeout(() => {
+    secretClipboardTimer = null;
+    void copyText("");
+  }, ms);
+}
+
 export function useCopy() {
   const [toast, showToast] = useToast();
   const [copied, setCopied] = useState("");

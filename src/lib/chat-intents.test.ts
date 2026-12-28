@@ -115,7 +115,16 @@ describe("accountFollowUp", () => {
     expect(accountFollowUp("savings_lock", 20000, "pcm")?.hint).toMatch(/Lock/);
   });
   it("leaves every other intent alone", () => {
-    for (const name of ["transfer", "airtime", "none", "support", "request_money"])
+    for (const name of ["transfer", "airtime", "none", "support", "request_money", "toString"])
       expect(accountFollowUp(name, 1000)).toBeNull();
+  });
+  it("speaks Hausa, Yoruba and Igbo, keeping the button name and the amount", () => {
+    for (const lang of ["ha", "yo", "ig"] as const) {
+      const hint = accountFollowUp("card_fund", 5000, lang)!.hint;
+      expect(hint).toContain("Fund");
+      expect(hint).toContain("₦5,000");
+      expect(hint).not.toBe(accountFollowUp("card_fund", 5000, "en")!.hint);
+      expect(accountFollowUp("savings_lock", null, lang)!.hint).toContain("Lock");
+    }
   });
 });

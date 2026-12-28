@@ -154,3 +154,59 @@ export function initBusinessDeepLinks(onReturn: () => void): () => void {
     remove?.();
   };
 }
+
+// -------------------------------------------------------------- requests --
+//
+// A payment request link — https://usenella.com/r/CODE (universal link /
+// App Link, so a tap or a scanned QR code opens the app), or
+// creative.lantid.nella://r/CODE — opens the pay flow for that request. It
+// only shows the request: paying still takes the approval sheet.
+
+let requestLaunchHandled: string | null = null;
+let requestSeen: { url: string; at: number } | null = null;
+
+/** Listen for request links (native only): the cold-start URL once, then every link. */
+export function initRequestLinks(onCode: (code: string) => void): () => void {
+  if (!isNativeShell()) return () => {};
+  let removed = false;
+  let remove: (() => void) | null = null;
+  const take = async (url: string | undefined) => {
+    if (!url || removed) return;
+    const { parseRequestCode } = await import("./money-requests");
+    // A bare code is not a link: only URLs open the pay flow from outside.
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) return;
+    const code = parseRequestCode(url);
+    if (!code) return;
+    const now = Date.now();
+    if (requestSeen && requestSeen.url === url && now - requestSeen.at < 1500) return;
+    requestSeen = { url, at: now };
+    onCode(code);
+  };
+  void import("@capacitor/app")
+    .then(async ({ App }) => {
+      const handle = await App.addListener("appUrlOpen", ({ url }) => void take(url));
+      if (removed) {
+        void handle.remove();
+        return;
+      }
+      remove = () => void handle.remove();
+      const launch = await App.getLaunchUrl();
+      if (launch?.url && requestLaunchHandled !== launch.url) {
+        requestLaunchHandled = launch.url;
+        await take(launch.url);
+      }
+    })
+    .catch(() => {
+      /* no App plugin: nothing to listen to */
+    });
+  return () => {
+    removed = true;
+    remove?.();
+  };
+}
+
+/** Test hook. */
+export function __resetRequestLinksForTests(): void {
+  requestLaunchHandled = null;
+  requestSeen = null;
+}

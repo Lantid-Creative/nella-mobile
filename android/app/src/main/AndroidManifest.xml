@@ -33,6 +33,24 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="@string/custom_url_scheme" android:host="chat" />
                 <data android:scheme="@string/custom_url_scheme" android:host="business" />
+                <data android:scheme="@string/custom_url_scheme" android:host="r" />
+                <data android:scheme="@string/custom_url_scheme" android:host="pay" />
+            </intent-filter>
+
+            <!--
+              App Links (28 Dec 2026): a payment request link,
+              https://usenella.com/r/CODE (or its QR code), opens the app's pay
+              flow instead of the browser. Verified against
+              https://usenella.com/.well-known/assetlinks.json, which names the
+              Play signing key (ANDROID_CERT_SHA256 on the server). Only /r/ is
+              claimed; every other page stays in the browser. One host only:
+              on Android 11 and older every autoVerify host must verify.
+            -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="usenella.com" android:pathPrefix="/r/" />
             </intent-filter>
         </activity>
 

@@ -15,6 +15,7 @@ import {
   Share2,
   ShieldAlert,
 } from "lucide-react";
+import { NinVerify } from "./crypto";
 import {
   cryptoDeposit,
   isRefusal,
@@ -32,6 +33,7 @@ import type {
   SupportThread,
 } from "@/lib/cards";
 import { cn } from "@/lib/utils";
+import { UpgradeSheet } from "@/components/upgrade-sheet";
 import {
   ActionButton,
   ActionRow,
@@ -324,7 +326,8 @@ export function CryptoCard({ card, ctx }: { card: CryptoData; ctx: CardContext }
     try {
       const res = await cryptoDeposit(pair);
       if (isRefusal(res)) {
-        if (res.code === "needs_nin") setNeedsNin(true);
+        // The one-time NIN check: the form below, in the app.
+        if (res.code === "needs_nin" || res.code === "verify_nin") setNeedsNin(true);
         else setError(res.message);
         return;
       }
@@ -342,15 +345,17 @@ export function CryptoCard({ card, ctx }: { card: CryptoData; ctx: CardContext }
         <div className="flex gap-3">
           <IdCard aria-hidden className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
           <p className="text-sm leading-relaxed">
-            Crypto deposits need your NIN on file. It’s a regulatory check, and it takes a minute.
-            Once it’s done, you’ll get a wallet address here and deposits arrive as Naira.
+            Crypto deposits need your NIN confirmed once. It’s a regulatory check, and it takes a
+            minute. Once it’s done, pick your coin again and deposits arrive as Naira.
           </p>
         </div>
-        <ActionRow className="mt-3">
-          <ActionButton variant="primary" onClick={() => ctx.say("add my NIN")}>
-            Add my NIN
-          </ActionButton>
-        </ActionRow>
+        <NinVerify
+          className="mt-3"
+          onVerified={(message) => {
+            setNeedsNin(false);
+            ctx.post(message);
+          }}
+        />
       </CardShell>
     );
 
@@ -476,7 +481,9 @@ export function InsightCard({ card, ctx }: { card: InsightData; ctx: CardContext
   );
 }
 
-export function LimitsCard({ card, ctx }: { card: LimitsData; ctx: CardContext }) {
+export function LimitsCard({ card }: { card: LimitsData; ctx: CardContext }) {
+  // "Raise my limit" opens the upgrade screen (28 Dec 2026), never a chat line.
+  const [upgrading, setUpgrading] = useState(false);
   return (
     <CardShell icon={Gauge} title="Your limits" subtitle={card.tier}>
       <div className="rounded-xl bg-muted/70 px-3 py-3">
@@ -485,14 +492,30 @@ export function LimitsCard({ card, ctx }: { card: LimitsData; ctx: CardContext }
           {card.perTransferKobo === null ? "No cap" : money(card.perTransferKobo)}
         </p>
       </div>
+      {card.next && (
+        <div className="mt-2 rounded-xl border border-border px-3 py-2.5">
+          <p className="text-xs font-semibold">
+            {card.next.tier}:{" "}
+            {card.next.perTransferKobo === null
+              ? "any amount per transfer"
+              : `up to ${money(card.next.perTransferKobo)} per transfer`}
+          </p>
+          {card.next.needs.length > 0 && (
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Needs: {card.next.needs.join(", ")}
+            </p>
+          )}
+        </div>
+      )}
       {card.upgradeHint && <p className="mt-2 text-sm text-muted-foreground">{card.upgradeHint}</p>}
       {card.upgradeHint && (
         <ActionRow className="mt-3">
-          <ActionButton variant="primary" onClick={() => ctx.say("upgrade my account")}>
-            Raise my limit
+          <ActionButton variant="primary" onClick={() => setUpgrading(true)}>
+            {card.upgradePending ? "See my request" : "Raise my limit"}
           </ActionButton>
         </ActionRow>
       )}
+      {upgrading && <UpgradeSheet onClose={() => setUpgrading(false)} />}
     </CardShell>
   );
 }

@@ -168,7 +168,7 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
                     : plan.maturesAt
                       ? `Unlocks ${longDate(plan.maturesAt)}`
                       : "Withdraw any time"}
-                  {plan.ratePct ? ` · ${plan.ratePct}% p.a.` : ""}
+                  {data.interestLive && plan.ratePct ? ` · ${plan.ratePct}% p.a.` : ""}
                 </p>
               </div>
               <div className="shrink-0 text-right">
@@ -208,8 +208,9 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
         </ul>
       ) : (
         <Notice className="mt-3">
-          No savings yet. Put money aside any time, lock it for higher interest, or save toward a
-          goal.
+          {data.interestLive
+            ? "No savings yet. Put money aside any time, lock it for higher interest, or save toward a goal."
+            : "No savings yet. Put money aside any time, lock it away until a date you choose, or save toward a goal."}
         </Notice>
       )}
 
@@ -293,6 +294,7 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
         open={mode === "lock"}
         onClose={() => setMode(null)}
         products={products}
+        interestLive={data.interestLive === true}
         onConfirm={(quote) => run(quote, "Lock savings")}
       />
 
@@ -360,11 +362,14 @@ function LockSheet({
   open,
   onClose,
   products,
+  interestLive,
   onConfirm,
 }: {
   open: boolean;
   onClose: () => void;
   products: SavingsProduct[];
+  /** Rates and "you'll earn" only while the server says interest is on. */
+  interestLive: boolean;
   onConfirm: (quote: Quote) => Promise<void>;
 }) {
   const options = products.length
@@ -425,7 +430,13 @@ function LockSheet({
           }
         })
         .catch((e: unknown) => {
-          if (id === seq.current) setPreviewError(errorText(e, "Couldn’t work out the interest."));
+          if (id === seq.current)
+            setPreviewError(
+              errorText(
+                e,
+                interestLive ? "Couldn’t work out the interest." : "Couldn’t check that.",
+              ),
+            );
         })
         .finally(() => {
           if (id === seq.current) setLoading(false);
@@ -442,13 +453,27 @@ function LockSheet({
       open={open}
       onClose={onClose}
       title="Lock savings"
-      description="Locked money earns more and can’t be withdrawn until it matures."
+      description={
+        interestLive
+          ? "Locked money earns more and can’t be withdrawn until it matures."
+          : "Locked money can’t be withdrawn until the date you choose. Locked plans don’t pay interest yet."
+      }
       submitLabel="Lock it"
       quick={[5000, 20000, 50000, 100000]}
       onAmountChange={onAmountChange}
       hint={
         loading ? (
-          "Working out your interest…"
+          interestLive ? (
+            "Working out your interest…"
+          ) : (
+            "Checking…"
+          )
+        ) : preview && !(interestLive && (preview.quote.interestKobo ?? 0) > 0) ? (
+          preview.quote.maturesAt ? (
+            <span className="block rounded-xl bg-muted px-3 py-2">
+              It unlocks {longDate(preview.quote.maturesAt)}.
+            </span>
+          ) : null
         ) : preview ? (
           <span className="block rounded-xl bg-emerald-500/10 px-3 py-2 text-emerald-700 dark:text-emerald-300">
             You’ll earn{" "}
@@ -499,7 +524,7 @@ function LockSheet({
               <CalendarClock aria-hidden className="h-3.5 w-3.5" />
               {o.label}
             </span>
-            {o.rate !== undefined && (
+            {interestLive && o.rate !== undefined && (
               <span className="text-[11px] text-muted-foreground">{o.rate}% a year</span>
             )}
           </button>

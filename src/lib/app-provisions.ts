@@ -14,7 +14,13 @@ export type AppPanel =
   | "support"
   | "insights"
   | "business"
-  | "referrals";
+  | "referrals"
+  /** Crypto home: opened as a chat card ("My crypto"), not a panel. */
+  | "crypto"
+  /** My payment requests and the ones sent to me (requests-panel.tsx). */
+  | "requests"
+  /** Recurring airtime and data top-ups (topups-panel.tsx). */
+  | "topups";
 
 export const SERVICE_LABELS: Record<MoneyService, string> = {
   transfer: "Send money",

@@ -9,6 +9,7 @@ import {
   MonitorSmartphone,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -34,6 +35,7 @@ import {
   type BiometricSupport,
 } from "@/lib/biometric-approval";
 import { setLanguage, storedLang, type Lang } from "@/lib/converse";
+import { LANGUAGES } from "@/lib/phrases";
 import { BiometricEnroll } from "./biometric-enroll";
 import {
   DEFAULT_PREFS,
@@ -49,6 +51,8 @@ import {
 } from "./settings-api";
 import { ToggleRow } from "./toggle-row";
 import { PhoneNotifications } from "./phone-notifications";
+import { DeleteAccountSheet } from "./delete-account";
+import { NewsAndOffers } from "./news-and-offers";
 
 export type SettingsSection = "security" | "notifications" | "language" | "email";
 
@@ -74,6 +78,7 @@ export function SettingsSheet({
   onBack,
   onFreeze,
   onLanguage,
+  onAsk,
 }: {
   user: PublicUser;
   section: SettingsSection;
@@ -83,6 +88,8 @@ export function SettingsSheet({
   onBack?: () => void;
   /** The emergency freeze lives in the existing security view. */
   onFreeze: () => void;
+  /** Close settings and say this in the chat (moving money out before a closure). */
+  onAsk?: (text: string) => void;
   onLanguage: (lang: Lang) => void;
 }) {
   const drag = useSheetDrag();
@@ -144,7 +151,9 @@ export function SettingsSheet({
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4"
         >
           <ErrorBoundary name={`settings:${section}`} resetKey={section} variant="panel">
-            {section === "security" && <SecuritySettings user={user} onFreeze={onFreeze} />}
+            {section === "security" && (
+              <SecuritySettings user={user} onFreeze={onFreeze} onAsk={onAsk} />
+            )}
             {section === "notifications" && (
               <NotificationSettings onEmail={() => onSection("email")} />
             )}
@@ -229,7 +238,16 @@ function PinInput({
   );
 }
 
-function SecuritySettings({ user, onFreeze }: { user: PublicUser; onFreeze: () => void }) {
+function SecuritySettings({
+  user,
+  onFreeze,
+  onAsk,
+}: {
+  user: PublicUser;
+  onFreeze: () => void;
+  onAsk?: ((text: string) => void) | undefined;
+}) {
+  const [closing, setClosing] = useState(false);
   const [support, setSupport] = useState<BiometricSupport | null>(null);
   const [enabled, setEnabled] = useState(() => biometricEnabled(user.phone));
   const [enrolling, setEnrolling] = useState(false);
@@ -338,6 +356,21 @@ function SecuritySettings({ user, onFreeze }: { user: PublicUser; onFreeze: () =
           Freeze my account
         </Button>
       </Group>
+
+      <Group title="Your account" icon={<Trash2 className="h-3.5 w-3.5" />}>
+        <Button
+          variant="plain"
+          size="none"
+          onClick={() => setClosing(true)}
+          className="flex min-h-12 w-full items-center justify-start gap-3 rounded-xl px-2 text-left text-sm font-semibold text-foreground hover:bg-accent"
+        >
+          <Trash2 className="h-4 w-4 text-muted-foreground" />
+          Delete my account
+        </Button>
+      </Group>
+      {closing && (
+        <DeleteAccountSheet user={user} onClose={() => setClosing(false)} onAsk={onAsk} />
+      )}
     </>
   );
 }
@@ -621,14 +654,9 @@ function NotificationSettings({ onEmail }: { onEmail: () => void }) {
               {email.email ? "Verify my email" : "Add my email"}
             </Button>
           )}
-          {/* TODO(marketing prefs): "News and offers" switch goes here, right
-              under the monthly wrap, once GET/PUT /api/mobile/v1/marketing/prefs
-              ships (being built separately). Same ToggleRow, label "News and
-              offers", its own load/save against that endpoint (not
-              notifications/prefs), off by default, and like the wrap it needs
-              a verified email for the email channel. Not shown until then. */}
         </Group>
       )}
+      <NewsAndOffers emailVerified={email.available && email.verified} />
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -669,12 +697,7 @@ function LanguageSettings({
   return (
     <Group title="Nella speaks" icon={<Languages className="h-3.5 w-3.5" />}>
       <div role="radiogroup" aria-label="Language" className="space-y-1">
-        {(
-          [
-            ["en", "English", "Plain, simple English."],
-            ["pcm", "Pidgin", "Nella go yarn you for Pidgin."],
-          ] as const
-        ).map(([value, label, sub]) => (
+        {LANGUAGES.map(({ code: value, label, sub }) => (
           <Button
             key={value}
             role="radio"

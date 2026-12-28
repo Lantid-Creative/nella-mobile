@@ -3,6 +3,7 @@
 
 import type { Card, CardContext } from "@/lib/cards";
 import { BalanceCard } from "./balance";
+import { CryptoHomeCard } from "./crypto";
 import { CryptoCard, InsightCard, LimitsCard, ReferralCard, SupportCard } from "./help";
 import { ReceiptCard, ReceiptsCard } from "./receipt";
 import { RequestCard } from "./request";
@@ -42,7 +43,11 @@ export function CardView({ card, ctx }: { card: Card; ctx: CardContext }) {
     case "support":
       return <SupportCard card={card} ctx={ctx} />;
     case "crypto":
-      return <CryptoCard card={card} ctx={ctx} />;
+      return card.home ? (
+        <CryptoHomeCard card={card} ctx={ctx} />
+      ) : (
+        <CryptoCard card={card} ctx={ctx} />
+      );
     case "insight":
       return <InsightCard card={card} ctx={ctx} />;
     case "limits":

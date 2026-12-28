@@ -3,7 +3,9 @@
 // On Android the whole app starts with FLAG_SECURE (MainActivity), so
 // balances and account numbers never show up in screenshots, screen
 // recordings or the recent-apps thumbnail. iOS gets the same through the
-// privacy-screen plugin: a cover in the app switcher and blank screenshots.
+// privacy-screen plugin: a cover in the app switcher once enabled (the
+// native shell enables it at start, use-native-shell.ts). iOS offers no way
+// to block screenshots or recordings themselves.
 //
 // setSecureScreen(true) turns that protection on (or keeps it on);
 // setSecureScreen(false) lifts it — only while the screen shows nothing

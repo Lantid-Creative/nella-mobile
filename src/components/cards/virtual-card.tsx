@@ -60,6 +60,7 @@ import {
   StatusChip,
   Toast,
   approveAndExecute,
+  clearSecretFromClipboardLater,
   dateTime,
   errorText,
   getQuote,
@@ -451,6 +452,13 @@ export function VirtualCardCard({
   const [note, setNote] = useState("");
   const [showTxns, setShowTxns] = useState(false);
   const { copied, copy, toast, showToast } = useCopy();
+  // Card number, CVV and PIN: copied for a minute only.
+  const copySecret = useCallback(
+    async (key: string, value: string, message: string) => {
+      if (await copy(key, value, message)) clearSecretFromClipboardLater();
+    },
+    [copy],
+  );
 
   useEffect(() => setData(initial), [initial]);
 
@@ -630,7 +638,7 @@ export function VirtualCardCard({
           flipped={flipped}
           secrets={secrets}
           copied={copied}
-          onCopy={(key, value, message) => void copy(key, value, message)}
+          onCopy={(key, value, message) => void copySecret(key, value, message)}
         />
       </div>
 
@@ -646,7 +654,9 @@ export function VirtualCardCard({
           </ProgressRing>
           <div className="min-w-0 flex-1 text-xs">
             <p className="font-semibold">Details hide automatically</p>
-            <p className="text-muted-foreground">Tap a value to copy it. Screenshots are off.</p>
+            <p className="text-muted-foreground">
+              Tap a value to copy it for a minute. Keep these details private.
+            </p>
           </div>
           <Button variant="ghost" size="sm" className="h-8 rounded-full" onClick={hide}>
             <EyeOff /> Hide
@@ -659,7 +669,7 @@ export function VirtualCardCard({
           <button
             type="button"
             aria-label="Copy card PIN"
-            onClick={() => void copy("pin", secrets.pin ?? "", "PIN copied")}
+            onClick={() => void copySecret("pin", secrets.pin ?? "", "PIN copied")}
             className="rounded-md px-1 font-mono font-bold tracking-[0.3em] hover:bg-accent"
           >
             {secrets.pin}

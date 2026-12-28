@@ -203,6 +203,25 @@ export function readSupportThread(v: unknown): SupportThread | null {
   };
 }
 
+/** The crypto home's opening ask; only known actions and positive amounts survive. */
+export function readCryptoHomeAsk(v: unknown): NonNullable<CryptoCard["home"]> | undefined {
+  if (!isObj(v)) return undefined;
+  const action = str(v["action"]);
+  const pos = (x: unknown) =>
+    typeof x === "number" && Number.isFinite(x) && x > 0 ? x : undefined;
+  const address = str(v["address"]);
+  return {
+    ...opt(
+      "action",
+      ["buy", "sell", "send", "receive"].includes(action) ? (action as "buy") : undefined,
+    ),
+    ...opt("nairaKobo", pos(v["nairaKobo"])),
+    ...opt("tokens", pos(v["tokens"])),
+    ...opt("all", v["all"] === true ? true : undefined),
+    ...opt("address", /^0x[0-9a-fA-F]{40}$/.test(address) ? address : undefined),
+  };
+}
+
 export function readCryptoDeposit(v: unknown): NonNullable<CryptoCard["deposit"]> | null {
   if (!isObj(v)) return null;
   const address = str(v["address"]);
@@ -285,6 +304,7 @@ const READERS: { [K in CardKind]: Reader<K> } = {
       totalKobo: num(v["totalKobo"]),
       plans: list(v["plans"], readSavingsPlan),
       ...opt("autosave", autosave),
+      ...(v["interestLive"] === true ? { interestLive: true } : {}),
     };
   },
   spending: (v): SpendingCard => ({
@@ -367,6 +387,7 @@ const READERS: { [K in CardKind]: Reader<K> } = {
     const deposit = readCryptoDeposit(v["deposit"]) ?? undefined;
     return {
       kind: "crypto",
+      ...opt("home", readCryptoHomeAsk(v["home"])),
       ...opt("pairs", pairs),
       ...opt("deposit", deposit),
       ...opt("needsNin", v["needsNin"] === true ? true : undefined),
@@ -393,6 +414,21 @@ const READERS: { [K in CardKind]: Reader<K> } = {
       // null is the server's "no cap"; a missing figure shows as ₦— (never "No cap").
       perTransferKobo: perTransfer === null ? null : num(perTransfer, Number.NaN),
       ...opt("upgradeHint", optStr(v["upgradeHint"])),
+      ...(isObj(v["next"])
+        ? {
+            next: {
+              tier: str(v["next"]["tier"]) || "Next tier",
+              perTransferKobo:
+                v["next"]["perTransferKobo"] === null
+                  ? null
+                  : num(v["next"]["perTransferKobo"], Number.NaN),
+              needs: Array.isArray(v["next"]["needs"])
+                ? v["next"]["needs"].filter((x): x is string => typeof x === "string").slice(0, 6)
+                : [],
+            },
+          }
+        : {}),
+      ...(v["upgradePending"] === true ? { upgradePending: true } : {}),
     };
   },
 };

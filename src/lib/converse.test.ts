@@ -15,6 +15,8 @@ import {
   readConverse,
   readCursor,
   readSnap,
+  storedLang,
+  syncLanguage,
   takeNew,
   takeSignupWelcome,
   transcribe,
@@ -139,5 +141,35 @@ describe("inbox", () => {
     );
     expect(takeSignupWelcome()).toEqual({ name: "Ada Obi" });
     expect(takeSignupWelcome()).toBeNull();
+  });
+});
+
+describe("syncLanguage", () => {
+  it("takes the server's choice when the phone has none, once per launch", async () => {
+    apiRequest.mockResolvedValue({ ok: true, lang: "ha" });
+    expect(await syncLanguage("2348010000001")).toBe("ha");
+    expect(storedLang("2348010000001")).toBe("ha");
+    expect(apiRequest.mock.calls[0]![0]).toBe("/api/mobile/v1/profile/language");
+    expect(await syncLanguage("2348010000001")).toBeNull();
+    expect(apiRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaces a different saved choice, keeps a matching one", async () => {
+    localStorage.setItem("nella.lang.v1.2348010000002", "pcm");
+    apiRequest.mockResolvedValue({ ok: true, lang: "yo" });
+    expect(await syncLanguage("2348010000002")).toBe("yo");
+    localStorage.setItem("nella.lang.v1.2348010000003", "ig");
+    apiRequest.mockResolvedValue({ ok: true, lang: "ig" });
+    expect(await syncLanguage("2348010000003")).toBeNull();
+    expect(storedLang("2348010000003")).toBe("ig");
+  });
+
+  it("ignores an unknown code and retries after a network failure", async () => {
+    apiRequest.mockResolvedValueOnce({ ok: true, lang: "fr" });
+    expect(await syncLanguage("2348010000004")).toBeNull();
+    apiRequest.mockRejectedValueOnce(new ApiError(0, "offline", "offline"));
+    expect(await syncLanguage("2348010000005")).toBeNull();
+    apiRequest.mockResolvedValueOnce({ ok: true, lang: "pcm" });
+    expect(await syncLanguage("2348010000005")).toBe("pcm");
   });
 });
