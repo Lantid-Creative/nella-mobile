@@ -16,6 +16,7 @@ import {
 import { money } from "@/components/cards/parts";
 import { prepareSnap } from "@/components/composer/image-prep";
 import { ApiError } from "@/lib/api";
+import { RowsSkeleton, TryAgain } from "@/components/load-state";
 import {
   submitUpgrade,
   upgradeStatus,
@@ -44,11 +45,14 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
 
-  useEffect(() => {
+  // A failed load is never a dead end: "Try again" asks once more.
+  const load = () => {
+    setLoadError("");
     void upgradeStatus()
       .then(setStatus)
-      .catch((e: unknown) => setLoadError(failure(e, "Couldn’t load your limit. Try again.")));
-  }, []);
+      .catch((e: unknown) => setLoadError(failure(e, "Couldn’t load your limit.")));
+  };
+  useEffect(load, []);
 
   const needs = status?.next?.needs ?? [];
   const needsBvn = needs.some((n) => n.key === "bvn");
@@ -130,15 +134,14 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
           </DialogDescription>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4">
-          {!status && !loadError && (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Loading…
-            </p>
-          )}
-          {loadError && (
-            <p role="alert" className="text-sm text-destructive">
-              {loadError}
-            </p>
+          {!status && !loadError && <RowsSkeleton label="Loading your limit" />}
+          {loadError && !status && (
+            <div className="py-4 text-center">
+              <p role="alert" className="text-sm text-destructive">
+                {loadError}
+              </p>
+              <TryAgain onRetry={load} className="mt-3" />
+            </div>
           )}
           {status && done && (
             <div role="status" className="rounded-2xl bg-primary/10 p-4 text-sm leading-relaxed">

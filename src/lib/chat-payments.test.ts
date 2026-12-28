@@ -230,7 +230,7 @@ describe("Money intents from Nella's server", () => {
     );
     if (plan?.kind !== "payment") throw new Error("expected payment");
     expect(plan.note).toMatch(/couldn’t find Tunde in your saved payees/);
-    expect(plan.turn.state?.field).toBe("provider");
+    expect(plan.turn.state?.field).toBe("destination");
   });
 
   it("the customer's own words win over the server's slots", () => {

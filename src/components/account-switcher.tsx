@@ -137,7 +137,7 @@ function Row({
         ) : null}
       </span>
       {badge ? (
-        <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+        <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-bold text-amber-700 dark:text-amber-300">
           {badge}
         </span>
       ) : null}

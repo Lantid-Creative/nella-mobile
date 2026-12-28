@@ -62,9 +62,11 @@ function stepLabel(key: PaymentField | "review", service: PaymentConversation["d
 /** Ordered tracker steps for the active chat payment. */
 export function paymentSteps(state: PaymentConversation) {
   const d = state.draft;
+  // A transfer asks for the account number first, then the bank.
   const keys: (PaymentField | "review")[] = [
-    "provider",
-    "destination",
+    ...(d.service === "transfer"
+      ? (["destination", "provider"] as const)
+      : (["provider", "destination"] as const)),
     ...(["data", "cable", "electricity"].includes(d.service) ? ["plan" as const] : []),
     "amount",
     ...(d.service === "transfer" ? ["narration" as const] : []),

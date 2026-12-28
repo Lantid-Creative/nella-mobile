@@ -33,8 +33,8 @@ describe("chat UX helpers", () => {
       field: "narration",
     });
     expect(steps.map((s) => s.label)).toEqual([
-      "Bank",
       "Account number",
+      "Bank",
       "Amount",
       "Reason",
       "Review",

@@ -503,7 +503,7 @@ function ChoosePlan({
                   </span>
                   <span className="shrink-0 text-sm font-bold">
                     {each ? naira(each) : "—"}
-                    <span className="block text-right text-[11px] font-normal text-muted-foreground">
+                    <span className="block text-right text-xs font-normal text-muted-foreground">
                       {each ? (cycle === "year" ? "a year" : "a month") : "not offered"}
                     </span>
                   </span>

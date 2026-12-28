@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { ReceiptText } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { PaymentPreviewCard } from "@/components/nella-services";
+import { PaymentPreviewCard } from "@/components/payment-preview-card";
 import { naira, type Card, type ChatMsg } from "@/lib/chat-store";
 import { ReceiptImage } from "./receipt-image";
 
@@ -48,7 +48,7 @@ export function MessageContent({
               This photo is no longer available on this device.
             </p>
           )}
-          <p className="px-1 pt-1 text-[11px] text-muted-foreground">Photo attached</p>
+          <p className="px-1 pt-1 text-xs text-muted-foreground">Photo attached</p>
         </div>
       )}
       {m.media?.kind === "audio" && (
@@ -65,7 +65,7 @@ export function MessageContent({
               This voice note is no longer available on this device.
             </p>
           )}
-          <p className="pt-1 text-[11px] text-muted-foreground">Voice note</p>
+          <p className="pt-1 text-xs text-muted-foreground">Voice note</p>
         </div>
       )}
       {m.text && (
@@ -80,7 +80,7 @@ export function MessageContent({
           <p className="text-xs opacity-80">Nella wallet balance</p>
           <p className="mt-1 break-all text-2xl font-extrabold tabular-nums">{m.card.amount}</p>
           {account.accountNumber && (
-            <p className="mt-2 text-[11px] opacity-80">
+            <p className="mt-2 text-xs opacity-80">
               {account.bankName} · {account.accountNumber}
             </p>
           )}

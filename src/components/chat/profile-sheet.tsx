@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Bell,
   Bitcoin,
   CalendarClock,
+  Gauge,
   Gift,
   HandCoins,
   Repeat,
@@ -35,6 +36,19 @@ import type { SettingsSection } from "@/components/settings/settings-sheet";
 import { EmailBadge } from "@/components/settings/email-flow";
 import { useEmailState } from "@/lib/customer-email";
 import { cryptoOfferedNow, knownCryptoOffer } from "@/lib/crypto-api";
+import { clearLimits, levelName, myLimits, nairaLimit } from "@/lib/limits";
+
+// "Limits" opens the upgrade screen; its code is fetched on the first tap.
+const UpgradeSheet = lazy(() =>
+  import("@/components/upgrade-sheet").then((m) => ({ default: m.UpgradeSheet })),
+);
+
+/** "Basic · ₦30,000" / "Standard · ₦100,000" / "Full": the level in customers' words. */
+export function limitHint(perTransferKobo: number | null): string {
+  return perTransferKobo === null
+    ? levelName(null)
+    : `${levelName(perTransferKobo)} · ${nairaLimit(perTransferKobo)}`;
+}
 
 /** Only when the server says crypto is open to this customer (asked once per account). */
 function useCryptoOpen(phone: string): boolean {
@@ -68,6 +82,7 @@ export function ProfileSheet({
   onLogout,
   onSettings,
   accounts,
+  onLimits,
 }: {
   menu: boolean;
   setMenu: (open: boolean) => void;
@@ -86,8 +101,17 @@ export function ProfileSheet({
   onSettings: (section: SettingsSection) => void;
   /** The account switcher: Personal and the businesses, one tap apart. */
   accounts?: ReactNode;
+  /**
+   * Open the "Raise my limit" screen. Optional: without it the sheet opens
+   * the upgrade screen itself, over the profile.
+   */
+  onLimits?: () => void;
 }) {
   const theme = useTheme();
+  const [raising, setRaising] = useState(false);
+  // Bumped when the upgrade screen closes, so the Limits row reads the level again.
+  const [limitsSeen, setLimitsSeen] = useState(0);
+  const openLimits = onLimits ?? (() => setRaising(true));
   const cryptoOpen = useCryptoOpen(user.phone);
   const dragStart = useRef<number | null>(null);
   const draggedProfile = useRef(false);
@@ -265,7 +289,8 @@ export function ProfileSheet({
                 ))}
               </div>
             </div>
-            <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+            {/* Grouped (28 Dec 2026): Money, Payments, Security, App — then Help and Log out last. */}
+            <MenuGroup title="Money">
               <ProfileAction
                 icon={Wallet}
                 label="Account & funding"
@@ -278,21 +303,56 @@ export function ProfileSheet({
                   onClick={() => onOpen("onboarding")}
                 />
               )}
+              <LimitsAction phone={user.phone} refresh={limitsSeen} onClick={openLimits} />
               <ProfileAction
                 icon={History}
                 label="Activity & receipts"
                 onClick={() => onOpen("activity")}
               />
               <ProfileAction
+                icon={ReceiptText}
+                label="Spending & statements"
+                onClick={() => onOpen("insights")}
+              />
+              {cryptoOpen && (
+                <ProfileAction
+                  icon={Bitcoin}
+                  label="Crypto · buy, sell & send"
+                  onClick={() => onOpen("crypto")}
+                />
+              )}
+            </MenuGroup>
+            <MenuGroup title="Payments">
+              <ProfileAction
                 icon={UsersRound}
                 label="Beneficiaries"
                 onClick={() => onOpen("beneficiaries")}
               />
+              {/* Two screens, kept side by side: everything that pays on a schedule. */}
+              <ProfileAction
+                icon={CalendarClock}
+                label="Scheduled payments"
+                onClick={() => onOpen("scheduled")}
+              />
+              <ProfileAction
+                icon={Repeat}
+                label="Recurring top-ups"
+                onClick={() => onOpen("topups")}
+              />
+              <ProfileAction
+                icon={HandCoins}
+                label="Payment requests"
+                onClick={() => onOpen("requests")}
+              />
+            </MenuGroup>
+            <MenuGroup title="Security">
               <ProfileAction
                 icon={Shield}
-                label="Security, PIN & biometrics"
+                label="Security, PIN & app lock"
                 onClick={() => onSettings("security")}
               />
+            </MenuGroup>
+            <MenuGroup title="App">
               <ProfileAction
                 icon={Bell}
                 label="Alerts & notifications"
@@ -312,105 +372,96 @@ export function ProfileSheet({
                 />
               )}
               <ProfileAction
-                icon={CircleHelp}
-                label="Help & support"
-                onClick={() => onOpen("support")}
-              />
-              <ProfileAction
-                icon={ReceiptText}
-                label="Spending & statements"
-                onClick={() => onOpen("insights")}
-              />
-              <ProfileAction
-                icon={CalendarClock}
-                label="Scheduled payments"
-                onClick={() => onOpen("scheduled")}
-              />
-              <ProfileAction
-                icon={HandCoins}
-                label="Payment requests"
-                onClick={() => onOpen("requests")}
-              />
-              <ProfileAction
-                icon={Repeat}
-                label="Recurring top-ups"
-                onClick={() => onOpen("topups")}
-              />
-              <ProfileAction
                 icon={Gift}
                 label="Referrals & ambassadors"
                 onClick={() => onOpen("referrals")}
               />
-              {cryptoOpen && (
+              {confirmClear ? (
+                <div className="bg-muted p-3">
+                  <p className="text-sm font-semibold">Clear this chat?</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    This removes the conversation saved on this phone.
+                  </p>
+                  <div className="mt-2 flex gap-2">
+                    <Button
+                      variant="plain"
+                      size="none"
+                      onClick={() => setConfirmClear(false)}
+                      className="h-11 flex-1 rounded-lg border border-border text-sm font-semibold"
+                    >
+                      Keep chat
+                    </Button>
+                    <Button
+                      variant="plain"
+                      size="none"
+                      onClick={onClearChat}
+                      className="h-11 flex-1 rounded-lg bg-destructive text-sm font-semibold text-destructive-foreground"
+                    >
+                      Clear chat
+                    </Button>
+                  </div>
+                </div>
+              ) : (
                 <ProfileAction
-                  icon={Bitcoin}
-                  label="Crypto · buy, sell & send"
-                  onClick={() => onOpen("crypto")}
+                  icon={RotateCcw}
+                  label="Clear chat"
+                  onClick={() => setConfirmClear(true)}
                 />
               )}
-            </div>
-            {confirmClear ? (
-              <div className="mt-2 rounded-xl bg-muted p-3">
-                <p className="text-sm font-semibold">Clear this chat?</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  This removes the conversation saved on this phone.
-                </p>
-                <div className="mt-2 flex gap-2">
-                  <Button
-                    variant="plain"
-                    size="none"
-                    onClick={() => setConfirmClear(false)}
-                    className="h-11 flex-1 rounded-lg border border-border text-sm font-semibold"
-                  >
-                    Keep chat
-                  </Button>
-                  <Button
-                    variant="plain"
-                    size="none"
-                    onClick={onClearChat}
-                    className="h-11 flex-1 rounded-lg bg-destructive text-sm font-semibold text-destructive-foreground"
-                  >
-                    Clear chat
-                  </Button>
-                </div>
-              </div>
-            ) : (
+            </MenuGroup>
+            <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
               <ProfileAction
-                icon={RotateCcw}
-                label="Clear chat"
-                onClick={() => setConfirmClear(true)}
+                icon={CircleHelp}
+                label="Help & support"
+                onClick={() => onOpen("support")}
               />
-            )}
-            {!confirmLogout ? (
-              <ProfileAction icon={LogOut} label="Log out" onClick={() => setConfirmLogout(true)} />
-            ) : (
-              <div className="mt-2 rounded-xl bg-muted p-3">
-                <p className="text-sm font-semibold">Log out of Nella?</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Your chat stays on this phone. Log back in with your phone number and PIN to pick
-                  up where you left off.
-                </p>
-                <div className="mt-2 flex gap-2">
-                  <Button
-                    variant="outline"
-                    className="h-11 flex-1"
-                    onClick={() => setConfirmLogout(false)}
-                  >
-                    Stay
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    className="h-11 flex-1"
-                    disabled={loggingOut}
-                    onClick={onLogout}
-                  >
-                    Log out
-                  </Button>
+              {!confirmLogout ? (
+                <ProfileAction
+                  icon={LogOut}
+                  label="Log out"
+                  onClick={() => setConfirmLogout(true)}
+                />
+              ) : (
+                <div className="bg-muted p-3">
+                  <p className="text-sm font-semibold">Log out of Nella?</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Your chat stays on this phone. Log back in with your phone number and PIN to
+                    pick up where you left off.
+                  </p>
+                  <div className="mt-2 flex gap-2">
+                    <Button
+                      variant="outline"
+                      className="h-11 flex-1"
+                      onClick={() => setConfirmLogout(false)}
+                    >
+                      Stay
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      className="h-11 flex-1"
+                      disabled={loggingOut}
+                      onClick={onLogout}
+                    >
+                      Log out
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </ErrorBoundary>
+        {raising && (
+          <Suspense fallback={null}>
+            <UpgradeSheet
+              onClose={() => {
+                setRaising(false);
+                // A request may have been sent: read the level again.
+                clearLimits();
+                setLimitsSeen((n) => n + 1);
+              }}
+            />
+          </Suspense>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -431,6 +482,64 @@ function EmailAction({ onClick }: { onClick: () => void }) {
         ) : (
           <span className="shrink-0 text-xs font-semibold text-primary">Add email</span>
         )
+      }
+    />
+  );
+}
+
+/** A titled block of the menu: Money, Payments, Security, App. */
+function MenuGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="space-y-1.5">
+      <h3 className="px-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+        {title}
+      </h3>
+      <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * "Limits" with the customer's level beside it (Basic ₦30,000 / Standard
+ * ₦100,000 / Full), named from the server's per-transfer limit. Opens the
+ * upgrade screen. While the level loads (or cannot be read) the row still works.
+ */
+function LimitsAction({
+  phone,
+  refresh,
+  onClick,
+}: {
+  phone: string;
+  refresh: number;
+  onClick: () => void;
+}) {
+  const [hint, setHint] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void myLimits(phone)
+      .then((card) => {
+        if (live) setHint(limitHint(card.perTransferKobo));
+      })
+      .catch(() => {
+        if (live) setHint(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [phone, refresh]);
+  return (
+    <ProfileAction
+      icon={Gauge}
+      label="Limits"
+      onClick={onClick}
+      hint={
+        hint ? (
+          <span className="shrink-0 text-xs font-semibold tabular-nums text-muted-foreground">
+            {hint}
+          </span>
+        ) : undefined
       }
     />
   );

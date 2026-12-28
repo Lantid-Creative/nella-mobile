@@ -176,9 +176,7 @@ function ReceiptBody({ receipt: r, ctx }: { receipt: FullReceipt; ctx: CardConte
       {r.token && (
         <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-primary/8 px-3 py-2">
           <div className="min-w-0">
-            <p className="text-[11px] text-muted-foreground">
-              Token{r.units ? ` · ${r.units}` : ""}
-            </p>
+            <p className="text-xs text-muted-foreground">Token{r.units ? ` · ${r.units}` : ""}</p>
             <p className="break-all font-mono text-base font-bold tracking-wider">{r.token}</p>
           </div>
           <CopyButton
@@ -284,7 +282,7 @@ export function ReceiptsCard({ card, ctx }: { card: ReceiptsData; ctx: CardConte
                   <DirectionIcon direction={r.direction} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold">{r.counterparty}</p>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {dateTime(r.at)}
                       {r.status !== "success" ? ` · ${r.status}` : ""}
                     </p>

@@ -244,13 +244,13 @@ export function Composer({
           aria-label="What Nella heard"
           className="nc-draft message-enter mb-2 ml-auto max-w-[88%] rounded-[22px] rounded-br-md border border-primary/30 bg-card p-3 shadow-glow"
         >
-          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
+          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-primary">
             <Mic className="h-3.5 w-3.5" /> I heard
           </p>
           <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
             {draft}
           </p>
-          <p className="mt-1 text-[11px] text-muted-foreground">
+          <p className="mt-1 text-xs text-muted-foreground">
             Nothing is sent until you tap Send. Payments still need your approval.
           </p>
           <div className="mt-2 flex items-center justify-end gap-2">

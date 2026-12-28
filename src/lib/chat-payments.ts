@@ -2,6 +2,7 @@ import { offlineReply } from "./replies";
 import { findBank, parsePaymentRequest } from "./payment-request";
 import { normalisePhone } from "./chat-store";
 import type { ConverseIntent } from "./cards";
+import { PAYMENT_PHRASES, type Lang } from "./phrases";
 import {
   NELLA_PROVIDER,
   isNellaTransfer,
@@ -75,63 +76,48 @@ export function phoneIn(raw: string): { text: string; phone: string } | null {
   return local ? { text: match, phone: `0${local}` } : null;
 }
 
-const questions = (draft: PaymentDraft): Record<PaymentField, string> => ({
-  provider:
-    draft.service === "transfer"
-      ? "Which bank is the recipient using? Pick Nella to send free to a phone number."
-      : draft.service === "electricity" || draft.service === "cable"
-        ? "Who is your bill provider?"
-        : "Which network?",
-  destination: isNellaTransfer(draft)
-    ? "What’s their phone number on Nella?"
-    : draft.service === "transfer"
-      ? "What’s the recipient’s 10-digit account number?"
-      : draft.service === "electricity"
-        ? "What’s the meter number?"
+/** The question for each step, in the customer's language (src/lib/phrases.ts). */
+const questions = (draft: PaymentDraft, lang: Lang = "en"): Record<PaymentField, string> => {
+  const p = PAYMENT_PHRASES[lang];
+  return {
+    provider:
+      draft.service === "transfer"
+        ? p.askBank
+        : draft.service === "electricity" || draft.service === "cable"
+          ? p.askBiller
+          : p.askNetwork,
+    destination: isNellaTransfer(draft)
+      ? p.askNellaPhone
+      : draft.service === "transfer"
+        ? p.askAccount
+        : draft.service === "electricity"
+          ? p.askMeter
+          : draft.service === "cable"
+            ? p.askSmartcard
+            : p.askPhone,
+    plan:
+      draft.service === "electricity"
+        ? p.askMeterType
         : draft.service === "cable"
-          ? "What’s the smartcard number?"
-          : "What phone number should I use?",
-  plan:
-    draft.service === "electricity"
-      ? "Is the meter prepaid or postpaid?"
-      : draft.service === "cable"
-        ? "Which package would you like? Availability isn’t verified yet."
-        : "Which data plan would you like? Availability isn’t verified yet.",
-  amount: "How much in naira?",
-  narration: "What’s this transfer for? You can skip the narration.",
-});
-const dataPlans = [
-  "1GB · 1 day",
-  "2GB · 7 days",
-  "5GB · 30 days",
-  "10GB · 30 days",
-  "25GB · 30 days",
-];
-const cablePlans = [
-  "DStv Padi",
-  "DStv Yanga",
-  "DStv Compact",
-  "GOtv Smallie",
-  "GOtv Jinja",
-  "GOtv Max",
-  "StarTimes Nova",
-  "StarTimes Classic",
-];
+          ? p.askPackage
+          : p.askDataPlan,
+    amount: p.askAmount,
+    narration: p.askNarration,
+  };
+};
 function choices(state: PaymentConversation): string[] {
   if (state.field === "provider")
     return state.draft.service === "transfer"
-      ? [NELLA_CHOICE, ...TRANSFER_BANKS]
+      ? // An account number is already in: Nella-to-Nella goes by phone, so
+        // only banks are on offer. With no number yet, Nella stays a choice.
+        /^\d{10}$/.test(state.draft.destination)
+        ? TRANSFER_BANKS
+        : [NELLA_CHOICE, ...TRANSFER_BANKS]
       : providers[state.draft.service];
-  if (state.field === "plan") {
-    if (state.draft.service === "electricity") return ["Prepaid", "Postpaid"];
-    if (state.draft.service === "data") return dataPlans;
-    if (state.draft.service === "cable")
-      return cablePlans.filter(
-        (plan) =>
-          !state.draft.provider ||
-          plan.toLowerCase().startsWith(state.draft.provider.toLowerCase()),
-      );
-  }
+  // Data plans and TV packages come from the provider's own live list (the
+  // chat loads them); nothing made up is ever offered here.
+  if (state.field === "plan" && state.draft.service === "electricity")
+    return ["Prepaid", "Postpaid"];
   // Buying for yourself is the usual case: one tap instead of typing your number.
   if (
     state.field === "destination" &&
@@ -145,10 +131,13 @@ function choices(state: PaymentConversation): string[] {
   if (state.field === "review") return ["Approve payment", "Edit details"];
   return [];
 }
-function next(draft: PaymentDraft, sender: string, narrationDone = false): Turn {
+/** The order the details are asked in: a transfer starts with the account number. */
+export function paymentFieldOrder(draft: Pick<PaymentDraft, "service">): PaymentField[] {
+  return draft.service === "transfer" ? ["destination", "provider"] : ["provider", "destination"];
+}
+function next(draft: PaymentDraft, sender: string, narrationDone = false, lang: Lang = "en"): Turn {
   const fields: PaymentField[] = [
-    "provider",
-    "destination",
+    ...paymentFieldOrder(draft),
     ...(["data", "cable", "electricity"].includes(draft.service) ? ["plan" as const] : []),
     // A plan picked from the provider's list already carries its price.
     ...(draft.planFixed ? [] : ["amount" as const]),
@@ -157,12 +146,17 @@ function next(draft: PaymentDraft, sender: string, narrationDone = false): Turn 
     fields.find((key) => !draft[key]) ??
     (draft.service === "transfer" && !narrationDone && !draft.narration ? "narration" : "review");
   const state: PaymentConversation = { draft, field };
-  if (field !== "review") return { state, text: questions(draft)[field], choices: choices(state) };
+  if (field !== "review")
+    return { state, text: questions(draft, lang)[field], choices: choices(state) };
   const error = validatePaymentDraft(draft);
-  if (error) return { state: { draft, field: "amount" }, text: `${error} How much in naira?` };
+  if (error)
+    return {
+      state: { draft, field: "amount" },
+      text: `${error} ${PAYMENT_PHRASES[lang].askAmount}`,
+    };
   return {
     state,
-    text: "Check the details. Nothing has been paid yet — I'll get the fee from the bank before you enter your PIN.",
+    text: PAYMENT_PHRASES[lang].review,
     preview: paymentPreview(draft, sender),
     choices: choices(state),
   };
@@ -173,6 +167,7 @@ export function startPayment(
   sender: string,
   seed?: PaymentDraft,
   customerPhone?: string,
+  lang: Lang = "en",
 ): Turn {
   const draft: PaymentDraft = seed
     ? { ...seed }
@@ -204,7 +199,7 @@ export function startPayment(
         amount: details.amount ?? "",
         narration: "",
       });
-      return next(draft, sender);
+      return next(draft, sender, false, lang);
     }
     const details = parsePaymentRequest(service, raw, customerPhone);
     Object.assign(draft, details);
@@ -214,28 +209,30 @@ export function startPayment(
     draft.amount = details.amount ?? "";
     draft.provider = details.provider ?? "";
   }
-  return next(draft, sender);
+  return next(draft, sender, false, lang);
 }
 export function answerPayment(
   state: PaymentConversation,
   raw: string,
   sender: string,
   customerPhone?: string,
+  lang: Lang = "en",
 ): Turn {
+  const p = PAYMENT_PHRASES[lang];
   const text = raw.trim();
   if (
     /^(?:please\s+)?(?:cancel|stop|never ?mind|forget (?:it|am)|abort)(?:\s+(?:it|this|that|(?:the\s+)?(?:payment|transfer)))?[.!]*$/i.test(
       text,
     )
   )
-    return { state: null, text: "Cancelled. No payment was submitted." };
+    return { state: null, text: p.cancelled };
   const edit = text.match(
     /^(?:edit|change)\s+(amount|bank|provider|network|biller|account|phone|meter|smartcard|number|plan|package|narration)(?:\s+(?:to\s+)?(.+))?$/i,
   );
   if (/^edit details$/i.test(text))
     return {
       state,
-      text: "What would you like to change?",
+      text: p.editWhat,
       choices: [
         "Change amount",
         state.draft.service === "transfer"
@@ -265,13 +262,13 @@ export function answerPayment(
               : "amount";
     const updated = { ...state, field, editing: true };
     return edit[2]
-      ? answerPayment(updated, edit[2], sender, customerPhone)
-      : { state: updated, text: questions(state.draft)[field], choices: choices(updated) };
+      ? answerPayment(updated, edit[2], sender, customerPhone, lang)
+      : { state: updated, text: questions(state.draft, lang)[field], choices: choices(updated) };
   }
   if (state.field === "review")
     return {
       state,
-      text: "Check the details, then choose Approve payment — I will fetch the live quote before your PIN. You can edit or cancel here.",
+      text: p.reviewAgain,
       choices: choices(state),
     };
   const draft = { ...state.draft };
@@ -294,31 +291,31 @@ export function answerPayment(
       const amountError =
         draft.amount &&
         (!Number.isFinite(Number(draft.amount)) || Number(draft.amount) <= 0
-          ? "Please send an amount greater than zero."
+          ? p.errAmountZero
           : Number(draft.amount) < 100
-            ? "The minimum amount is ₦100."
+            ? p.errAmountMin
             : "");
       if (amountError)
         return {
           state: { draft: { ...draft, amount: "" }, field: "amount" },
-          text: `${amountError} How much in naira?`,
+          text: `${amountError} ${p.askAmount}`,
         };
-      return next(draft, sender, state.editing === true);
+      return next(draft, sender, state.editing === true, lang);
     }
   }
   let error = "";
   if (state.field === "provider" && draft.service === "transfer" && /^nella\b/i.test(text)) {
     draft.provider = NELLA_PROVIDER;
     if (draft.destination && !/^0[789][01]\d{8}$/.test(draft.destination)) draft.destination = "";
-    return next(draft, sender, state.editing === true);
+    return next(draft, sender, state.editing === true, lang);
   }
   if (state.field === "amount") {
     const match = text
       .replace(/,/g, "")
       .match(/^(?:₦|NGN|naira)?\s*(\d+(?:\.\d{1,2})?)\s*(k)?(?:\s*naira)?$/i);
     const amount = match?.[1] ? Number(match[1]) * (match[2] ? 1000 : 1) : NaN;
-    if (!Number.isFinite(amount) || amount <= 0) error = "Please send an amount greater than zero.";
-    else if (amount < 100) error = "The minimum amount is ₦100.";
+    if (!Number.isFinite(amount) || amount <= 0) error = p.errAmountZero;
+    else if (amount < 100) error = p.errAmountMin;
     else {
       draft.amount = String(amount);
       // A typed amount replaces a plan's fixed price; the quote checks it again.
@@ -326,7 +323,10 @@ export function answerPayment(
     }
   } else if (state.field === "destination") {
     const number = text.replace(/[\s-]/g, "");
-    const phone = isNellaTransfer(draft) ? phoneIn(text) : null;
+    // The account number is asked before the bank, so a phone number here
+    // (11 digits, or +234…) means a free Nella-to-Nella transfer.
+    const nellaByPhone = draft.service === "transfer" && !draft.provider.trim();
+    const phone = isNellaTransfer(draft) || nellaByPhone ? phoneIn(text) : null;
     const valid = isNellaTransfer(draft)
       ? /^0[789][01]\d{8}$/
       : draft.service === "transfer"
@@ -334,18 +334,24 @@ export function answerPayment(
         : draft.service === "airtime" || draft.service === "data"
           ? /^0[789][01]\d{8}$/
           : /^\d{6,20}$/;
-    if (phone) draft.destination = phone.phone;
-    else if (!valid.test(number)) error = "That number doesn’t look right.";
+    if (phone) {
+      draft.destination = phone.phone;
+      if (nellaByPhone) draft.provider = NELLA_PROVIDER;
+    } else if (!valid.test(number)) error = p.errNumber;
     else draft.destination = number;
   } else if (state.field === "plan" && draft.service === "electricity") {
-    if (!/^(prepaid|postpaid)$/i.test(text)) error = "Please choose prepaid or postpaid.";
+    if (!/^(prepaid|postpaid)$/i.test(text)) error = p.errMeterType;
     else draft.plan = text;
   } else if (state.field === "narration")
     draft.narration = /^skip$/i.test(text) ? "" : text.slice(0, 100);
   else draft[state.field] = text.slice(0, 80);
   if (error)
-    return { state, text: `${error} ${questions(draft)[state.field]}`, choices: choices(state) };
-  return next(draft, sender, state.field === "narration" || Boolean(state.draft.amount));
+    return {
+      state,
+      text: `${error} ${questions(draft, lang)[state.field]}`,
+      choices: choices(state),
+    };
+  return next(draft, sender, state.field === "narration" || Boolean(state.draft.amount), lang);
 }
 
 // ---------------------------------------------------------------------------
@@ -398,6 +404,7 @@ export function paymentFromIntent(
   sender: string,
   customerPhone?: string,
   payees: readonly { name: string; account: string; bank: string }[] = [],
+  lang: Lang = "en",
 ): IntentPlan | null {
   const { slots } = intent;
   const amountText = slot(slots, "amount", "amountNaira", "naira");
@@ -514,7 +521,7 @@ export function paymentFromIntent(
   if (service === "transfer" && (repeat === "weekly" || repeat === "monthly"))
     draft.repeat = repeat;
 
-  const turn = startPayment(service, "", sender, draft);
+  const turn = startPayment(service, "", sender, draft, undefined, lang);
   const said = [payeeNote, note].filter(Boolean).join(" ");
   return { kind: "payment", turn, ...(said ? { note: said } : {}) };
 }

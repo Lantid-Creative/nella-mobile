@@ -84,7 +84,7 @@ export function AttachSheet({
           />
         </div>
       )}
-      <p className="px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <p className="px-2 pb-1 pt-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         Shortcuts
       </p>
       <div className="grid grid-cols-2 gap-1">
@@ -136,7 +136,7 @@ function AttachTile({
         <Icon className="h-5 w-5" />
       </span>
       <span className="text-sm font-bold text-foreground">{label}</span>
-      <span className="text-[11px] leading-tight text-muted-foreground">{sub}</span>
+      <span className="text-xs leading-tight text-muted-foreground">{sub}</span>
     </Button>
   );
 }

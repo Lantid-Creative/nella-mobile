@@ -102,7 +102,7 @@ export function ScheduledCard({ card, ctx }: { card: ScheduledData; ctx: CardCon
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">{i.recipient}</p>
-                  <p className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground">
+                  <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                     <span>{dateTime(i.at)}</span>
                     {i.status === "scheduled" && (
                       <span className="font-semibold text-primary">{timeUntil(i.at, now)}</span>
@@ -144,7 +144,7 @@ export function ScheduledCard({ card, ctx }: { card: ScheduledData; ctx: CardCon
                     <button
                       type="button"
                       onClick={() => setConfirming(i.id)}
-                      className="tap-44 rounded-full px-2 py-1 text-[11px] font-semibold text-destructive hover:bg-destructive/5"
+                      className="tap-44 rounded-full px-2 py-1 text-xs font-semibold text-destructive hover:bg-destructive/5"
                     >
                       Cancel
                     </button>
@@ -269,7 +269,7 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
               load(r.from, r.to);
             }}
             className={cn(
-              "tap-44 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+              "tap-44 rounded-full border px-2.5 py-1 text-xs font-semibold",
               active === r.id && !custom
                 ? "border-primary bg-primary/10 text-primary"
                 : "border-border hover:bg-accent",
@@ -284,7 +284,7 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
           aria-checked={custom}
           onClick={() => setCustom((c) => !c)}
           className={cn(
-            "tap-44 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+            "tap-44 rounded-full border px-2.5 py-1 text-xs font-semibold",
             custom ? "border-primary bg-primary/10 text-primary" : "border-border hover:bg-accent",
           )}
         >
@@ -301,7 +301,7 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
             load(from, to);
           }}
         >
-          <label className="min-w-0 text-[11px] font-semibold">
+          <label className="min-w-0 text-xs font-semibold">
             From
             <input
               type="date"
@@ -311,7 +311,7 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
               className={cn(FIELD, "mt-1 h-11 px-2 text-base")}
             />
           </label>
-          <label className="min-w-0 text-[11px] font-semibold">
+          <label className="min-w-0 text-xs font-semibold">
             To
             <input
               type="date"
@@ -337,12 +337,12 @@ export function StatementCard({ card }: { card: StatementData; ctx: CardContext 
           ] as const
         ).map(([label, kobo, tone]) => (
           <div key={label} className="rounded-xl bg-muted/70 px-3 py-2">
-            <dt className="text-[11px] text-muted-foreground">{label}</dt>
+            <dt className="text-xs text-muted-foreground">{label}</dt>
             <dd className={cn("text-base font-extrabold tabular-nums", tone)}>{money(kobo)}</dd>
           </div>
         ))}
       </dl>
-      <p className="mt-1.5 text-[11px] text-muted-foreground">
+      <p className="mt-1.5 text-xs text-muted-foreground">
         {data.count} transaction{data.count === 1 ? "" : "s"}
       </p>
       <Toast message={toast} />
@@ -469,7 +469,7 @@ export function PayeesCard({ card, ctx }: { card: PayeesData; ctx: CardContext }
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold">{p.name}</p>
-                    <p className="truncate text-[11px] text-muted-foreground">
+                    <p className="truncate text-xs text-muted-foreground">
                       {p.bankName} · {p.accountNumberMasked}
                     </p>
                   </div>
@@ -477,7 +477,7 @@ export function PayeesCard({ card, ctx }: { card: PayeesData; ctx: CardContext }
                     type="button"
                     aria-label={`Pay ${p.name}`}
                     onClick={() => ctx.say(`send money to ${p.name}`)}
-                    className="tap-44 inline-flex h-8 items-center gap-1 rounded-full bg-primary px-3 text-[11px] font-bold text-primary-foreground hover:bg-primary/90"
+                    className="tap-44 inline-flex h-8 items-center gap-1 rounded-full bg-primary px-3 text-xs font-bold text-primary-foreground hover:bg-primary/90"
                   >
                     <Send aria-hidden className="h-3 w-3" /> Pay
                   </button>

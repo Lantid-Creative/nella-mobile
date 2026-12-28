@@ -1,7 +1,8 @@
 // Recurring top-ups (28 Dec 2026): airtime or data bought automatically
 // every week or month (src/lib/topups.ts). The list shows each one's next
 // date; pause and cancel need no PIN, setting one up and resuming do — the
-// PIN is typed here, on this screen, and goes only to the server.
+// PIN is typed here, in the same four boxes as every other approval, and goes
+// only to the server.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   CalendarClock,
@@ -13,6 +14,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DigitBoxes } from "@/components/auth-fields";
+import { TryAgain } from "@/components/load-state";
+import { ContactButton } from "@/components/contact-button";
 import { ActionButton, Notice, StatusChip, dateTime, money } from "@/components/cards/parts";
 import {
   ApiError,
@@ -51,7 +55,7 @@ const localPhone = (p: string) => {
   return d.startsWith("234") ? `0${d.slice(3)}` : d;
 };
 
-/** A 4-digit PIN box with its button; the PIN is cleared as soon as it is sent. */
+/** The shared four PIN boxes with their button; the PIN is cleared as soon as it is sent. */
 function PinApprove({
   summary,
   busy,
@@ -79,20 +83,15 @@ function PinApprove({
       className="space-y-3 rounded-2xl border border-primary/30 bg-primary/5 p-4"
     >
       <p className="whitespace-pre-line text-sm">{summary}</p>
-      <label htmlFor="topup-pin" className={LABEL}>
-        Enter your 4-digit PIN to approve
-      </label>
-      <input
-        id="topup-pin"
-        type="password"
-        inputMode="numeric"
-        autoComplete="off"
-        pattern="\d{4}"
-        maxLength={4}
+      <p className="text-center text-sm font-semibold">Enter your 4-digit PIN</p>
+      <DigitBoxes
+        label="4-digit PIN"
+        length={4}
+        secret
         value={pin}
-        onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-        className={cn(FIELD, "tracking-[0.5em]")}
-        autoFocus
+        disabled={busy}
+        invalid={Boolean(error)}
+        onChange={setPin}
       />
       {error && <Notice tone="error">{error}</Notice>}
       <div className="flex gap-2">
@@ -337,6 +336,7 @@ function TopupForm({
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
         />
+        <ContactButton onPick={(picked) => setPhone(picked)} />
       </div>
       {category === "airtime" && (
         <div>
@@ -559,6 +559,7 @@ export function TopupsPanel({ user }: { user: PublicUser }) {
   const [note, setNote] = useState("");
   const [prefill] = useState<TopupPrefill | null>(() => takeTopupPrefill());
   const [adding, setAdding] = useState(prefill !== null);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(() => {
     let live = true;
@@ -567,9 +568,11 @@ export function TopupsPanel({ user }: { user: PublicUser }) {
         if (!live) return;
         setItems(list);
         setError("");
+        setLoadFailed(false);
       })
       .catch((e: unknown) => {
         if (!live) return;
+        setLoadFailed(true);
         setItems((old) => old ?? []);
         setError(words(e, "Your recurring top-ups could not be loaded right now."));
       });
@@ -609,6 +612,11 @@ export function TopupsPanel({ user }: { user: PublicUser }) {
         </Button>
       )}
       {error && <Notice tone="error">{error}</Notice>}
+      {loadFailed && (
+        <div className="flex justify-center">
+          <TryAgain onRetry={load} />
+        </div>
+      )}
       {note && <p className="whitespace-pre-line text-sm font-semibold text-primary">{note}</p>}
       {items.length ? (
         <ul className="space-y-3">

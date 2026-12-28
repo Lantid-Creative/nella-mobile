@@ -37,7 +37,7 @@ export function EmailBadge({ verified, className }: { verified: boolean; classNa
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold",
+        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold",
         verified
           ? "bg-primary/15 text-primary"
           : "bg-amber-500/15 text-amber-700 dark:text-amber-300",

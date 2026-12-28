@@ -572,14 +572,12 @@ function Thread({
                   )}
                 >
                   {AUTHOR[m.author] ? (
-                    <p className="mb-0.5 text-[11px] font-semibold opacity-80">
-                      {AUTHOR[m.author]}
-                    </p>
+                    <p className="mb-0.5 text-xs font-semibold opacity-80">{AUTHOR[m.author]}</p>
                   ) : null}
                   <p className={cn("whitespace-pre-wrap break-words", !m.text && "italic")}>
                     {m.text || KIND_WORDS[m.type] || "Message"}
                   </p>
-                  <p className="mt-0.5 text-right text-[11px] opacity-70">
+                  <p className="mt-0.5 text-right text-xs opacity-70">
                     {whenLagos(m.createdAt, { hour: "2-digit", minute: "2-digit" })}
                   </p>
                 </div>

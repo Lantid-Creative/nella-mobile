@@ -15,10 +15,16 @@
 // mount to be sure it is on. Browser: no-op.
 import { isNativeShell } from "./native";
 
+// MASTER SWITCH (owner, 28 Dec 2026): screenshots are allowed for now so the
+// team can capture screens. Set this back to true to block them again, and
+// set SCREENSHOTS_BLOCKED in android MainActivity.java to true as well.
+export const SCREENSHOTS_BLOCKED = false;
+
 let last: boolean | null = null;
 
 export async function setSecureScreen(on: boolean): Promise<void> {
   if (!isNativeShell()) return;
+  if (!SCREENSHOTS_BLOCKED) on = false;
   if (last === on) return;
   try {
     const { PrivacyScreen } = await import("@capacitor/privacy-screen");

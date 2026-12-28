@@ -236,7 +236,7 @@ function AmbassadorDashboard({ a }: { a: NonNullable<AmbassadorStatus["ambassado
           ] as const
         ).map(([k, v]) => (
           <div key={k} className="rounded-xl bg-muted/70 px-2 py-2">
-            <dt className="text-[11px] text-muted-foreground">{k}</dt>
+            <dt className="text-xs text-muted-foreground">{k}</dt>
             <dd className="text-sm font-extrabold tabular-nums">{v}</dd>
           </div>
         ))}
@@ -337,7 +337,7 @@ function ApplyForm({
           placeholder="Tell us who you’d bring to Nella and how (20 characters or more)."
           onChange={(e) => setMotivation(e.target.value)}
         />
-        <span className="mt-1 block text-right text-[11px] font-normal">
+        <span className="mt-1 block text-right text-xs font-normal">
           {motivation.trim().length}/20+
         </span>
       </label>

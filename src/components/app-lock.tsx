@@ -1,11 +1,21 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { LockKeyhole } from "lucide-react";
+import { LockKeyhole, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
 import { useBackHandler } from "@/hooks/use-back-handler";
 import { currentUser, initSession } from "@/lib/api";
-import { loadLockSetting, lockState, shouldRelock, verifyDeviceOwner } from "@/lib/app-lock";
+import {
+  SIGNED_IN_EVENT,
+  loadLockSetting,
+  lockOfferSeen,
+  lockState,
+  lockSupport,
+  markLockOfferSeen,
+  setLockEnabled,
+  shouldRelock,
+  verifyDeviceOwner,
+} from "@/lib/app-lock";
 import { loadBiometricFlag } from "@/lib/biometric-approval";
 import { logout } from "@/lib/logout";
 import { isNativeShell, onAppStateChange } from "@/lib/native";
@@ -117,7 +127,8 @@ export function AppLock() {
         className="splash-surface pointer-events-auto fixed inset-0 z-[100]"
       />
     );
-  if (!locked) return null;
+  // Unlocked: the one-time "turn on app lock?" offer may show after a sign-in.
+  if (!locked) return <AppLockOffer />;
   return (
     <div
       role="dialog"
@@ -158,6 +169,129 @@ export function AppLock() {
       >
         Sign in with phone number and PIN instead
       </Button>
+    </div>
+  );
+}
+
+/** How long after a sign-in the offer waits, so the chat is on screen first. */
+export const LOCK_OFFER_DELAY_MS = 2_500;
+
+/**
+ * The one-time app-lock offer (28 Dec 2026). After a customer signs in on a
+ * phone that can do a device unlock, and app lock is off, a small card offers
+ * it once. "Not now" (or closing it) is final: it is marked as seen the moment
+ * it appears and never comes back; the switch stays in Settings → Security.
+ * Mounted by <AppLock /> (already in the root), so no screen has to host it.
+ */
+export function AppLockOffer() {
+  const [phone, setPhone] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    if (!isNativeShell()) return;
+    let timer: number | undefined;
+    let live = true;
+    const consider = async () => {
+      const user = currentUser();
+      if (!live || !user || lockOfferSeen()) return;
+      await loadLockSetting();
+      if (!live || lockState(user.phone) !== "off") return;
+      if (!(await lockSupport()).available) return;
+      // Someone else signed in, or it was shown meanwhile.
+      if (!live || currentUser()?.phone !== user.phone || lockOfferSeen()) return;
+      markLockOfferSeen();
+      setMessage("");
+      setDone(false);
+      setPhone(user.phone);
+    };
+    const onSignIn = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void consider(), LOCK_OFFER_DELAY_MS);
+    };
+    window.addEventListener(SIGNED_IN_EVENT, onSignIn);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      window.removeEventListener(SIGNED_IN_EVENT, onSignIn);
+    };
+  }, []);
+
+  const close = () => setPhone(null);
+  // Android back closes the offer first.
+  useBackHandler(phone !== null, close);
+
+  if (!phone) return null;
+  const turnOn = async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      // Prove the device unlock works before relying on it.
+      if (!(await verifyDeviceOwner("Turn on app lock for Nella."))) {
+        setMessage("App lock was not turned on. You can turn it on in Settings → Security.");
+        return;
+      }
+      // Signed out, or another account, while the phone was asking.
+      if (currentUser()?.phone !== phone) return close();
+      if (!(await setLockEnabled(phone, true))) {
+        setMessage("Nella couldn’t save this setting on this phone.");
+        return;
+      }
+      setDone(true);
+      window.setTimeout(close, 2_200);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div
+      role="dialog"
+      aria-label="Lock Nella when you’re away?"
+      data-testid="app-lock-offer"
+      // pointer-events-auto: an open sheet turns pointer events off on <body>.
+      className="step-enter pointer-events-auto fixed inset-x-3 top-[calc(env(safe-area-inset-top)+4.25rem)] z-[60] mx-auto max-w-sm rounded-2xl border border-border bg-card p-4 shadow-[0_18px_48px_-18px_rgb(0_0_0/45%)]"
+    >
+      <div className="flex items-start gap-3">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/12 text-primary">
+          <LockKeyhole className="h-5 w-5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-bold">
+            {done ? "App lock is on" : "Lock Nella when you’re away?"}
+          </p>
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+            {done
+              ? "Nella asks for your phone’s biometrics or screen lock when it opens and after 5 minutes away."
+              : "Nella can ask for your phone’s biometrics or screen lock when it opens. Payments still need your Nella PIN."}
+          </p>
+          {message && (
+            <p role="status" className="mt-2 text-xs leading-relaxed text-foreground">
+              {message}
+            </p>
+          )}
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="-mr-2 -mt-2 h-11 w-11 shrink-0 rounded-full text-muted-foreground"
+          aria-label="Close"
+          disabled={busy}
+          onClick={close}
+        >
+          <X className="size-4!" />
+        </Button>
+      </div>
+      {!done && (
+        <div className="mt-3 flex gap-2">
+          <Button variant="outline" className="h-11 flex-1" disabled={busy} onClick={close}>
+            Not now
+          </Button>
+          <Button className="h-11 flex-1" disabled={busy} onClick={() => void turnOn()}>
+            {busy ? "Waiting for your phone…" : "Turn on"}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

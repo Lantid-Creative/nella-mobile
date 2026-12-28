@@ -38,6 +38,8 @@
 	<string>Nella uses the camera when you snap a bill, receipt or account details to pay (the photo is read and not stored), or when you photograph a document to raise your account limit (kept for compliance review).</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Pick a photo of a bill, receipt or account details for Nella to read (not stored), or a document to raise your account limit (kept for compliance review).</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Nella opens your contacts only when you tap “Choose from contacts”, so you can pick one person’s phone number for airtime, data or a Nella transfer. Your contact list is not uploaded or stored.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Nella uses the microphone when you hold the mic button to talk to her. The recording is turned into text and is not stored.</string>
 	<!-- Deep links from shortcuts: creative.lantid.nella://chat?do=send|bill|snap|ask -->

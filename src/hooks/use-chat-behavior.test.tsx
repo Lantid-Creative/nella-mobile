@@ -1,6 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isNearConversationBottom, shouldSendOnEnter, usePendingReply } from "./use-chat-behavior";
+import {
+  LOCAL_REPLY_MS,
+  isNearConversationBottom,
+  shouldSendOnEnter,
+  usePendingReply,
+} from "./use-chat-behavior";
 
 afterEach(() => vi.useRealTimers());
 describe("mobile conversation behavior", () => {
@@ -45,6 +50,39 @@ describe("mobile conversation behavior", () => {
     expect(said).toEqual(["question", "name check"]);
     expect(result.current.busy.current).toBe(false);
     expect(result.current.pending).toBe(false);
+  });
+  it("shows a reply with no delay at once, with no typing pause", () => {
+    const said: string[] = [];
+    const { result } = renderHook(() => usePendingReply());
+    act(() => {
+      result.current.schedule(() => said.push("answer"), 0);
+    });
+    expect(said).toEqual(["answer"]);
+    expect(result.current.busy.current).toBe(false);
+    expect(result.current.pending).toBe(false);
+  });
+  it("a new send flushes waiting replies in order instead of being dropped", () => {
+    vi.useFakeTimers();
+    const said: string[] = [];
+    const { result } = renderHook(() => usePendingReply());
+    act(() => {
+      result.current.schedule(() => said.push("question"), 120);
+      result.current.schedule(() => said.push("name check"), 120);
+    });
+    expect(said).toEqual([]);
+    // The customer sends again before the pause is over.
+    act(() => {
+      result.current.flush();
+      result.current.schedule(() => said.push("next answer"), 0);
+    });
+    expect(said).toEqual(["question", "name check", "next answer"]);
+    expect(result.current.busy.current).toBe(false);
+    // Nothing is shown twice once the old timer would have fired.
+    act(() => vi.advanceTimersByTime(1000));
+    expect(said).toEqual(["question", "name check", "next answer"]);
+  });
+  it("never pretends to type for longer than 120 ms", () => {
+    expect(LOCAL_REPLY_MS).toBeLessThanOrEqual(120);
   });
   it("drops queued replies when the conversation is cleared", () => {
     vi.useFakeTimers();

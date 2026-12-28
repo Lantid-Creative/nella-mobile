@@ -246,7 +246,7 @@ export function RequestsPanel({ onAskNella }: { onAskNella?: (text: string) => v
                   {split && (
                     <div className="mt-2">
                       <Bar value={g.totalKobo ? g.paidKobo / g.totalKobo : 0} />
-                      <p className="mt-1 text-[11px] tabular-nums text-muted-foreground">
+                      <p className="mt-1 text-xs tabular-nums text-muted-foreground">
                         {money(g.paidKobo)} of {money(g.totalKobo)} paid
                       </p>
                     </div>

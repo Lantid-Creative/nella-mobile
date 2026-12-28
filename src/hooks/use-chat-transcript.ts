@@ -26,7 +26,9 @@ export function useChatTranscript(
     setMsgs(next);
     if (phone && !saveChat(phone, next)) onSaveFailed();
   };
-  const nellaSays = (parts: Omit<ChatMsg, "id" | "at" | "role">[], delay = 800) => {
+  // No pretend typing: an answer is shown as soon as there is one. Only a
+  // purely local answer may pass a short pause (LOCAL_REPLY_MS).
+  const nellaSays = (parts: Omit<ChatMsg, "id" | "at" | "role">[], delay = 0) => {
     reply.schedule(() => {
       commit([
         ...msgsRef.current,

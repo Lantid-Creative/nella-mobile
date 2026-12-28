@@ -7,6 +7,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Loader2, SendHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScheduledCard } from "@/components/cards/transfers";
+import { TryAgain } from "@/components/load-state";
 import { SupportCard } from "@/components/cards/help";
 import { ApiError } from "@/lib/api";
 import { listScheduled, sendSupportMessage, supportThread } from "@/lib/api-v2";
@@ -47,20 +48,29 @@ export function SupportPanel({
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  // A failed load offers "Try again" instead of leaving a dead end.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
+    setLoadFailed(false);
     supportThread()
-      .then((t) => live && setThread(t))
+      .then((t) => {
+        if (!live) return;
+        setThread(t);
+        setError("");
+      })
       .catch((e: unknown) => {
         if (!live) return;
         setThread(null);
+        setLoadFailed(true);
         setError(words(e, "Your conversation with support could not be loaded right now."));
       });
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
 
   const start = async (e: FormEvent) => {
     e.preventDefault();
@@ -158,6 +168,16 @@ export function SupportPanel({
       )}
       {note && <p className="text-sm font-semibold text-primary">{note}</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
+      {loadFailed && (
+        <div className="flex justify-center">
+          <TryAgain
+            onRetry={() => {
+              setThread(undefined);
+              setAttempt((n) => n + 1);
+            }}
+          />
+        </div>
+      )}
       <a
         className="flex h-11 items-center justify-center text-sm font-semibold text-muted-foreground"
         href={`mailto:${email}?subject=${encodeURIComponent(`Nella support — ${category}`)}`}
@@ -172,10 +192,15 @@ export function ScheduledPanel({ onMakePayment }: { onMakePayment: () => void })
   const [items, setItems] = useState<ScheduledItem[] | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     listScheduled()
-      .then((list) => live && setItems(list))
+      .then((list) => {
+        if (!live) return;
+        setItems(list);
+        setError("");
+      })
       .catch((e: unknown) => {
         if (!live) return;
         setItems([]);
@@ -184,7 +209,7 @@ export function ScheduledPanel({ onMakePayment }: { onMakePayment: () => void })
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
   if (items === null)
     return (
       <div className="flex h-40 items-center justify-center">
@@ -209,6 +234,16 @@ export function ScheduledPanel({ onMakePayment }: { onMakePayment: () => void })
         </p>
       )}
       {note && <p className="text-sm font-semibold text-primary">{note}</p>}
+      {error && !items.length ? (
+        <div className="flex justify-center">
+          <TryAgain
+            onRetry={() => {
+              setItems(null);
+              setAttempt((n) => n + 1);
+            }}
+          />
+        </div>
+      ) : null}
       {items.length ? null : (
         <Button variant="outline" className="h-12 w-full" onClick={onMakePayment}>
           Schedule a payment in chat

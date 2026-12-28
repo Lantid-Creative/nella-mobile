@@ -7,10 +7,9 @@ import {
   Check,
   CircleHelp,
   Copy,
-  FileText,
+  Gauge,
   Landmark,
   LockKeyhole,
-  Pencil,
   ReceiptText,
   ScanFace,
   Share2,
@@ -19,7 +18,6 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import type { PaymentField } from "@/lib/chat-payments";
 import {
   lockEnabled,
   lockSupport,
@@ -37,17 +35,15 @@ import {
   SheetGrabber,
   useSheetDrag,
 } from "@/components/ui/dialog";
-import { useBackHandler } from "@/hooks/use-back-handler";
 import { shareText } from "@/components/cards/parts";
 import { NellaMascot } from "@/components/nella-mascot";
-import { ReceiptImage } from "@/components/chat/receipt-image";
 import { StatementDownload } from "@/components/statement-download";
 import { ReferralsPanel } from "@/components/referrals-panel";
 import { RequestsPanel } from "@/components/requests-panel";
 import { TopupsPanel } from "@/components/topups-panel";
 import { ScheduledPanel, SupportPanel } from "@/components/menu-panels";
-import { ReceiptPdfButton } from "@/components/receipt-pdf-button";
-import { ReceiptEmailButton } from "@/components/receipt-email-button";
+import { ActivityPanel } from "@/components/activity-panel";
+import { Empty, RowsSkeleton } from "@/components/load-state";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { BillsMorePanel } from "@/components/bills-more";
 import type { ExtraBillApproval } from "@/lib/bills-extra";
@@ -59,14 +55,16 @@ import {
   beneficiaries as fetchBeneficiaries,
   freezeAccount,
   history as fetchHistory,
-  receipt as fetchReceipt,
   removeBeneficiary,
   type Beneficiary,
   type PublicUser,
-  type ReceiptPreview as ApiReceipt,
   type Transaction,
 } from "@/lib/api";
-import { SERVICE_LABELS, type AppPanel, type ReceiptPreview } from "@/lib/app-provisions";
+import { SERVICE_LABELS, type AppPanel, type PaymentDraft } from "@/lib/app-provisions";
+import type { LimitsCard } from "@/lib/cards";
+import { levelName, myLimits, nairaLimit } from "@/lib/limits";
+import { draftForPayee } from "@/lib/recents";
+import { findBank } from "@/lib/payment-request";
 import { settingsShortcut } from "@/lib/settings-shortcuts";
 
 const SUPPORT_EMAIL = "support@usenella.com";
@@ -122,8 +120,14 @@ export function NellaServices({
   onAsk,
   onOpenSettings,
   onBillQuoted,
+  onStartPayment,
+  onRaiseLimit,
   openFreeze = false,
 }: {
+  /** Start a payment in the chat with these details filled in (a saved recipient, a repeat). */
+  onStartPayment?: (draft: PaymentDraft) => void;
+  /** Close the menu and open the "Raise my limit" screen. */
+  onRaiseLimit?: () => void;
   panel: AppPanel | null;
   onChange: (panel: AppPanel | null) => void;
   onBack: () => void;
@@ -246,6 +250,9 @@ export function NellaServices({
               setSupport={setSupport}
               onOpenSettings={onOpenSettings}
               onBillQuoted={onBillQuoted}
+              onStartPayment={onStartPayment}
+              onRaiseLimit={onRaiseLimit}
+              onAsk={onAsk}
               openFreeze={openFreeze || freezeNow}
             />
           </ErrorBoundary>
@@ -263,8 +270,14 @@ function PanelBody({
   setSupport,
   onOpenSettings,
   onBillQuoted,
+  onStartPayment,
+  onRaiseLimit,
+  onAsk,
   openFreeze,
 }: {
+  onStartPayment?: ((draft: PaymentDraft) => void) | undefined;
+  onRaiseLimit?: (() => void) | undefined;
+  onAsk?: ((text: string) => void) | undefined;
   onOpenSettings?: ((section: "security" | "notifications") => void) | undefined;
   onBillQuoted?: ((approval: ExtraBillApproval) => void) | undefined;
   openFreeze: boolean;
@@ -331,17 +344,21 @@ function PanelBody({
         </Button>
       </div>
     );
-  if (panel === "account") return <AccountPanel user={user} onChange={onChange} />;
+  if (panel === "account")
+    return <AccountPanel user={user} onChange={onChange} onRaiseLimit={onRaiseLimit} />;
   if (panel === "activity")
     return (
       <ActivityPanel
+        onRepeat={onStartPayment}
+        onAsk={onAsk}
         onReport={(ref) => {
           setSupport((previous) => ({ ...previous, category: "Transfer issue", reference: ref }));
           onChange("support");
         }}
       />
     );
-  if (panel === "beneficiaries") return <BeneficiariesPanel onChange={onChange} />;
+  if (panel === "beneficiaries")
+    return <BeneficiariesPanel onChange={onChange} onStartPayment={onStartPayment} />;
   if (panel === "notifications")
     return (
       <div className="space-y-4">
@@ -383,7 +400,7 @@ function PanelBody({
       <div className="space-y-4">
         <Info
           title="Keep your PIN private"
-          text="Nella never asks for your PIN in chat, by email or on a call. Your PIN is only entered in the secure approval sheet when you pay."
+          text="Nella never asks for your PIN in chat, by email or on a call. You only ever type it on Nella’s own PIN screens: when you approve a payment or change your PIN."
         />
         <AppLockSetting user={user} />
         <div className="divide-y divide-border">
@@ -439,11 +456,28 @@ function PanelBody({
 function AccountPanel({
   user,
   onChange,
+  onRaiseLimit,
 }: {
   user: PublicUser;
   onChange: (panel: AppPanel | null) => void;
+  onRaiseLimit?: (() => void) | undefined;
 }) {
   const [balanceMinor, setBalanceMinor] = useState<number | null>(null);
+  // The customer's level and per-transfer limit, as the server has them.
+  const [limits, setLimits] = useState<LimitsCard | null>(null);
+  useEffect(() => {
+    let active = true;
+    myLimits(user.phone)
+      .then((card) => {
+        if (active) setLimits(card);
+      })
+      .catch(() => {
+        /* the level row stays out; everything else on this screen still works */
+      });
+    return () => {
+      active = false;
+    };
+  }, [user.phone]);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
   useEffect(() => {
@@ -529,9 +563,43 @@ function AccountPanel({
         </Button>
       )}
       <Info
-        title="Fund with a bank transfer"
+        title="Add money with a bank transfer"
         text="Send money to your account number above from any Nigerian bank. It lands in this Nella wallet and can be spent in chat."
       />
+      {limits && (
+        <div className="rounded-xl border border-border p-4">
+          <div className="flex items-start gap-3">
+            <Gauge className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs text-muted-foreground">Your level</p>
+              <p className="text-sm font-bold">{levelName(limits.perTransferKobo)}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {limits.perTransferKobo === null
+                  ? "Send any amount per transfer."
+                  : `Up to ${nairaLimit(limits.perTransferKobo)} per transfer.`}
+                {limits.next && limits.perTransferKobo !== null
+                  ? ` ${levelName(limits.next.perTransferKobo)}: ${
+                      limits.next.perTransferKobo === null
+                        ? "any amount"
+                        : `up to ${nairaLimit(limits.next.perTransferKobo)}`
+                    }.`
+                  : ""}
+              </p>
+              {limits.upgradePending && (
+                <p className="mt-1 text-xs font-semibold text-primary">
+                  Our team is checking your documents.
+                </p>
+              )}
+            </div>
+          </div>
+          {limits.perTransferKobo !== null && onRaiseLimit && (
+            <Button variant="outline" className="mt-3 h-11 w-full" onClick={onRaiseLimit}>
+              {limits.upgradePending ? "See my request" : "Raise limit"}
+              <ArrowRight />
+            </Button>
+          )}
+        </div>
+      )}
       <Button className="h-12 w-full" onClick={() => onChange("transfer")}>
         Send money
         <ArrowRight />
@@ -540,147 +608,14 @@ function AccountPanel({
   );
 }
 
-function ActivityPanel({ onReport }: { onReport: (reference: string) => void }) {
-  const [rows, setRows] = useState<Transaction[] | null>(null);
-  const topRef = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState("");
-  const [receipt, setReceipt] = useState<ApiReceipt | null>(null);
-  const [receiptRef, setReceiptRef] = useState("");
-  const [receiptError, setReceiptError] = useState("");
-  const [loadingRef, setLoadingRef] = useState("");
-  // Android back from a receipt returns to the list, like the "All activity" button.
-  useBackHandler(receipt !== null, () => setReceipt(null));
-
-  useEffect(() => {
-    let active = true;
-    fetchHistory(1, 30)
-      .then((page) => {
-        if (active) setRows(page.transactions);
-      })
-      .catch((e: unknown) => {
-        if (active) setError(errorText(e, "Your activity could not be loaded right now."));
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const reportFrom = (shown: ApiReceipt) => {
-    const reference = shown.rows.find(([key]) => key === "Reference")?.[1] ?? "";
-    onReport(reference);
-  };
-
-  const open = async (reference: string) => {
-    setLoadingRef(reference);
-    setReceiptError("");
-    try {
-      setReceipt(await fetchReceipt(reference));
-      setReceiptRef(reference);
-      requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: "start" }));
-    } catch (e: unknown) {
-      setReceiptError(errorText(e, "That receipt could not be loaded."));
-    } finally {
-      setLoadingRef("");
-    }
-  };
-
-  if (error) return <Empty icon={ReceiptText} title="Activity unavailable" text={error} />;
-  if (rows === null) return <RowsSkeleton label="Loading your activity" />;
-  if (!rows.length)
-    return (
-      <Empty
-        icon={ReceiptText}
-        title="No payments yet"
-        text="Anything you send or receive with Nella will show up here with its receipt."
-      />
-    );
-
-  if (receipt)
-    return (
-      <div ref={topRef} className="space-y-4">
-        <Button
-          variant="ghost"
-          className="h-11 px-0 text-sm font-semibold"
-          onClick={() => setReceipt(null)}
-        >
-          <ArrowLeft />
-          All activity
-        </Button>
-        {/* The same receipt picture as WhatsApp, with Share; the details
-            stand in while it loads or if the picture cannot be made. */}
-        <ReceiptImage
-          reference={receiptRef || receipt.rows.find(([key]) => key === "Reference")?.[1] || ""}
-          fallback={
-            <div className="rounded-xl border border-border bg-card p-4">
-              <p className="text-xs font-bold text-muted-foreground">RECEIPT</p>
-              <p className="mt-1 break-words text-sm font-semibold">{receipt.title}</p>
-              <p className="mt-1 text-2xl font-extrabold tabular-nums">{naira(receipt.amount)}</p>
-              <dl className="mt-4 space-y-2.5 text-sm">
-                {receipt.rows.map(([key, value]) => (
-                  <div key={key} className="flex justify-between gap-3">
-                    <dt className="shrink-0 text-muted-foreground">{key}</dt>
-                    <dd className="min-w-0 break-all text-right font-semibold">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          }
-        />
-        <ReceiptPdfButton
-          reference={receiptRef || receipt.rows.find(([key]) => key === "Reference")?.[1] || ""}
-        />
-        <ReceiptEmailButton
-          reference={receiptRef || receipt.rows.find(([key]) => key === "Reference")?.[1] || ""}
-        />
-        <Button variant="outline" className="h-12 w-full" onClick={() => void reportFrom(receipt)}>
-          <CircleHelp />
-          Report a problem with this payment
-        </Button>
-      </div>
-    );
-
-  return (
-    <div ref={topRef} className="space-y-4">
-      {receiptError && <p className="text-sm text-destructive">{receiptError}</p>}
-      <div className="divide-y divide-border">
-        {rows.map((t) => (
-          <Button
-            key={t.id}
-            variant="plain"
-            size="none"
-            className="flex min-h-14 w-full items-center justify-between gap-3 rounded-none py-3 text-left"
-            onClick={() => void open(t.reference)}
-          >
-            <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold">{t.description}</span>
-              <span className="mt-0.5 block text-xs text-muted-foreground">
-                {new Date(t.createdAt).toLocaleDateString([], {
-                  day: "numeric",
-                  month: "short",
-                  year: "numeric",
-                })}{" "}
-                · {t.reference}
-              </span>
-            </span>
-            <span className="shrink-0 text-right">
-              <span
-                className={`block text-sm font-bold tabular-nums ${t.type === "credit" ? "text-primary" : ""}`}
-              >
-                {t.type === "credit" ? "+" : "−"}
-                {naira(t.amountMinor / 100)}
-              </span>
-              <span className="text-[11px] text-muted-foreground">
-                {loadingRef === t.reference ? "Opening…" : "Receipt"}
-              </span>
-            </span>
-          </Button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function BeneficiariesPanel({ onChange }: { onChange: (panel: AppPanel | null) => void }) {
+function BeneficiariesPanel({
+  onChange,
+  onStartPayment,
+}: {
+  onChange: (panel: AppPanel | null) => void;
+  onStartPayment?: ((draft: PaymentDraft) => void) | undefined;
+}) {
+  const [attempt, setAttempt] = useState(0);
   const [rows, setRows] = useState<Beneficiary[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
@@ -689,6 +624,7 @@ function BeneficiariesPanel({ onChange }: { onChange: (panel: AppPanel | null) =
 
   useEffect(() => {
     let active = true;
+    setError("");
     fetchBeneficiaries()
       .then((list) => {
         if (active) setRows(list);
@@ -699,7 +635,7 @@ function BeneficiariesPanel({ onChange }: { onChange: (panel: AppPanel | null) =
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
 
   const remove = async (b: Beneficiary) => {
     setBusy(`${b.account}.${b.bank}`);
@@ -717,7 +653,14 @@ function BeneficiariesPanel({ onChange }: { onChange: (panel: AppPanel | null) =
   };
 
   if (error && !rows)
-    return <Empty icon={Landmark} title="Beneficiaries unavailable" text={error} />;
+    return (
+      <Empty
+        icon={Landmark}
+        title="Beneficiaries unavailable"
+        text={error}
+        onRetry={() => setAttempt((n) => n + 1)}
+      />
+    );
   if (rows === null) return <RowsSkeleton label="Loading your beneficiaries" />;
   if (!rows.length)
     return (
@@ -739,13 +682,29 @@ function BeneficiariesPanel({ onChange }: { onChange: (panel: AppPanel | null) =
       {error && <p className="text-sm text-destructive">{error}</p>}
       <div className="divide-y divide-border">
         {rows.map((b) => (
-          <div key={`${b.account}.${b.bank}`} className="flex items-center gap-3 py-3">
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold">{b.name}</span>
-              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                {b.account} · {b.bank}
+          <div key={`${b.account}.${b.bank}`} className="flex items-center gap-1 py-1">
+            {/* Tapping a saved recipient starts a transfer to them: account and bank filled in. */}
+            <Button
+              variant="plain"
+              size="none"
+              disabled={!onStartPayment}
+              aria-label={`Send money to ${b.name}`}
+              className="flex min-h-14 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl px-1 py-2 text-left hover:bg-accent/50 disabled:opacity-100"
+              onClick={() => onStartPayment?.(draftForPayee(b, findBank(b.bank)?.name ?? b.bank))}
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-semibold">{b.name}</span>
+                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                  {b.account} · {b.bank}
+                </span>
               </span>
-            </span>
+              {onStartPayment && (
+                <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-primary">
+                  Send
+                  <ArrowRight className="h-4 w-4" />
+                </span>
+              )}
+            </Button>
             {confirming === `${b.account}.${b.bank}` ? (
               <span className="flex shrink-0 items-center gap-1">
                 <Button
@@ -1075,85 +1034,7 @@ function AppLockSetting({ user }: { user: PublicUser }) {
   );
 }
 
-export function PaymentPreviewCard({
-  receipt,
-  onEdit,
-}: {
-  receipt: ReceiptPreview;
-  onEdit?: ((field: PaymentField) => void) | undefined;
-}) {
-  const fieldFor = (key: string): PaymentField =>
-    key === "Bank" || key === "Provider"
-      ? "provider"
-      : key === "Narration"
-        ? "narration"
-        : key === "Plan / package"
-          ? "plan"
-          : "destination";
-  return (
-    <div className="rounded-lg border border-border bg-card p-4">
-      <p className="text-xs font-bold text-muted-foreground">PAYMENT BREAKDOWN</p>
-      <h3 className="mt-2 text-sm font-semibold">{receipt.title}</h3>
-      <div className="mt-1 flex items-center justify-between gap-2">
-        <p className="min-w-0 break-all text-2xl font-extrabold">{naira(receipt.amount)}</p>
-        {onEdit && (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Edit amount"
-            title="Edit amount"
-            className="h-11 w-11 shrink-0"
-            onClick={() => onEdit("amount")}
-          >
-            <Pencil className="h-4 w-4" />
-          </Button>
-        )}
-      </div>
-      <dl className="mt-3 space-y-2 text-xs">
-        {receipt.rows
-          .filter(([key]) =>
-            [
-              "Recipient account",
-              "Phone number",
-              "Meter number",
-              "Smartcard number",
-              "Bank",
-              "Provider",
-              "Narration",
-              "Plan / package",
-              "Account name",
-            ].includes(key),
-          )
-          .map(([key, value]) => (
-            <div key={key} className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">{key}</dt>
-              <dd className="flex min-w-0 items-center gap-1 text-right font-semibold">
-                <span className="min-w-0 break-all">{value}</span>
-                {onEdit && key !== "Account name" && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-11 w-11 shrink-0"
-                    aria-label={`Edit ${key.toLowerCase()}`}
-                    title={`Edit ${key.toLowerCase()}`}
-                    onClick={() => onEdit(fieldFor(key))}
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                )}
-              </dd>
-            </div>
-          ))}
-      </dl>
-      <p className="mt-3 text-xs text-muted-foreground">
-        {onEdit
-          ? "Not sent · No money has moved."
-          : // An older breakdown sits above "Paid" or "Cancelled": it is never the result.
-            "Breakdown before approval · not a receipt."}
-      </p>
-    </div>
-  );
-}
+export { PaymentPreviewCard } from "@/components/payment-preview-card";
 function Action({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <Button
@@ -1174,31 +1055,6 @@ function Info({ title, text }: { title: string; text: string }) {
         {title}
       </p>
       <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{text}</p>
-    </div>
-  );
-}
-/** Placeholder rows while a list loads, instead of a line of text. */
-function RowsSkeleton({ label }: { label: string }) {
-  return (
-    <div role="status" aria-label={label} className="divide-y divide-border">
-      {[0, 1, 2, 3].map((i) => (
-        <div key={i} className="flex items-center justify-between gap-3 py-4">
-          <span className="flex-1 space-y-2">
-            <span className="block h-3.5 w-2/3 animate-pulse rounded-full bg-muted" />
-            <span className="block h-3 w-1/3 animate-pulse rounded-full bg-muted" />
-          </span>
-          <span className="h-3.5 w-16 animate-pulse rounded-full bg-muted" />
-        </div>
-      ))}
-    </div>
-  );
-}
-function Empty({ icon: Icon, title, text }: { icon: typeof Bell; title: string; text: string }) {
-  return (
-    <div className="py-6 text-center">
-      <Icon className="mx-auto mb-3 h-8 w-8 text-primary" />
-      <h3 className="font-bold">{title}</h3>
-      <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-muted-foreground">{text}</p>
     </div>
   );
 }

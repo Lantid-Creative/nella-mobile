@@ -271,7 +271,7 @@ function CameraView({ onCapture, onClose, onFallback }: Props) {
               <Camera className="h-6 w-6" />
             </Button>
           </div>
-          <p className="px-4 pb-2 text-center text-[11px] text-muted-foreground">
+          <p className="px-4 pb-2 text-center text-xs text-muted-foreground">
             Pinch or use the slider to zoom in on the payment details.
           </p>
         </>

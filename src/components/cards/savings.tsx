@@ -60,7 +60,7 @@ function PlanIcon({ plan }: { plan: SavingsPlan }) {
         stroke={4}
         label={`${Math.round(Math.min(1, value) * 100)}% of goal`}
       >
-        <span className="text-[10px] font-bold tabular-nums">
+        <span className="text-xs font-bold tabular-nums">
           {Math.min(100, Math.round(value * 100))}%
         </span>
       </ProgressRing>
@@ -162,7 +162,7 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
                 <p className="line-clamp-2 text-sm font-semibold leading-tight [overflow-wrap:anywhere]">
                   {plan.product}
                 </p>
-                <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">
                   {plan.kind === "goal" && plan.targetKobo
                     ? `Target ${money(plan.targetKobo)}`
                     : plan.maturesAt
@@ -174,7 +174,7 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
               <div className="shrink-0 text-right">
                 <p className="text-sm font-bold tabular-nums">{money(plan.balanceKobo)}</p>
                 {plan.interestKobo > 0 && (
-                  <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                     +{money(plan.interestKobo)}
                   </p>
                 )}
@@ -525,7 +525,7 @@ function LockSheet({
               {o.label}
             </span>
             {interestLive && o.rate !== undefined && (
-              <span className="text-[11px] text-muted-foreground">{o.rate}% a year</span>
+              <span className="text-xs text-muted-foreground">{o.rate}% a year</span>
             )}
           </button>
         ))}

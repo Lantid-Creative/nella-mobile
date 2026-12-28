@@ -1,23 +1,42 @@
 // Opening a Nella account in the app (Dec 2026, app v2).
 //
 // One question per screen, in Nella's voice, with progress dots: phone →
-// WhatsApp code → NIN → date of birth → BVN → address → PIN → confirm PIN →
-// referral (optional) → account ready → chat. Everything typed lives in this
-// component's memory only; nothing is written to the device, and the server
-// judges every rule (see src/lib/signup.ts).
-import { useEffect, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Check, Copy, LockKeyhole, RotateCw } from "lucide-react";
+// code (WhatsApp, or SMS as a second try) → NIN → date of birth → BVN →
+// address → PIN → confirm PIN (with an optional referral code) → account
+// ready → chat. Identity comes first, so the answers the bank can refuse are
+// given before the PIN; when the bank does refuse one, the customer lands
+// back on that field with everything else kept.
+//
+// The NIN, BVN, date of birth, address and PIN live in this component's
+// memory only. The phone number, the step and the sign-up token are kept for
+// 30 minutes (src/lib/signup.ts saveSignupProgress), so reading the code in
+// WhatsApp never starts the customer over. The server judges every rule.
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Copy,
+  LockKeyhole,
+  MessageCircle,
+  MessageSquareText,
+  RotateCw,
+} from "lucide-react";
 import { adoptSession } from "@/lib/api";
 import { formatPhone } from "@/lib/mobile-ux";
 import {
   OTP_LENGTH,
   RESEND_AFTER_SEC,
   SIGNUP_WELCOME_KEY,
+  ageOn,
   cleanAddress,
   cleanReferral,
+  clearSignupProgress,
   completeSignup,
   dobProblem,
   elevenDigits,
+  loadSignupProgress,
+  saveSignupProgress,
   startSignup,
   toSignupError,
   verifySignup,
@@ -26,50 +45,58 @@ import {
   type SignupSession,
   type SignupStep,
 } from "@/lib/signup";
+import {
+  applyChosenLanguage,
+  authPhrases,
+  resendClock,
+  type AuthPhrases,
+} from "@/lib/auth-phrases";
+import type { Lang } from "@/lib/phrases";
 import { Button } from "@/components/ui/button";
 import { useBackHandler } from "@/hooks/use-back-handler";
-import { externalClick } from "@/lib/open-external";
+import { externalClick, openExternal } from "@/lib/open-external";
 import { PRIVACY_URL, TERMS_URL } from "@/lib/store-links";
 import { NellaMascot } from "@/components/nella-mascot";
 import { AUTH_INPUT, DigitBoxes, DobFields, PhoneField } from "@/components/auth-fields";
+import { LanguagePicker } from "@/components/auth-language";
 import { rememberAccount } from "@/lib/remembered-account";
 import { cn } from "@/lib/utils";
 import nellaLogoLight from "@/assets/nella-footer-logo.png";
 
-const ORDER: SignupStep[] = [
-  "phone",
-  "otp",
-  "nin",
-  "dob",
-  "bvn",
-  "address",
-  "pin",
-  "pinConfirm",
-  "referral",
-];
+/** Nella's WhatsApp chat: where the sign-up code arrives. */
+const NELLA_WHATSAPP = "https://wa.me/2348079574994";
 
-/** Where each step sits, so the header can say "About you · 4 of 9". */
-const SECTIONS: { name: string; steps: SignupStep[] }[] = [
-  { name: "Your number", steps: ["phone", "otp"] },
-  { name: "About you", steps: ["nin", "dob", "bvn", "address"] },
-  { name: "Your PIN", steps: ["pin", "pinConfirm"] },
-  { name: "Finish", steps: ["referral"] },
+type Step = Exclude<SignupStep, "referral">;
+
+/** Identity before the PIN: what the bank can refuse is asked first. */
+const ORDER: Step[] = ["phone", "otp", "nin", "dob", "bvn", "address", "pin", "pinConfirm"];
+
+/** Where each step sits, so the header can say "About you · Step 4 of 8". */
+const SECTIONS: { name: "yourNumber" | "aboutYou" | "yourPin"; steps: Step[] }[] = [
+  { name: "yourNumber", steps: ["phone", "otp"] },
+  { name: "aboutYou", steps: ["nin", "dob", "bvn", "address"] },
+  { name: "yourPin", steps: ["pin", "pinConfirm"] },
 ];
 
 interface Props {
   onCancel: () => void;
   onDone: () => void;
   onUseSignIn: (phone: string) => void;
+  /** The signed-out screens' language (auth.tsx owns it); English when not given. */
+  lang?: Lang;
+  onLang?: (lang: Lang) => void;
 }
 
 const field = AUTH_INPUT;
 
-export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
-  const [step, setStep] = useState<SignupStep>("phone");
+export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang }: Props) {
+  const t = authPhrases(lang);
+  const [step, setStep] = useState<Step>("phone");
   const [phone, setPhone] = useState("");
   const [normalized, setNormalized] = useState("");
   const [code, setCode] = useState("");
   const [token, setToken] = useState("");
+  const [tokenExpiresAt, setTokenExpiresAt] = useState(0);
   const [nin, setNin] = useState("");
   const [dob, setDob] = useState("");
   const [bvn, setBvn] = useState("");
@@ -77,14 +104,64 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
   const [pin, setPin] = useState("");
   const [pinConfirm, setPinConfirm] = useState("");
   const [referral, setReferral] = useState("");
+  const [showReferral, setShowReferral] = useState(false);
   const [error, setError] = useState("");
   const [errorCode, setErrorCode] = useState("");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [resendAt, setResendAt] = useState(0);
+  const [resends, setResends] = useState(0);
+  const [smsAvailable, setSmsAvailable] = useState(false);
+  const [sentBy, setSentBy] = useState<"whatsapp" | "sms">("whatsapp");
   const [now, setNow] = useState(() => Date.now());
   const [opened, setOpened] = useState<SignupSession | null>(null);
+  // The bank refused one answer on the last step: once it is fixed, go
+  // straight back there instead of through every step in between.
+  const [fixing, setFixing] = useState(false);
+  // Nothing typed yet: a sign-up left half-way may still take this screen over.
+  const untouched = useRef(true);
 
   const index = ORDER.indexOf(step);
+
+  // A sign-up left for WhatsApp (or closed by the phone) in the last 30
+  // minutes carries on. The phone step shows at once; the saved one replaces
+  // it a few milliseconds later unless the customer has started typing.
+  useEffect(() => {
+    let live = true;
+    void loadSignupProgress().then((saved) => {
+      if (!live || !saved || !untouched.current) return;
+      untouched.current = false;
+      setPhone(formatPhone(saved.phone));
+      setNormalized(saved.phone);
+      setSmsAvailable(saved.smsAvailable);
+      if (saved.step === "nin") {
+        setToken(saved.token);
+        setTokenExpiresAt(saved.tokenExpiresAt);
+        if (saved.lostAnswers) setNote(authPhrases(lang).signup.resumed);
+      }
+      setStep(saved.step);
+    });
+    return () => {
+      live = false;
+    };
+    // Once, on open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep where we are (never what was typed after the code): number, step, token.
+  const savedOnce = useRef(false);
+  useEffect(() => {
+    if (opened) return;
+    if (step === "phone") {
+      // Back at the start by choice ("Wrong number?", Back): nothing to resume.
+      if (savedOnce.current) void clearSignupProgress();
+      savedOnce.current = false;
+      return;
+    }
+    if (!normalized) return;
+    savedOnce.current = true;
+    void saveSignupProgress({ phone: normalized, step, token, tokenExpiresAt, smsAvailable });
+  }, [step, token, tokenExpiresAt, normalized, smsAvailable, opened]);
 
   // Resend countdown.
   useEffect(() => {
@@ -94,33 +171,54 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
   }, [step]);
   const resendIn = Math.max(0, Math.ceil((resendAt - now) / 1000));
 
-  const go = (next: SignupStep) => {
+  const go = (next: Step) => {
     setError("");
     setErrorCode("");
+    if (next !== "nin") setNote("");
     setStep(next);
   };
 
   const fail = (err: unknown) => {
     const e = toSignupError(err);
     setErrorCode(e.code);
-    if (e.step && e.step !== step) {
-      setStep(e.step);
-      if (e.step === "pin") {
+    if (e.smsAvailable) setSmsAvailable(true);
+    // The referral code is typed on the last step.
+    const target: Step | null = e.step === "referral" ? "pinConfirm" : e.step;
+    if (e.step === "referral") setShowReferral(true);
+    if (target && target !== step) {
+      setFixing(
+        step === "pinConfirm" &&
+          (target === "nin" || target === "dob" || target === "bvn" || target === "address"),
+      );
+      setStep(target);
+      if (target === "pin") {
         setPin("");
         setPinConfirm("");
       }
-      if (e.step === "phone") {
+      if (target === "phone") {
         setCode("");
         setToken("");
+        setTokenExpiresAt(0);
       }
     }
-    if (e.step === "otp") setCode("");
+    if (target === "otp") setCode("");
+    setNote("");
     setError(e.message);
+  };
+
+  /** The next step, or the last one when a refused answer has just been fixed. */
+  const advance = (next: Step) => {
+    if (fixing && pin.length === 4 && pinConfirm === pin) {
+      setFixing(false);
+      go("pinConfirm");
+    } else go(next);
   };
 
   const back = () => {
     if (busy) return;
+    setFixing(false);
     if (index <= 0) {
+      void clearSignupProgress();
       onCancel();
       return;
     }
@@ -129,6 +227,7 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
     if (step === "nin") {
       setCode("");
       setToken("");
+      setTokenExpiresAt(0);
       go("phone");
       return;
     }
@@ -143,12 +242,18 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
     else back();
   });
 
-  const sendCode = async () => {
+  const sendCode = async (channel?: "sms") => {
+    untouched.current = false;
     setBusy(true);
     setError("");
+    setErrorCode("");
     try {
-      const res = await startSignup(phone);
+      const res = await startSignup(phone, channel);
       setNormalized(res.phone);
+      setSentBy(res.channel);
+      if (res.smsAvailable) setSmsAvailable(true);
+      if (step === "otp") setResends((n) => n + 1);
+      else setResends(0);
       setResendAt(Date.now() + RESEND_AFTER_SEC * 1000);
       setNow(Date.now());
       setCode("");
@@ -167,6 +272,7 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
     try {
       const res = await verifySignup(normalized, value);
       setToken(res.signupToken);
+      setTokenExpiresAt(Date.now() + res.expiresIn * 1000);
       go("nin");
     } catch (err) {
       fail(err);
@@ -191,6 +297,9 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
       });
       await adoptSession(session);
       rememberAccount(normalized, session.user.fullName);
+      void clearSignupProgress();
+      // A language picked on the way in becomes the account's language.
+      void applyChosenLanguage(session.user.phone);
       // The PIN, NIN and BVN leave memory as soon as the account exists.
       setPin("");
       setPinConfirm("");
@@ -212,6 +321,21 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
     }
   };
 
+  const weakWords = (reason: string) => (lang === "en" ? weakPinMessage(reason) : t.common.weakPin);
+  const dobWords = (problem: string) => {
+    if (lang === "en") return problem;
+    const age = ageOn(dob);
+    return age !== null && age >= 0 && age < 18 ? t.signup.under18 : t.signup.dobBad;
+  };
+
+  const choosePin = (value: string) => {
+    const weak = weakPinReason(value, dob);
+    if (weak) {
+      setError(weakWords(weak));
+      setPin("");
+    } else go("pinConfirm");
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -222,44 +346,37 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
         return;
       case "otp":
         if (code.length === OTP_LENGTH) void checkCode(code);
-        else setError(`Enter the ${OTP_LENGTH}-digit code from WhatsApp.`);
+        else setError(t.common.codeNeeded);
         return;
       case "nin":
-        if (elevenDigits(nin)) go("dob");
-        else setError("Your NIN is 11 digits. You'll find it on your NIN slip or in the NIMC app.");
+        if (elevenDigits(nin)) advance("dob");
+        else setError(t.common.nin11);
         return;
       case "dob": {
         const problem = dobProblem(dob);
-        if (problem) setError(problem);
-        else go("bvn");
+        if (problem) setError(dobWords(problem));
+        else advance("bvn");
         return;
       }
       case "bvn":
-        if (elevenDigits(bvn)) go("address");
-        else setError("Your BVN is 11 digits. Dial *565*0# on the line you registered it with.");
+        if (elevenDigits(bvn)) advance("address");
+        else setError(t.common.bvn11);
         return;
       case "address":
-        if (cleanAddress(address)) go("pin");
-        else setError("Add a little more — house number, street and town.");
+        if (cleanAddress(address)) advance("pin");
+        else setError(t.signup.addressMore);
         return;
-      case "pin": {
-        const weak = weakPinReason(pin, dob);
-        if (weak) {
-          setError(weakPinMessage(weak));
-          setPin("");
-        } else go("pinConfirm");
+      case "pin":
+        choosePin(pin);
         return;
-      }
-      case "pinConfirm":
-        if (pinConfirm === pin) go("referral");
-        else {
+      case "pinConfirm": {
+        if (pinConfirm !== pin) {
           setPinConfirm("");
-          setError("Those two PINs don't match. Type the same 4 digits again.");
+          setError(t.common.pinMismatch);
+          return;
         }
-        return;
-      case "referral": {
-        const value = cleanReferral(referral);
-        if (value === null) setError("Referral codes are 3 to 20 letters or digits.");
+        const value = showReferral ? cleanReferral(referral) : undefined;
+        if (value === null) setError(t.signup.referralBad);
         else void finish(value ?? "");
         return;
       }
@@ -267,10 +384,10 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
   };
 
   if (opened) {
-    return <AccountReady session={opened} onDone={onDone} />;
+    return <AccountReady session={opened} onDone={onDone} t={t} />;
   }
 
-  const copy = STEP_COPY[step];
+  const words = stepWords(t, step);
   const ready = (() => {
     switch (step) {
       case "phone":
@@ -288,22 +405,44 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
       case "pin":
         return pin.length === 4;
       case "pinConfirm":
-        return pinConfirm.length === 4;
-      case "referral":
-        return true;
+        return pinConfirm.length === 4 && pinConfirm === pin;
     }
   })();
+
+  const shownPhone = `+234 ${formatPhone(normalized || phone)}`;
+  const say =
+    step === "otp"
+      ? sentBy === "sms"
+        ? t.common.smsSent
+        : t.common.codeSent(shownPhone)
+      : words.say;
+  const cta =
+    step === "phone"
+      ? busy
+        ? t.common.sending
+        : t.common.sendCode
+      : step === "otp"
+        ? busy
+          ? t.common.checking
+          : t.common.confirm
+        : step === "pinConfirm"
+          ? busy
+            ? t.signup.opening
+            : t.signup.open
+          : t.common.continue;
+  // SMS is a second try: after one resend on WhatsApp, or when WhatsApp could not be reached.
+  const offerSms = smsAvailable && sentBy !== "sms";
 
   const section = SECTIONS.find((x) => x.steps.includes(step)) ?? SECTIONS[0]!;
   return (
     <div className="flex flex-1 flex-col">
       <header className="splash-surface px-4 pb-4 pt-[max(0.75rem,env(safe-area-inset-top))] text-white">
-        <div className="mx-auto flex h-12 w-full max-w-sm items-center justify-between">
+        <div className="mx-auto flex h-12 w-full max-w-sm items-center justify-between gap-2">
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            aria-label={index === 0 ? "Back to log in" : "Back"}
+            aria-label={index === 0 ? t.common.backToLogin : t.common.back}
             className="h-11 w-11 rounded-full text-white hover:bg-white/10 hover:text-white"
             onClick={back}
             disabled={busy}
@@ -311,13 +450,17 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
             <ArrowLeft className="size-5!" />
           </Button>
           <img src={nellaLogoLight} alt="Nella" width={697} height={178} className="h-6 w-auto" />
-          <span className="w-11" />
+          {onLang ? (
+            <LanguagePicker lang={lang} onChange={onLang} label={t.common.language} />
+          ) : (
+            <span className="w-11" />
+          )}
         </div>
         <div className="mx-auto mt-2 w-full max-w-sm px-2">
           <div className="flex items-baseline justify-between text-xs font-semibold">
-            <span className="text-white">{section.name}</span>
-            <span className="tabular-nums text-white/60">
-              Step {index + 1} of {ORDER.length}
+            <span className="text-white">{t.signup[section.name]}</span>
+            <span className="tabular-nums text-white/70">
+              {t.signup.stepOf(index + 1, ORDER.length)}
             </span>
           </div>
           <SectionProgress current={index} />
@@ -334,19 +477,29 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
         <div className="flex items-end gap-3">
           <NellaMascot small className="h-11 w-11" />
           <p className="rounded-2xl rounded-bl-md bg-secondary px-4 py-2.5 text-sm font-medium leading-relaxed text-secondary-foreground">
-            {typeof copy.say === "function"
-              ? copy.say(`+234 ${formatPhone(normalized || phone)}`)
-              : copy.say}
+            {say}
           </p>
         </div>
         <h1
           id="signup-question"
           className="mt-5 text-[26px] font-extrabold leading-tight tracking-tight"
         >
-          {copy.ask}
+          {step === "otp" ? t.common.codeAsk : words.ask}
         </h1>
-        {copy.why && (
-          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{copy.why}</p>
+        {step === "otp" ? (
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            {t.common.codeExpires}
+          </p>
+        ) : words.why ? (
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{words.why}</p>
+        ) : null}
+        {note && step === "nin" && (
+          <p
+            role="status"
+            className="mt-3 rounded-2xl bg-primary/10 p-3 text-sm leading-relaxed text-foreground"
+          >
+            {note}
+          </p>
         )}
 
         <div className="mt-6">
@@ -355,6 +508,7 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
               value={phone}
               autoFocus
               onChange={(v) => {
+                untouched.current = false;
                 setPhone(v);
                 setError("");
               }}
@@ -364,7 +518,7 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
           {step === "otp" && (
             <>
               <DigitBoxes
-                label="6-digit code"
+                label={t.common.codeAsk}
                 length={OTP_LENGTH}
                 value={code}
                 autoComplete="one-time-code"
@@ -375,30 +529,54 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
                   if (v.length === OTP_LENGTH) void checkCode(v);
                 }}
               />
-              <div className="mt-4 flex items-center justify-between text-sm">
+              {sentBy !== "sms" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mt-4 h-12 w-full rounded-2xl text-[15px] font-bold"
+                  onClick={() => void openExternal(NELLA_WHATSAPP)}
+                >
+                  <MessageCircle className="text-primary" /> {t.common.openWhatsApp}
+                </Button>
+              )}
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 text-sm">
                 <button
                   type="button"
-                  className="font-semibold text-muted-foreground underline-offset-4 hover:underline"
+                  className="-ml-2 flex min-h-11 items-center rounded-full px-2 font-semibold text-muted-foreground underline-offset-4 hover:underline"
                   onClick={() => go("phone")}
                   disabled={busy}
                 >
-                  Wrong number?
+                  {t.common.wrongNumber}
                 </button>
                 {resendIn > 0 ? (
-                  <span className="tabular-nums text-muted-foreground" aria-live="polite">
-                    Send again in 0:{String(resendIn).padStart(2, "0")}
+                  <span
+                    className="flex min-h-11 items-center tabular-nums text-muted-foreground"
+                    aria-live="polite"
+                  >
+                    {t.common.resendIn(resendClock(resendIn))}
                   </span>
                 ) : (
                   <button
                     type="button"
-                    className="flex items-center gap-1.5 font-bold text-primary"
-                    onClick={() => void sendCode()}
+                    className="-mr-2 flex min-h-11 items-center gap-1.5 rounded-full px-2 font-bold text-primary"
+                    onClick={() => void sendCode(sentBy === "sms" ? "sms" : undefined)}
                     disabled={busy}
                   >
-                    <RotateCw className="h-4 w-4" /> Send the code again
+                    <RotateCw className="h-4 w-4" /> {t.common.resend}
                   </button>
                 )}
               </div>
+              {offerSms && resends >= 1 && resendIn === 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="mt-1 h-12 w-full rounded-2xl font-semibold text-primary"
+                  disabled={busy}
+                  onClick={() => void sendCode("sms")}
+                >
+                  <MessageSquareText /> {t.common.smsInstead}
+                </Button>
+              )}
             </>
           )}
 
@@ -422,7 +600,7 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
 
           {step === "address" && (
             <textarea
-              aria-label="Home address"
+              aria-label={words.ask}
               className={cn(field, "h-28 resize-none py-3 text-base font-medium leading-relaxed")}
               autoComplete="street-address"
               autoCapitalize="words"
@@ -439,59 +617,63 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
 
           {step === "pin" && (
             <DigitBoxes
-              label="New 4-digit PIN"
+              label={words.ask}
               length={4}
               secret
               value={pin}
               onChange={(v) => {
                 setPin(v);
                 setError("");
-                if (v.length === 4) {
-                  const weak = weakPinReason(v, dob);
-                  if (weak) {
-                    setError(weakPinMessage(weak));
-                    setPin("");
-                  } else go("pinConfirm");
-                }
+                if (v.length === 4) choosePin(v);
               }}
             />
           )}
 
           {step === "pinConfirm" && (
-            <DigitBoxes
-              label="Confirm your PIN"
-              length={4}
-              secret
-              value={pinConfirm}
-              onChange={(v) => {
-                setPinConfirm(v);
-                setError("");
-                if (v.length === 4) {
-                  if (v === pin) go("referral");
-                  else {
+            <>
+              <DigitBoxes
+                label={words.ask}
+                length={4}
+                secret
+                disabled={busy}
+                value={pinConfirm}
+                onChange={(v) => {
+                  setPinConfirm(v);
+                  setError("");
+                  if (v.length === 4 && v !== pin) {
                     setPinConfirm("");
-                    setError("Those two PINs don't match. Type the same 4 digits again.");
+                    setError(t.common.pinMismatch);
                   }
-                }
-              }}
-            />
-          )}
-
-          {step === "referral" && (
-            <input
-              aria-label="Referral code (optional)"
-              className={cn(field, "uppercase tracking-widest")}
-              autoCapitalize="characters"
-              autoComplete="off"
-              autoFocus
-              maxLength={20}
-              placeholder="Optional"
-              value={referral}
-              onChange={(e) => {
-                setReferral(e.target.value);
-                setError("");
-              }}
-            />
+                }}
+              />
+              {/* Optional, and out of the way: most people have no code. */}
+              {showReferral ? (
+                <label className="mt-5 block text-sm font-semibold">
+                  {t.signup.referralLabel}
+                  <input
+                    className={cn(field, "mt-2 uppercase tracking-widest")}
+                    autoCapitalize="characters"
+                    autoComplete="off"
+                    maxLength={20}
+                    disabled={busy}
+                    value={referral}
+                    onChange={(e) => {
+                      setReferral(e.target.value);
+                      setError("");
+                    }}
+                  />
+                </label>
+              ) : (
+                <button
+                  type="button"
+                  className="mx-auto mt-3 flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-primary"
+                  onClick={() => setShowReferral(true)}
+                  disabled={busy}
+                >
+                  {t.signup.haveReferral}
+                </button>
+              )}
+            </>
           )}
         </div>
 
@@ -504,46 +686,42 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
             {(errorCode === "account_exists" || errorCode === "phone_taken") && (
               <button
                 type="button"
-                className="mt-2 block font-bold underline underline-offset-4"
+                className="mt-1 flex min-h-11 items-center font-bold underline underline-offset-4"
                 onClick={() => onUseSignIn(phone)}
               >
-                Log in instead
+                {t.signup.logInInstead}
+              </button>
+            )}
+            {step === "phone" && errorCode === "unreachable" && smsAvailable && (
+              <button
+                type="button"
+                className="mt-1 flex min-h-11 items-center gap-1.5 font-bold text-primary underline underline-offset-4"
+                onClick={() => void sendCode("sms")}
+                disabled={busy}
+              >
+                <MessageSquareText className="h-4 w-4" /> {t.common.smsInstead}
               </button>
             )}
           </div>
         )}
 
         <div className="mt-auto pt-6">
-          {step === "pin" || step === "pinConfirm" ? (
-            <p className="flex items-center justify-center gap-1.5 text-xs font-semibold text-muted-foreground">
-              <LockKeyhole className="h-3.5 w-3.5" /> Nella never asks for your PIN in chat
+          <Button
+            type="submit"
+            disabled={busy || !ready}
+            className="h-14 w-full rounded-2xl text-base font-bold shadow-glow"
+          >
+            {cta}
+            {!busy && <ArrowRight />}
+          </Button>
+          {(step === "pin" || step === "pinConfirm") && (
+            <p className="mt-3 flex items-center justify-center gap-1.5 text-xs font-semibold text-muted-foreground">
+              <LockKeyhole className="h-3.5 w-3.5" /> {t.common.neverAsksPin}
             </p>
-          ) : (
-            <Button
-              type="submit"
-              disabled={busy || !ready}
-              className="h-14 w-full rounded-2xl text-base font-bold shadow-glow"
-            >
-              {busy ? copy.busy : copy.cta}
-              {!busy && <ArrowRight />}
-            </Button>
-          )}
-          {step === "referral" && (
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={busy}
-              className="mt-2 h-12 w-full rounded-2xl font-semibold text-muted-foreground"
-              onClick={() => {
-                setReferral("");
-                void finish("");
-              }}
-            >
-              Skip — I don't have one
-            </Button>
           )}
           {step === "phone" && (
             <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
+              {/* The legal line is never translated (auth-phrases.ts). */}
               By continuing you agree to Nella's{" "}
               {/* Opened over the app (in-app browser) so the answers typed so far stay put. */}
               <a
@@ -570,80 +748,11 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
   );
 }
 
-// ------------------------------------------------------------------ copy --
-
-const STEP_COPY: Record<
-  SignupStep,
-  {
-    say: string | ((phone: string) => string);
-    ask: string;
-    why?: string;
-    cta: string;
-    busy: string;
-  }
-> = {
-  phone: {
-    say: "Hi, I'm Nella 👋 Let's open your account — it takes about two minutes.",
-    ask: "What's your phone number?",
-    why: "I'll send a 6-digit code to this number on WhatsApp to make sure it's yours.",
-    cta: "Send my code",
-    busy: "Sending…",
-  },
-  otp: {
-    say: (phone) => `I just sent a code to ${phone} on WhatsApp.`,
-    ask: "Enter the 6-digit code",
-    cta: "Confirm",
-    busy: "Checking…",
-  },
-  nin: {
-    say: "Lovely, your number is confirmed ✅",
-    ask: "What's your NIN?",
-    why: "The bank needs your NIN to open any account in Nigeria. It also fills in your name, so you don't have to.",
-    cta: "Continue",
-    busy: "…",
-  },
-  dob: {
-    say: "Thanks! Next, a quick one.",
-    ask: "When were you born?",
-    why: "It has to match your BVN record. You need to be 18 or older.",
-    cta: "Continue",
-    busy: "…",
-  },
-  bvn: {
-    say: "Almost halfway there 🙌",
-    ask: "What's your BVN?",
-    why: "Dial *565*0# on the line you registered it with if you don't have it handy. Nella never uses your BVN to move money.",
-    cta: "Continue",
-    busy: "…",
-  },
-  address: {
-    say: "Great. Where should the bank reach you?",
-    ask: "What's your home address?",
-    why: "House number, street and town is enough.",
-    cta: "Continue",
-    busy: "…",
-  },
-  pin: {
-    say: "Now let's lock things up 🔐",
-    ask: "Create a 4-digit PIN",
-    why: "You'll use it to log in and approve payments. Avoid 1234, 0000 or your birth year.",
-    cta: "Continue",
-    busy: "…",
-  },
-  pinConfirm: {
-    say: "One more time, just to be sure.",
-    ask: "Confirm your PIN",
-    cta: "Continue",
-    busy: "…",
-  },
-  referral: {
-    say: "Last thing, I promise!",
-    ask: "Did a friend invite you?",
-    why: "Enter their referral code, or skip.",
-    cta: "Open my account",
-    busy: "Opening your account…",
-  },
-};
+/** The bubble, question and reason for a step, in the chosen language. */
+function stepWords(t: AuthPhrases, step: Step): { say: string; ask: string; why: string } {
+  if (step === "otp") return { say: "", ask: t.common.codeAsk, why: t.common.codeExpires };
+  return t.signup[step];
+}
 
 function firstName(fullName: string | null): string | null {
   const first = fullName?.trim().split(/\s+/)[0];
@@ -718,7 +827,15 @@ export function ElevenDigits({
   );
 }
 
-function AccountReady({ session, onDone }: { session: SignupSession; onDone: () => void }) {
+function AccountReady({
+  session,
+  onDone,
+  t,
+}: {
+  session: SignupSession;
+  onDone: () => void;
+  t: AuthPhrases;
+}) {
   const name = firstName(session.user.fullName);
   const account = session.user.accountNumber;
   const [copied, setCopied] = useState(false);
@@ -742,13 +859,9 @@ function AccountReady({ session, onDone }: { session: SignupSession; onDone: () 
       <div className="mx-auto mt-2 flex h-12 w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-glow">
         <Check className="h-6 w-6" />
       </div>
-      <h1 className="mt-5 text-[28px] font-extrabold leading-tight">
-        {name ? `Welcome to Nella, ${name}!` : "Welcome to Nella!"}
-      </h1>
+      <h1 className="mt-5 text-[28px] font-extrabold leading-tight">{t.signup.welcome(name)}</h1>
       <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-        {account
-          ? "Your account is open. Share these details to receive money:"
-          : "Your account is being set up. I'll tell you in the chat the moment your account number is ready."}
+        {account ? t.signup.accountOpen : t.signup.accountPending}
       </p>
       {account && (
         <div className="mx-auto mt-5 w-full max-w-xs rounded-2xl border border-border bg-card p-4">
@@ -760,7 +873,7 @@ function AccountReady({ session, onDone }: { session: SignupSession; onDone: () 
             className="mt-3 h-11 w-full rounded-xl font-semibold"
             onClick={() => void copyDetails()}
           >
-            {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy account details"}
+            {copied ? <Check /> : <Copy />} {copied ? t.signup.copied : t.signup.copy}
           </Button>
         </div>
       )}
@@ -769,7 +882,7 @@ function AccountReady({ session, onDone }: { session: SignupSession; onDone: () 
         onClick={onDone}
         className="mt-8 h-14 w-full rounded-2xl text-base font-bold shadow-glow"
       >
-        Start chatting with Nella <ArrowRight />
+        {t.signup.start} <ArrowRight />
       </Button>
     </div>
   );

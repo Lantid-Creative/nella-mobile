@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LockKeyhole, ShieldCheck } from "lucide-react";
+import { DigitBoxes } from "@/components/auth-fields";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -160,25 +161,22 @@ export function ApprovalSheet({
             {note && (
               <p className="rounded-xl bg-secondary px-3 py-2 text-sm text-foreground">{note}</p>
             )}
-            <label className="block text-sm font-semibold">
-              4-digit PIN
-              <input
-                ref={pinRef}
-                aria-label="4-digit PIN"
-                type="password"
-                inputMode="numeric"
-                autoComplete="off"
-                maxLength={4}
+            {/* The same four boxes as the payment approval sheet. */}
+            <div className="space-y-3">
+              <p className="text-center text-sm font-semibold">Enter your 4-digit PIN</p>
+              <DigitBoxes
+                label="4-digit PIN"
+                length={4}
+                secret
+                inputRef={pinRef}
                 value={pin}
-                onChange={(event) => {
-                  const value = event.target.value.replace(/\D/g, "").slice(0, 4);
+                autoFocus={!biometric}
+                onChange={(value) => {
                   setPin(value);
                   if (value.length === 4) finish({ pin: value });
                 }}
-                className="mt-2 h-14 w-full rounded-xl border border-input bg-card px-4 text-center text-xl tracking-[0.6em] tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                autoFocus={!biometric}
               />
-            </label>
+            </div>
             <p className="text-xs text-muted-foreground">
               Your PIN approves this. Nella never asks for it in chat.
             </p>

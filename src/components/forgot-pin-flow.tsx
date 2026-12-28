@@ -1,12 +1,19 @@
-// Forgot PIN at the log-in screen (28 Dec 2026): the phone number, a 6-digit
-// WhatsApp code, the NIN and BVN on the account, then a new 4-digit PIN. The
-// same steps and look as the business "Forgot PIN" (business-signin-flow.tsx).
-// The server checks the NIN and BVN as hashes, pauses transfers out for 24
-// hours, signs out every other phone and sends a security alert; then this
-// phone signs in with the new PIN. Everything typed stays in this component's
-// memory. Server: nella/src/lib/pin-recovery-app.ts.
+// Forgot PIN (28 Dec 2026) — ONE flow for both places it is offered:
+//
+//   - the log-in screen: the phone number, a 6-digit WhatsApp code, the NIN
+//     and BVN on the account, then a new 4-digit PIN; this phone then signs
+//     in with the new PIN (server: nella/src/lib/pin-recovery-app.ts);
+//   - Settings → Security (`signedIn`): the session already proves the phone,
+//     so it starts at the NIN — same screens, same words, same PIN boxes
+//     (server: POST /security/pin/reset).
+//
+// The first screen says what a reset needs and costs — the NIN and BVN, and a
+// 24-hour pause on transfers — before anything is typed. The server checks
+// the NIN and BVN as hashes, pauses transfers out for 24 hours, signs out
+// every other phone and sends a security alert. Everything typed stays in
+// this component's memory.
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, LockKeyhole, RotateCw } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Info, LockKeyhole, RotateCw } from "lucide-react";
 import { ApiError, signIn, type PublicUser } from "@/lib/api";
 import {
   pinResetComplete,
@@ -17,15 +24,19 @@ import {
 } from "@/lib/account-safety";
 import { formatPhone, normalizePhone } from "@/lib/mobile-ux";
 import { OTP_LENGTH, RESEND_AFTER_SEC, weakPinMessage, weakPinReason } from "@/lib/signup";
+import { authPhrases, resendClock } from "@/lib/auth-phrases";
+import type { Lang } from "@/lib/phrases";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
 import { DigitBoxes, PhoneField } from "@/components/auth-fields";
 import { ElevenDigits } from "@/components/signup-flow";
+import { LanguagePicker } from "@/components/auth-language";
 import { useBackHandler } from "@/hooks/use-back-handler";
 import nellaLogoLight from "@/assets/nella-footer-logo.png";
 
-const ORDER: PinResetStep[] = ["phone", "code", "nin", "bvn", "pin", "pinConfirm"];
-/** Progress shown as 4 parts: number, code, identity, new PIN. */
+const SIGNED_OUT: PinResetStep[] = ["phone", "code", "nin", "bvn", "pin", "pinConfirm"];
+const SIGNED_IN: PinResetStep[] = ["nin", "bvn", "pin", "pinConfirm"];
+/** Progress shown in parts: number, code, identity, new PIN. */
 const PART: Record<PinResetStep, number> = {
   phone: 0,
   code: 1,
@@ -35,15 +46,25 @@ const PART: Record<PinResetStep, number> = {
   pinConfirm: 3,
 };
 
+/** What the signed-in reset answers (settings-api.ts resetPin). */
+type ResetAnswer = { ok: true; message?: string } | { ok: false; message: string; code?: string };
+
 interface Props {
   initialPhone?: string;
   onCancel: () => void;
-  /** Signed in with the new PIN. */
-  onDone: (user: PublicUser) => void;
+  /** Signed in with the new PIN (log-in screen), or the reset is done (Settings). */
+  onDone: (user: PublicUser | null) => void;
   /** The PIN is reset but the sign-in did not go through: log in by hand. */
-  onUseSignIn: (phone: string, notice: string) => void;
+  onUseSignIn?: (phone: string, notice: string) => void;
   /** business_login: the business "Forgot PIN". */
-  onBusiness: () => void;
+  onBusiness?: () => void;
+  /**
+   * Settings → Security: already signed in, so no phone number or code. The
+   * NIN, BVN and new PIN go to this call (POST /security/pin/reset).
+   */
+  signedIn?: { reset: (nin: string, bvn: string, newPin: string) => Promise<ResetAnswer> };
+  lang?: Lang;
+  onLang?: (lang: Lang) => void;
 }
 
 export function ForgotPinFlow({
@@ -52,8 +73,13 @@ export function ForgotPinFlow({
   onDone,
   onUseSignIn,
   onBusiness,
+  signedIn,
+  lang = "en",
+  onLang,
 }: Props) {
-  const [step, setStep] = useState<PinResetStep>("phone");
+  const t = authPhrases(lang);
+  const order = signedIn ? SIGNED_IN : SIGNED_OUT;
+  const [step, setStep] = useState<PinResetStep>(order[0]!);
   const [phone, setPhone] = useState(() => (initialPhone ? formatPhone(initialPhone) : ""));
   const [normalized, setNormalized] = useState("");
   const [code, setCode] = useState("");
@@ -67,7 +93,9 @@ export function ForgotPinFlow({
   const [busy, setBusy] = useState(false);
   const [resendAt, setResendAt] = useState(0);
   const [now, setNow] = useState(() => Date.now());
-  const index = ORDER.indexOf(step);
+  /** Settings only: the server's closing words once the PIN is reset. */
+  const [doneMessage, setDoneMessage] = useState("");
+  const index = order.indexOf(step);
 
   useEffect(() => {
     if (step !== "code") return;
@@ -82,12 +110,15 @@ export function ForgotPinFlow({
     setStep(next);
   };
 
-  const fail = (err: unknown, fallback: string) => {
-    const code = err instanceof ApiError ? err.code : "";
-    const message = err instanceof ApiError && err.message ? err.message : fallback;
+  /** Show a refusal on the step it belongs to. */
+  const refuse = (code: string, message: string) => {
     let to = pinResetStepFor(code);
     // A wrong NIN or BVN: the server says which in its words.
-    if (code === "mismatch") to = /BVN/.test(message) ? "bvn" : "nin";
+    if (code === "mismatch" || (signedIn && !to)) {
+      if (/BVN/.test(message)) to = "bvn";
+      else if (/NIN/.test(message)) to = "nin";
+    }
+    if (to && !order.includes(to)) to = null;
     if (to && to !== step) setStep(to);
     if (to === "phone" && code === "invalid_token") {
       setToken("");
@@ -97,13 +128,23 @@ export function ForgotPinFlow({
     if (to === "pin" || step === "pinConfirm") {
       setPin("");
       setPinConfirm("");
+      if (!to) setStep("pin");
     }
     setErrorCode(code);
     setError(message);
   };
 
+  const fail = (err: unknown, fallback: string) => {
+    const code = err instanceof ApiError ? err.code : "";
+    refuse(code, err instanceof ApiError && err.message ? err.message : fallback);
+  };
+
   const back = () => {
     if (busy) return;
+    if (doneMessage) {
+      onDone(null);
+      return;
+    }
     if (index <= 0) {
       onCancel();
       return;
@@ -121,14 +162,14 @@ export function ForgotPinFlow({
       go("pin");
       return;
     }
-    go(ORDER[index - 1]!);
+    go(order[index - 1]!);
   };
   useBackHandler(true, back);
 
   const sendCode = async () => {
     const number = normalizePhone(phone);
     if (!number) {
-      setError("Enter the phone number on your Nella account, e.g. 803 123 4567.");
+      setError(t.common.phoneNeeded);
       return;
     }
     setBusy(true);
@@ -166,6 +207,21 @@ export function ForgotPinFlow({
     setBusy(true);
     setError("");
     try {
+      if (signedIn) {
+        const r = await signedIn.reset(nin, bvn, value);
+        if (!r.ok) {
+          refuse(r.code ?? "", r.message);
+          return;
+        }
+        setNin("");
+        setBvn("");
+        setPin("");
+        setPinConfirm("");
+        setDoneMessage(
+          r.message || "Your PIN is reset. For your safety, transfers pause for 24 hours.",
+        );
+        return;
+      }
       const message = await pinResetComplete({ resetToken: token, nin, bvn, newPin: value });
       setNin("");
       setBvn("");
@@ -175,7 +231,7 @@ export function ForgotPinFlow({
         setPinConfirm("");
         onDone(res.user);
       } catch {
-        onUseSignIn(normalized, `${message} Log in with your new PIN.`);
+        onUseSignIn?.(normalized, `${message} Log in with your new PIN.`);
       }
     } catch (err) {
       fail(err, "Couldn’t reset your PIN. Try again.");
@@ -187,7 +243,7 @@ export function ForgotPinFlow({
   const choosePin = (v: string) => {
     const weak = weakPinReason(v);
     if (weak) {
-      setError(weakPinMessage(weak));
+      setError(lang === "en" ? weakPinMessage(weak) : t.common.weakPin);
       setPin("");
     } else go("pinConfirm");
   };
@@ -195,7 +251,7 @@ export function ForgotPinFlow({
     if (v === pin) void finish(v);
     else {
       setPinConfirm("");
-      setError("Those two PINs don't match. Type the same 4 digits again.");
+      setError(t.common.pinMismatch);
     }
   };
 
@@ -205,56 +261,34 @@ export function ForgotPinFlow({
     if (step === "phone") void sendCode();
     else if (step === "code") {
       if (code.length === OTP_LENGTH) void checkCode(code);
-      else setError(`Enter the ${OTP_LENGTH}-digit code from WhatsApp.`);
+      else setError(t.common.codeNeeded);
     } else if (step === "nin") {
       if (/^\d{11}$/.test(nin)) go("bvn");
-      else setError("Your NIN is 11 digits.");
+      else setError(t.common.nin11);
     } else if (step === "bvn") {
       if (/^\d{11}$/.test(bvn)) go("pin");
-      else setError("Your BVN is 11 digits.");
+      else setError(t.common.bvn11);
     } else if (step === "pin") choosePin(pin);
     else confirmPin(pinConfirm);
   };
 
   const shownPhone = `+234 ${formatPhone(normalized || phone)}`;
-  const copy = {
-    phone: {
-      say: "No problem 🙂 I’ll send a code to your WhatsApp, then check your NIN and BVN.",
-      ask: "What’s your phone number?",
-      why: "The number on your Nella account. The 6-digit code goes to it on WhatsApp.",
-      cta: "Send my code",
-    },
-    code: {
-      say: `I just sent a code to ${shownPhone} on WhatsApp.`,
-      ask: "Enter the 6-digit code",
-      why: "It expires in 10 minutes.",
-      cta: "Confirm",
-    },
-    nin: {
-      say: "Number confirmed ✅ Now let’s make sure it’s you.",
-      ask: "Your NIN",
-      why: "The 11-digit National Identification Number on your account. Dial *346# to see it.",
-      cta: "Continue",
-    },
-    bvn: {
-      say: "Thanks. One more check.",
-      ask: "Your BVN",
-      why: "The 11-digit number from your bank. Dial *565*0# to see it.",
-      cta: "Continue",
-    },
-    pin: {
-      say: "All checked ✅ Let’s set a new PIN.",
-      ask: "Choose a new 4-digit PIN",
-      why: "For your safety, transfers out pause for 24 hours after a reset, and other phones are signed out. Avoid 1234, 0000 or 1212.",
-      cta: "Continue",
-    },
-    pinConfirm: {
-      say: "One more time, just to be sure.",
-      ask: "Confirm your new PIN",
-      why: "",
-      cta: "Continue",
-    },
-  }[step];
+  const words =
+    step === "code"
+      ? { say: t.common.codeSent(shownPhone), ask: t.common.codeAsk, why: t.common.codeExpires }
+      : t.forgot[step];
+  const cta =
+    step === "phone"
+      ? busy
+        ? t.common.sending
+        : t.common.sendCode
+      : step === "code"
+        ? busy
+          ? t.common.checking
+          : t.common.confirm
+        : busy
+          ? t.forgot.resetting
+          : t.common.continue;
   const ready =
     step === "phone"
       ? phone.replace(/\D/g, "").length >= 10
@@ -267,49 +301,86 @@ export function ForgotPinFlow({
             : step === "pin"
               ? pin.length === 4
               : pinConfirm.length === 4;
-  const part = PART[step];
+  const parts = signedIn ? 2 : 4;
+  const part = signedIn ? PART[step] - 2 : PART[step];
+  // Said before anything is typed: what is needed, and what a reset costs.
+  const firstScreen = index === 0;
 
-  return (
-    <div className="flex flex-1 flex-col">
-      <header className="splash-surface px-4 pb-4 pt-[max(0.75rem,env(safe-area-inset-top))] text-white">
-        <div className="mx-auto flex h-12 w-full max-w-sm items-center justify-between">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={index === 0 ? "Back to log in" : "Back"}
-            className="h-11 w-11 rounded-full text-white hover:bg-white/10 hover:text-white"
-            onClick={back}
-            disabled={busy}
-          >
-            <ArrowLeft className="size-5!" />
-          </Button>
-          <img src={nellaLogoLight} alt="Nella" width={697} height={178} className="h-6 w-auto" />
+  const header = (
+    <header className="splash-surface px-4 pb-4 pt-[max(0.75rem,env(safe-area-inset-top))] text-white">
+      <div className="mx-auto flex h-12 w-full max-w-sm items-center justify-between gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={index === 0 && !signedIn ? t.common.backToLogin : t.common.back}
+          className="h-11 w-11 rounded-full text-white hover:bg-white/10 hover:text-white"
+          onClick={back}
+          disabled={busy}
+        >
+          <ArrowLeft className="size-5!" />
+        </Button>
+        <img src={nellaLogoLight} alt="Nella" width={697} height={178} className="h-6 w-auto" />
+        {onLang ? (
+          <LanguagePicker lang={lang} onChange={onLang} label={t.common.language} />
+        ) : (
           <span className="w-11" />
-        </div>
+        )}
+      </div>
+      {!doneMessage && (
         <div className="mx-auto mt-2 w-full max-w-sm px-2">
           <div className="flex items-baseline justify-between text-xs font-semibold">
-            <span className="text-white">Reset your PIN</span>
-            <span className="tabular-nums text-white/60">Step {part + 1} of 4</span>
+            <span className="text-white">{t.forgot.header}</span>
+            <span className="tabular-nums text-white/70">{t.signup.stepOf(part + 1, parts)}</span>
           </div>
           <div
-            className="mt-2 grid grid-cols-4 gap-1.5"
+            className="mt-2 flex gap-1.5"
             role="progressbar"
             aria-label="Reset progress"
             aria-valuemin={1}
-            aria-valuemax={4}
+            aria-valuemax={parts}
             aria-valuenow={part + 1}
           >
-            {[0, 1, 2, 3].map((i) => (
+            {Array.from({ length: parts }, (_, i) => (
               <span
                 key={i}
-                className={`h-1.5 rounded-full transition-colors duration-300 ${i <= part ? "bg-white" : "bg-white/15"}`}
+                className={`h-1.5 flex-1 rounded-full transition-colors duration-300 ${i <= part ? "bg-white" : "bg-white/15"}`}
               />
             ))}
           </div>
         </div>
-      </header>
+      )}
+    </header>
+  );
 
+  if (doneMessage) {
+    return (
+      <div className="flex flex-1 flex-col">
+        {header}
+        <div className="step-enter mx-auto flex w-full max-w-sm flex-1 flex-col px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-8 text-center">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-glow">
+            <Check className="h-7 w-7" />
+          </div>
+          <p role="status" className="mt-5 text-base font-semibold leading-relaxed">
+            {doneMessage}
+          </p>
+          <div className="mt-auto pt-6">
+            <Button
+              type="button"
+              className="h-14 w-full rounded-2xl text-base font-bold shadow-glow"
+              onClick={() => onDone(null)}
+            >
+              {t.common.continue}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-1 flex-col">
+      {header}
       <form
         key={step}
         onSubmit={submit}
@@ -320,18 +391,27 @@ export function ForgotPinFlow({
         <div className="flex items-end gap-3">
           <NellaMascot small className="h-11 w-11" />
           <p className="rounded-2xl rounded-bl-md bg-secondary px-4 py-2.5 text-sm font-medium leading-relaxed text-secondary-foreground">
-            {copy.say}
+            {words.say}
           </p>
         </div>
         <h1
           id="pin-reset-question"
           className="mt-5 text-[26px] font-extrabold leading-tight tracking-tight"
         >
-          {copy.ask}
+          {words.ask}
         </h1>
-        {copy.why ? (
-          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{copy.why}</p>
+        {words.why ? (
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{words.why}</p>
         ) : null}
+        {firstScreen && (
+          <p
+            data-testid="reset-cost"
+            className="mt-3 flex items-start gap-2 rounded-2xl bg-amber-500/10 p-3 text-sm font-medium leading-relaxed text-amber-900 dark:text-amber-100"
+          >
+            <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            {t.forgot.warn}
+          </p>
+        )}
 
         <div className="mt-6">
           {step === "phone" && (
@@ -348,7 +428,7 @@ export function ForgotPinFlow({
           {step === "code" && (
             <>
               <DigitBoxes
-                label="6-digit code"
+                label={t.common.codeAsk}
                 length={OTP_LENGTH}
                 value={code}
                 autoComplete="one-time-code"
@@ -360,27 +440,30 @@ export function ForgotPinFlow({
                   if (v.length === OTP_LENGTH) void checkCode(v);
                 }}
               />
-              <div className="mt-4 flex items-center justify-between gap-2 text-sm">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-x-2 text-sm">
                 <button
                   type="button"
-                  className="flex h-11 items-center font-semibold text-muted-foreground underline-offset-4 hover:underline"
+                  className="-ml-2 flex min-h-11 items-center rounded-full px-2 font-semibold text-muted-foreground underline-offset-4 hover:underline"
                   onClick={() => go("phone")}
                   disabled={busy}
                 >
-                  Wrong number?
+                  {t.common.wrongNumber}
                 </button>
                 {resendIn > 0 ? (
-                  <span className="tabular-nums text-muted-foreground" aria-live="polite">
-                    Send again in 0:{String(resendIn).padStart(2, "0")}
+                  <span
+                    className="flex min-h-11 items-center tabular-nums text-muted-foreground"
+                    aria-live="polite"
+                  >
+                    {t.common.resendIn(resendClock(resendIn))}
                   </span>
                 ) : (
                   <button
                     type="button"
-                    className="flex h-11 items-center gap-1.5 font-bold text-primary"
+                    className="-mr-2 flex min-h-11 items-center gap-1.5 rounded-full px-2 font-bold text-primary"
                     onClick={() => void sendCode()}
                     disabled={busy}
                   >
-                    <RotateCw className="h-4 w-4" /> Send the code again
+                    <RotateCw className="h-4 w-4" /> {t.common.resend}
                   </button>
                 )}
               </div>
@@ -408,7 +491,7 @@ export function ForgotPinFlow({
           )}
           {step === "pin" && (
             <DigitBoxes
-              label="New 4-digit PIN"
+              label={words.ask}
               length={4}
               secret
               value={pin}
@@ -422,7 +505,7 @@ export function ForgotPinFlow({
           )}
           {step === "pinConfirm" && (
             <DigitBoxes
-              label="Confirm your new PIN"
+              label={words.ask}
               length={4}
               secret
               disabled={busy}
@@ -443,37 +526,36 @@ export function ForgotPinFlow({
             className="step-enter mt-4 rounded-2xl bg-destructive/10 p-3 text-sm leading-relaxed text-destructive"
           >
             {error}
-            {errorCode === "business_login" && (
+            {errorCode === "business_login" && onBusiness && (
               <button
                 type="button"
                 className="mt-1 flex h-11 items-center font-bold text-primary underline underline-offset-4"
                 onClick={onBusiness}
               >
-                Reset my business PIN
+                {t.forgot.businessReset}
               </button>
             )}
           </div>
         )}
 
         <div className="mt-auto pt-6">
-          {step === "pin" || step === "pinConfirm" ? (
-            <p className="flex items-center justify-center gap-1.5 text-xs font-semibold text-muted-foreground">
+          <Button
+            type="submit"
+            disabled={busy || !ready}
+            className="h-14 w-full rounded-2xl text-base font-bold shadow-glow"
+          >
+            {cta}
+            {!busy && <ArrowRight />}
+          </Button>
+          {(step === "pin" || step === "pinConfirm") && (
+            <p className="mt-3 flex items-center justify-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <LockKeyhole className="h-3.5 w-3.5" />
-              {busy ? "Resetting your PIN…" : "Nella never asks for your PIN in chat"}
+              {t.common.neverAsksPin}
             </p>
-          ) : (
-            <Button
-              type="submit"
-              disabled={busy || !ready}
-              className="h-14 w-full rounded-2xl text-base font-bold shadow-glow"
-            >
-              {busy ? "…" : copy.cta}
-              {!busy && <ArrowRight />}
-            </Button>
           )}
           {(step === "nin" || step === "bvn") && (
             <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
-              We compare it with what’s on your account. It isn’t kept on this phone.
+              {t.common.notKept}
             </p>
           )}
         </div>

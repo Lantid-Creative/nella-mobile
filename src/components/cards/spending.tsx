@@ -103,17 +103,17 @@ export function SpendingCard({ card: initial, ctx }: { card: SpendingData; ctx: 
       <div className={cn("transition-opacity", loading && "opacity-50")}>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <div className="rounded-xl bg-muted/70 px-3 py-2">
-            <p className="text-[11px] text-muted-foreground">Money out</p>
+            <p className="text-xs text-muted-foreground">Money out</p>
             <p className="text-lg font-extrabold tabular-nums">{money(data.totalOutKobo)}</p>
           </div>
           <div className="rounded-xl bg-muted/70 px-3 py-2">
-            <p className="text-[11px] text-muted-foreground">Money in</p>
+            <p className="text-xs text-muted-foreground">Money in</p>
             <p className="text-lg font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
               {money(data.totalInKobo)}
             </p>
           </div>
         </div>
-        <p className="mt-1.5 text-[11px] text-muted-foreground">
+        <p className="mt-1.5 text-xs text-muted-foreground">
           {net >= 0 ? `You kept ${money(net)}` : `You spent ${money(-net)} more than came in`}
         </p>
 
@@ -175,7 +175,7 @@ export function SpendingCard({ card: initial, ctx }: { card: SpendingData; ctx: 
 
         {data.topRecipients.length > 0 && (
           <div className="mt-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Top recipients
             </p>
             <ul className="mt-1 divide-y divide-border">
@@ -272,13 +272,13 @@ function CategoryPayments({
               <div className="flex items-center gap-2 text-xs">
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold">{i.counterparty}</p>
-                  <p className="text-[11px] text-muted-foreground">{dateTime(i.at)}</p>
+                  <p className="text-xs text-muted-foreground">{dateTime(i.at)}</p>
                 </div>
                 <span className="shrink-0 font-bold tabular-nums">{money(i.amountKobo)}</span>
                 <button
                   type="button"
                   onClick={() => setPicking(picking === i.reference ? null : i.reference)}
-                  className="tap-44 inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold hover:bg-accent"
+                  className="tap-44 inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-xs font-semibold hover:bg-accent"
                 >
                   <Tag aria-hidden className="h-3 w-3" />
                   That was…
@@ -292,7 +292,7 @@ function CategoryPayments({
                       type="button"
                       disabled={saving}
                       onClick={() => move(i.reference, c)}
-                      className="tap-44 rounded-full bg-muted px-2.5 py-1 text-[11px] font-semibold hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+                      className="tap-44 rounded-full bg-muted px-2.5 py-1 text-xs font-semibold hover:bg-primary/10 hover:text-primary disabled:opacity-50"
                     >
                       {c}
                     </button>
@@ -393,7 +393,7 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
               <div className="mt-1 flex items-center justify-between gap-2">
                 <span
                   className={cn(
-                    "text-[11px]",
+                    "text-xs",
                     tone === "bad"
                       ? "text-destructive"
                       : tone === "warn"
@@ -450,7 +450,7 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
                 aria-checked={newCategory === c}
                 onClick={() => setNewCategory(c)}
                 className={cn(
-                  "tap-44 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                  "tap-44 rounded-full border px-2.5 py-1 text-xs font-semibold",
                   newCategory === c
                     ? "border-primary bg-primary/10 text-primary"
                     : "border-border bg-background",

@@ -1,11 +1,24 @@
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from "react";
 import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
   Bell,
+  BookUser,
   Camera,
+  Check,
+  CirclePlus,
+  Copy,
   CreditCard,
   Eye,
   EyeOff,
@@ -13,6 +26,7 @@ import {
   LockKeyhole,
   ReceiptText,
   RotateCcw,
+  ScanLine,
   Shield,
   Smartphone,
   Wallet,
@@ -35,9 +49,11 @@ import {
   initSession,
   me,
   nameEnquiry,
+  prefetchBillers,
   quoteBill,
   quoteTransfer,
   receipt as fetchReceipt,
+  type Beneficiary,
   type BillCategory,
   type MobileBillItem,
   type PublicUser,
@@ -51,11 +67,14 @@ import { quoteText } from "@/components/message-gestures";
 import { hasNativeCamera, takeNativePhoto } from "@/lib/native-camera";
 import { draftFromPreview } from "@/lib/preview-workspace";
 import { PaymentApproval, type BiometricOutcome } from "@/components/payment-approval";
-import { NellaServices } from "@/components/nella-services";
 import { MORE_BILLS_CHIP, extraBillAsk, serviceChoices, setBillPrefill } from "@/lib/bills-extra";
 import { cryptoChoice } from "@/lib/crypto-api";
 import { panelForMessage, type AppPanel } from "@/lib/app-provisions";
-import { usePendingReply, isNearConversationBottom } from "@/hooks/use-chat-behavior";
+import {
+  LOCAL_REPLY_MS,
+  usePendingReply,
+  isNearConversationBottom,
+} from "@/hooks/use-chat-behavior";
 import { useServiceNavigation } from "@/hooks/use-service-navigation";
 import { useChatViewport } from "@/hooks/use-chat-viewport";
 import { STORAGE_NOTICE } from "@/lib/local-store";
@@ -104,7 +123,6 @@ import {
 } from "@/lib/payment-reconcile";
 import nellaLogo from "@/assets/nella-nav-logo.png";
 import nellaLogoDark from "@/assets/nella-footer-logo.png";
-import { ProfileSheet } from "@/components/chat/profile-sheet";
 import {
   AccountList,
   AccountSwitcherSheet,
@@ -114,16 +132,15 @@ import {
 import { lastSide, rememberSide, takeLaunch, type SwitcherEntry } from "@/lib/account-side";
 import { prefetchBusinessHome, setBusinessIntent } from "@/lib/business-api";
 import { ChatThread } from "@/components/chat/chat-thread";
+import { prefetchCards } from "@/components/cards/lazy";
 import { ApprovalSheet, type ApprovalRequest } from "@/components/chat/approval-sheet";
 import { PhotoReview } from "@/components/chat/photo-review";
 import { useChatTranscript } from "@/hooks/use-chat-transcript";
 import { Composer, type Shortcut } from "@/components/composer/composer";
 import { prepareSnap } from "@/components/composer/image-prep";
-import { SettingsSheet, type SettingsSection } from "@/components/settings/settings-sheet";
-import { UpgradeSheet } from "@/components/upgrade-sheet";
+import type { SettingsSection } from "@/components/settings/settings-sheet";
 import { settingsShortcut } from "@/lib/settings-shortcuts";
-import { BiometricEnroll } from "@/components/settings/biometric-enroll";
-import type { Approval, Card as LiveCard, CardContext, InboxItem } from "@/lib/cards";
+import type { Approval, Card as LiveCard, CardContext, InboxItem, LimitsCard } from "@/lib/cards";
 import {
   converse,
   isOfflineError,
@@ -136,7 +153,11 @@ import {
   transcribe,
   type Lang,
 } from "@/lib/converse";
-import { COMPOSER_PLACEHOLDER, LANGUAGE_SWITCHED } from "@/lib/phrases";
+import { COMPOSER_PLACEHOLDER, LANGUAGE_SWITCHED, PAYMENT_PHRASES } from "@/lib/phrases";
+import { RAISE_LIMIT_CHIP, levelName, myLimits, nairaLimit, overTransferLimit } from "@/lib/limits";
+import { banksMostUsedFirst, draftForPayee, noteRecipient, recentPayeeChips } from "@/lib/recents";
+import { CONTACTS_DENIED, canPickContact, pickContact } from "@/lib/contacts";
+import { NOT_A_PAY_CODE, canScanToPay, payCodeFromScan, scanPayCode } from "@/lib/pay-scan";
 import {
   biometricAllowed,
   biometricEnabled,
@@ -164,6 +185,27 @@ import { afterUnlock, pushOpenTarget } from "@/lib/notification-route";
 import { initDeepLinks, initRequestLinks } from "@/lib/deep-links";
 import { PAY_REQUEST_EVENT, paymentsPanelFor, startPayRequest } from "@/lib/money-requests";
 import { readTopupAsk, setTopupPrefill } from "@/lib/topups";
+
+// Sheets and menu screens nobody sees at first paint load on their own: the
+// chat opens without their code, they are fetched while the phone is idle (or
+// on the first touch of whatever opens them), and behave exactly as before.
+// The payment approval sheet is NOT one of them — it is always in the bundle.
+const loadServices = () => import("@/components/nella-services");
+const loadProfile = () => import("@/components/chat/profile-sheet");
+const loadSettings = () => import("@/components/settings/settings-sheet");
+const loadUpgrade = () => import("@/components/upgrade-sheet");
+const loadEnroll = () => import("@/components/settings/biometric-enroll");
+const NellaServices = lazy(() => loadServices().then((m) => ({ default: m.NellaServices })));
+const ProfileSheet = lazy(() => loadProfile().then((m) => ({ default: m.ProfileSheet })));
+const SettingsSheet = lazy(() => loadSettings().then((m) => ({ default: m.SettingsSheet })));
+const UpgradeSheet = lazy(() => loadUpgrade().then((m) => ({ default: m.UpgradeSheet })));
+const BiometricEnroll = lazy(() => loadEnroll().then((m) => ({ default: m.BiometricEnroll })));
+/** Fetch the sheets' code ahead of the first tap. A failure is retried by the tap itself. */
+const prefetchSheets = () => {
+  prefetchCards();
+  for (const load of [loadServices, loadProfile, loadSettings, loadUpgrade])
+    void load().catch(() => undefined);
+};
 
 export const Route = createFileRoute("/chat")({
   head: () => ({
@@ -197,6 +239,8 @@ type PendingApproval = {
   expiresAt: number | null;
   /** Amount + fee in kobo: decides whether biometrics may approve it. */
   totalMinor: number;
+  /** A bank transfer's recipient, remembered (order only) once it is paid. */
+  payee?: { account: string; bank: string };
 };
 
 type QuickAction = {
@@ -204,16 +248,23 @@ type QuickAction = {
   prompt: string;
   icon: LucideIcon;
   snap?: boolean;
+  /** Opens the account sheet (account number, bank, copy, share) instead of a chat line. */
+  addMoney?: boolean;
 };
 
 const QUICK_ACTIONS: QuickAction[] = [
   ...(FEATURES.photoPayments
     ? [{ label: "Snap to pay", prompt: "", icon: Camera, snap: true }]
     : [{ label: "My card", prompt: "My card", icon: CreditCard }]),
-  { label: "Balance", prompt: "Check my balance", icon: Wallet },
+  // The balance is already in the header; adding money is the first thing a
+  // new wallet needs.
+  { label: "Add money", prompt: "", icon: CirclePlus, addMoney: true },
   { label: "Send money", prompt: "Send money", icon: ArrowLeftRight },
   { label: "Pay a bill", prompt: "Pay a bill", icon: ReceiptText },
 ];
+
+/** Typed, or tapped from the shortcuts: open the camera on a Nella pay code. */
+const SCAN_PROMPT = "Scan to pay";
 
 const SHORTCUTS: Shortcut[] = [
   { label: "Send money", prompt: "Send money", icon: ArrowLeftRight },
@@ -225,6 +276,9 @@ const SHORTCUTS: Shortcut[] = [
 ];
 
 const WELCOME_CHIPS = ["How do I add money?", "Get a virtual card", "Send money", "Balance"];
+
+const CAMERA_DENIED =
+  "Nella can’t use your camera. Allow it in your phone’s Settings › Apps › Nella.";
 
 const OFFLINE_NOTE =
   "I can’t reach Nella right now, so I answered from this phone. Live answers come back when you reconnect.";
@@ -254,10 +308,14 @@ function ChatPage() {
     }
   });
   const reply = usePendingReply();
-  // Waiting for the server's answer: shows the typing bubble, holds new sends.
+  // Waiting for the server's answer: shows the typing bubble. A message sent
+  // meanwhile is kept, shown and answered next — never dropped (see `send`).
   const [thinking, setThinking] = useState(false);
   const thinkingRef = useRef(false);
-  const typing = reply.pending || thinking;
+  const typing = thinking;
+  // Messages sent while Nella was still answering, oldest first.
+  const waitingSends = useRef<{ text: string; id: string }[]>([]);
+  const [drainTick, setDrainTick] = useState(0);
   const {
     panel,
     change: changePanel,
@@ -279,6 +337,19 @@ function ChatPage() {
   const preparing = useRef(false);
   // Server plan choices on offer, by the label shown in chat.
   const planOptions = useRef(new Map<string, MobileBillItem>());
+  // Recent recipients on offer for "Send money", by the label shown in chat.
+  const payeeOptions = useRef(new Map<string, Beneficiary>());
+  // Saved recipients, loaded once while idle and after each transfer.
+  const payeesRef = useRef<Beneficiary[] | null>(null);
+  const payeesLoading = useRef<Promise<Beneficiary[]> | null>(null);
+  // The customer's level and per-transfer limit, as the server has them.
+  const limitsRef = useRef<LimitsCard | null>(null);
+  // The empty-wallet prompt can be put away until the next launch.
+  const [fundDismissed, setFundDismissed] = useState(false);
+  const [accountCopied, setAccountCopied] = useState(false);
+  // Sheets are mounted from their first opening on (their code loads lazily).
+  const [servicesUsed, setServicesUsed] = useState(false);
+  const [profileUsed, setProfileUsed] = useState(false);
   const reportOutcomeRef = useRef<(outcome: PaymentOutcome, reference: string) => void>(() => {});
   const [chatChoices, setChatChoices] = useState<string[]>([]);
   // Quick replies the server suggested for this moment (the suggestion row).
@@ -313,6 +384,8 @@ function ChatPage() {
   const [profileFull, setProfileFull] = useState(false);
   useEffect(() => {
     if (!menu && panel === null) setProfileFull(false);
+    if (menu) setProfileUsed(true);
+    if (panel !== null) setServicesUsed(true);
   }, [menu, panel]);
   const openFromProfile = (next: AppPanel) => setPanel(next);
   const closePanel = (next: AppPanel | null) => setPanel(next);
@@ -364,8 +437,6 @@ function ChatPage() {
     conversation?.scrollTo({ top: conversation.scrollHeight, behavior });
   };
 
-  /** Busy: a reply is on its way. New messages wait. */
-  const busyNow = () => reply.busy.current || thinkingRef.current;
   const think = (on: boolean) => {
     thinkingRef.current = on;
     setThinking(on);
@@ -441,6 +512,13 @@ function ChatPage() {
           /* offline: keep what we have; an expired session redirects globally */
         });
       if (active) refreshBalance();
+      void myLimits(phone)
+        .then((card) => {
+          if (active) limitsRef.current = card;
+        })
+        .catch(() => {
+          /* the review simply does not warn; the server still enforces the limit */
+        });
       void reconcilePending(phone)
         .then((settled) => {
           if (!active || !settled) return;
@@ -476,6 +554,32 @@ function ChatPage() {
     }, 2500);
     return () => clearTimeout(t);
   }, [router, businesses]);
+
+  // While the phone is idle after first paint: the sheets' code, and the saved
+  // recipients "Send money" offers as chips.
+  const loadPayees = useCallback((fresh = false): Promise<Beneficiary[]> => {
+    if (!fresh && payeesRef.current) return Promise.resolve(payeesRef.current);
+    if (!fresh && payeesLoading.current) return payeesLoading.current;
+    const run = beneficiaries()
+      .then((list) => {
+        payeesRef.current = list;
+        return list;
+      })
+      .finally(() => {
+        if (payeesLoading.current === run) payeesLoading.current = null;
+      });
+    payeesLoading.current = run;
+    return run;
+  }, []);
+  useEffect(() => {
+    if (!phone) return;
+    payeesRef.current = null;
+    const t = setTimeout(() => {
+      prefetchSheets();
+      void loadPayees().catch(() => undefined);
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [phone, loadPayees]);
 
   // The account switcher at the top of the profile sheet.
   const [switcherView, setSwitcherView] = useState<SwitcherView | null>(null);
@@ -733,16 +837,12 @@ function ChatPage() {
   const showReceipt = async (reference: string) => {
     try {
       const r = await fetchReceipt(reference);
-      // It already waited on the network: no extra typing pause.
-      nellaSays(
-        [
-          {
-            text: "Here's your receipt.",
-            card: { kind: "receipt", title: r.title, amount: r.amount, rows: r.rows, reference },
-          },
-        ],
-        200,
-      );
+      nellaSays([
+        {
+          text: "Here's your receipt.",
+          card: { kind: "receipt", title: r.title, amount: r.amount, rows: r.rows, reference },
+        },
+      ]);
     } catch (error) {
       say(
         error instanceof ApiError ? error.message : "I couldn't find a receipt for that reference.",
@@ -773,23 +873,56 @@ function ChatPage() {
     say(text);
   };
 
-  const loadPlanChoices = async (draft: PaymentDraft) => {
-    if (!draft.provider || (draft.service !== "data" && draft.service !== "cable")) return;
+  /** The provider's own fixed-price plans for a data or TV draft (kept for the session). */
+  const fixedPlans = async (draft: PaymentDraft): Promise<MobileBillItem[]> => {
+    if (!draft.provider) return [];
+    const billers = await billBillers(draft.service as BillCategory);
+    const biller = matchBiller(billers, draft.provider);
+    if (!biller) return [];
+    const { items } = await billItems(biller.id);
+    return items.filter((i) => i.fixed && i.amountMinor > 0).slice(0, 12);
+  };
+
+  /** Fetch what a bill will need before it is asked for, so each step is instant. */
+  const warmBills = (draft: PaymentDraft) => {
+    if (draft.service === "transfer") return;
+    prefetchBillers(draft.service);
+    if (draft.provider) void fixedPlans(draft).catch(() => undefined);
+  };
+
+  /**
+   * "Which plan?" with the provider's real plans. While they load Nella shows
+   * she is working (a moment, and usually nothing: the list is prefetched) —
+   * never a made-up list.
+   */
+  const askPlan = async (state: PaymentConversation, prefix: string) => {
+    const token = generation.current;
+    const draft = state.draft;
+    think(true);
+    let plans: MobileBillItem[] = [];
     try {
-      const billers = await billBillers(draft.service as BillCategory);
-      const biller = matchBiller(billers, draft.provider);
-      if (!biller) return;
-      const { items } = await billItems(biller.id);
-      const fixed = items.filter((i) => i.fixed && i.amountMinor > 0).slice(0, 12);
-      // The customer may have answered while the list was loading.
-      if (!fixed.length || paymentRef.current?.field !== "plan") return;
-      const options = new Map<string, MobileBillItem>();
-      fixed.forEach((item) => options.set(planChoiceLabel(item), item));
-      planOptions.current = options;
-      setChatChoices([...options.keys()]);
+      plans = await fixedPlans(draft);
     } catch {
-      /* keep the typed plans as a fallback */
+      /* no list: the plan can still be typed */
     }
+    if (token !== generation.current) return;
+    think(false);
+    const current = paymentRef.current;
+    // Cancelled, or changed, while the list was loading.
+    if (
+      !current ||
+      current.field !== "plan" ||
+      current.draft.service !== draft.service ||
+      current.draft.provider !== draft.provider
+    )
+      return;
+    const options = new Map<string, MobileBillItem>();
+    plans.forEach((item) => options.set(planChoiceLabel(item), item));
+    planOptions.current = options;
+    setChatChoices([...options.keys()]);
+    const question =
+      PAYMENT_PHRASES[lang][draft.service === "cable" ? "askPackage" : "askDataPlan"];
+    nellaSays([{ text: prefix ? `${prefix} ${question}` : question }]);
   };
 
   // Who the money goes to, as soon as account and bank are known — not first
@@ -865,6 +998,16 @@ function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payment]);
 
+  /** Bank chips: the customer's own most-used banks first; Nella only before a number is in. */
+  const bankChoices = (names: string[], draft: PaymentDraft): string[] => {
+    const ordered = banksMostUsedFirst(
+      names.filter((n) => n !== NELLA_CHOICE),
+      payeesRef.current ?? [],
+      (bank) => findBank(bank)?.name ?? bank,
+    );
+    return /^\d{10}$/.test(draft.destination) ? ordered : [NELLA_CHOICE, ...ordered];
+  };
+
   // Every bank VFD can pay, popular ones first — not just sixteen.
   const askingForBank = payment?.field === "provider" && payment.draft.service === "transfer";
   useEffect(() => {
@@ -875,7 +1018,8 @@ function ChatPage() {
         const current = paymentRef.current;
         if (!active || current?.field !== "provider" || current.draft.service !== "transfer")
           return;
-        if (list.length) setChatChoices([NELLA_CHOICE, ...mergeBankChoices(TRANSFER_BANKS, list)]);
+        if (list.length)
+          setChatChoices(bankChoices(mergeBankChoices(TRANSFER_BANKS, list), current.draft));
       })
       .catch(() => {
         /* the popular list stays; any bank name can still be typed */
@@ -935,7 +1079,9 @@ function ChatPage() {
     try {
       if (draft.service === "transfer") {
         const nella = isNellaTransfer(draft);
-        if (!nella) {
+        // Already confirmed by the bank for this same account and bank in this
+        // session: not asked twice. The quote itself names the recipient again.
+        if (!nella && !verifiedRecipient(draft)) {
           const who = await nameEnquiry(draft.destination, draft.provider);
           if (!who.ok) {
             say(who.message || "The bank could not verify that account. Check the number.");
@@ -977,6 +1123,7 @@ function ChatPage() {
           kind: "transfer",
           expiresAt: q.expiresIn > 0 ? Date.now() + q.expiresIn * 1000 : null,
           totalMinor: q.totalMinor,
+          ...(nella ? {} : { payee: { account: draft.destination, bank: draft.provider } }),
         });
         return;
       }
@@ -1009,12 +1156,19 @@ function ChatPage() {
       if (!open && item.amountMinor !== amountMinor) {
         // A fixed plan costs what the provider says, not what was typed: show
         // the real price before any PIN is asked for.
-        const turn = startPayment(draft.service, "", user.fullName ?? "", {
-          ...draft,
-          plan: item.name,
-          amount: String(item.amountMinor / 100),
-          planFixed: true,
-        });
+        const turn = startPayment(
+          draft.service,
+          "",
+          user.fullName ?? "",
+          {
+            ...draft,
+            plan: item.name,
+            amount: String(item.amountMinor / 100),
+            planFixed: true,
+          },
+          undefined,
+          lang,
+        );
         setPayment(turn.state);
         setChatChoices(turn.choices ?? []);
         nellaSays([
@@ -1089,8 +1243,7 @@ function ChatPage() {
     if (outcome.state === "done") {
       setPayment(null);
       setChatChoices([]);
-      // The money moved: say so now, without the usual typing pause.
-      nellaSays([{ text: outcome.message, ephemeral: true }], 0);
+      nellaSays([{ text: outcome.message, ephemeral: true }]);
       void showReceipt(reference);
       return;
     }
@@ -1122,6 +1275,11 @@ function ChatPage() {
     approvalBusy.current = false;
     setApproval(null);
     if (done) reportOutcome(outcome, done.reference);
+    if (outcome.state === "done" && done?.payee && user) {
+      // The newest recipient leads the "Send money" chips next time.
+      noteRecipient(user.phone, done.payee.account, done.payee.bank);
+      void loadPayees(true).catch(() => undefined);
+    }
     if (outcome.state === "done" && approvedWith.current === "pin") offerBiometrics();
   };
 
@@ -1207,22 +1365,87 @@ function ChatPage() {
   // ---------------------------------------------------------------------
   // Sending
 
-  /** A payment turn from the state machine, shown in chat. */
-  const showTurn = (turn: ReturnType<typeof startPayment>, prefix = "") => {
-    setPayment(turn.state);
-    setChatChoices(turn.choices ?? []);
-    planOptions.current = new Map();
+  /** Recent recipients as chips, once the saved list is in (it may arrive after the question). */
+  const offerPayees = () => {
+    const current = paymentRef.current;
     if (
-      turn.state?.field === "plan" &&
-      (turn.state.draft.service === "data" || turn.state.draft.service === "cable")
+      !user ||
+      !current ||
+      current.field !== "destination" ||
+      current.editing ||
+      current.draft.service !== "transfer" ||
+      current.draft.provider
     )
-      void loadPlanChoices(turn.state.draft);
-    nellaSays([
-      {
-        text: prefix ? `${prefix} ${turn.text}` : turn.text,
-        ...(turn.preview ? { card: { kind: "preview" as const, preview: turn.preview } } : {}),
-      },
-    ]);
+      return;
+    const chips = recentPayeeChips(user.phone, payeesRef.current ?? []);
+    if (!chips.size) return;
+    payeeOptions.current = chips;
+    setChatChoices([...chips.keys()]);
+  };
+
+  /**
+   * A payment turn from the state machine, shown in chat. `delay` is only
+   * ever the short local pause (LOCAL_REPLY_MS) for an answer that needed no
+   * network; anything that already waited on the server is shown at once.
+   */
+  const showTurn = (turn: ReturnType<typeof startPayment>, prefix = "", delay = 0) => {
+    const state = turn.state;
+    const draft = state?.draft;
+    setPayment(state);
+    planOptions.current = new Map();
+    payeeOptions.current = new Map();
+    if (draft) warmBills(draft);
+    // Data plans and TV packages are the provider's own list, never a guess.
+    if (
+      state &&
+      draft &&
+      state.field === "plan" &&
+      (draft.service === "data" || draft.service === "cable")
+    ) {
+      setChatChoices([]);
+      void askPlan(state, prefix);
+      return;
+    }
+    const words = PAYMENT_PHRASES[lang];
+    let text = turn.text;
+    let choices = turn.choices ?? [];
+    if (user && state && draft?.service === "transfer") {
+      if (
+        state.field === "destination" &&
+        !draft.provider &&
+        !state.editing &&
+        text === words.askAccount
+      ) {
+        // "Send money": the people paid most recently, one tap away.
+        const chips = recentPayeeChips(user.phone, payeesRef.current ?? []);
+        if (chips.size) {
+          payeeOptions.current = chips;
+          choices = [...chips.keys()];
+          text = words.whoTo;
+        } else if (!payeesRef.current)
+          void loadPayees()
+            .then(offerPayees)
+            .catch(() => undefined);
+      } else if (state.field === "provider") choices = bankChoices(choices, draft);
+      else if (state.field === "review") {
+        const cap = limitsRef.current?.perTransferKobo ?? null;
+        if (cap !== null && overTransferLimit(Number(draft.amount), limitsRef.current)) {
+          // Say it here, before the bank's quote refuses it.
+          text = words.overLimit(naira(Number(draft.amount)), nairaLimit(cap), levelName(cap));
+          choices = [RAISE_LIMIT_CHIP, "Change amount", "Approve payment"];
+        }
+      }
+    }
+    setChatChoices(choices);
+    nellaSays(
+      [
+        {
+          text: prefix ? `${prefix} ${text}` : text,
+          ...(turn.preview ? { card: { kind: "preview" as const, preview: turn.preview } } : {}),
+        },
+      ],
+      delay,
+    );
   };
 
   const confirmRequest = (plan: MoneyRequestPlan) => {
@@ -1350,7 +1573,11 @@ function ChatPage() {
       return;
     }
     if (service) {
-      showTurn(startPayment(service, t, user.fullName ?? "", undefined, user.phone));
+      showTurn(
+        startPayment(service, t, user.fullName ?? "", undefined, user.phone, lang),
+        "",
+        LOCAL_REPLY_MS,
+      );
       return;
     }
     const requestedPanel = panelForMessage(t);
@@ -1386,13 +1613,14 @@ function ChatPage() {
       const balanceCard = result.cards.find((c) => c.kind === "balance");
       if (balanceCard?.kind === "balance") setBalanceMinor(balanceCard.balanceKobo);
       const intent = moneyIntent(result);
+      // The saved recipients are usually loaded already (idle prefetch).
       const payees =
         intent?.slots["recipient"] || intent?.slots["beneficiary"]
-          ? await beneficiaries().catch(() => [])
+          ? await loadPayees().catch(() => [])
           : [];
       if (token !== generation.current) return;
       const plan = intent
-        ? paymentFromIntent(intent, t, user.fullName ?? "", user.phone, payees)
+        ? paymentFromIntent(intent, t, user.fullName ?? "", user.phone, payees, lang)
         : null;
       if (plan?.kind === "payment") {
         if (user.status === "FROZEN") {
@@ -1472,13 +1700,44 @@ function ChatPage() {
       planOptions.current = new Map();
       const fixed = chosenPlan.fixed && chosenPlan.amountMinor > 0;
       showTurn(
-        startPayment(current.draft.service, "", user.fullName ?? "", {
-          ...current.draft,
-          plan: chosenPlan.name,
-          ...(fixed
-            ? { amount: String(chosenPlan.amountMinor / 100), planFixed: true }
-            : { planFixed: false }),
-        }),
+        startPayment(
+          current.draft.service,
+          "",
+          user.fullName ?? "",
+          {
+            ...current.draft,
+            plan: chosenPlan.name,
+            ...(fixed
+              ? { amount: String(chosenPlan.amountMinor / 100), planFixed: true }
+              : { planFixed: false }),
+          },
+          undefined,
+          lang,
+        ),
+        "",
+        LOCAL_REPLY_MS,
+      );
+      return;
+    }
+    // A recent recipient tapped on "Send money": account and bank filled in.
+    const chosenPayee =
+      current?.field === "destination" && current.draft.service === "transfer"
+        ? payeeOptions.current.get(t)
+        : undefined;
+    if (current && chosenPayee) {
+      payeeOptions.current = new Map();
+      const seed = draftForPayee(chosenPayee, findBank(chosenPayee.bank)?.name ?? chosenPayee.bank);
+      showTurn(
+        startPayment(
+          "transfer",
+          "",
+          user.fullName ?? "",
+          { ...current.draft, provider: seed.provider, destination: seed.destination },
+          undefined,
+          lang,
+        ),
+        "",
+        LOCAL_REPLY_MS,
       );
       return;
     }
@@ -1542,9 +1801,9 @@ function ChatPage() {
           service &&
           (service !== current.draft.service ||
             /^(?:please\s+)?(?:send|transfer|buy|recharge)\b|^(electricity|cable tv)$/i.test(t))
-            ? startPayment(service, t, user.fullName ?? "", undefined, user.phone)
-            : answerPayment(current, t, user.fullName ?? "", user.phone);
-        showTurn(turn);
+            ? startPayment(service, t, user.fullName ?? "", undefined, user.phone, lang)
+            : answerPayment(current, t, user.fullName ?? "", user.phone, lang);
+        showTurn(turn, "", LOCAL_REPLY_MS);
         return;
       }
       inputRef.current?.blur();
@@ -1558,10 +1817,33 @@ function ChatPage() {
     void askNella(t, msgId);
   };
 
-  const send = (raw: string) => {
+  /**
+   * Everything the customer sends. Nothing is ever dropped: a reply still
+   * "typing" is shown at once, and a message sent while Nella is waiting on
+   * the server goes into the thread now and is answered next, in order
+   * (`queuedId` is that message coming back for its answer).
+   */
+  const send = (raw: string, queuedId?: string) => {
     markAction("send_tapped");
     const t = raw.trim();
-    if (!t || busyNow() || !user) return;
+    if (!t || !user) return;
+    reply.flush();
+    if (payment?.field === "review" && /^\d{4}$/.test(t)) {
+      // A PIN never goes into the thread, waiting or not.
+      setText("");
+      setNotice("Keep your PIN out of chat. Tap Approve payment and enter it in the secure sheet.");
+      return;
+    }
+    if (thinkingRef.current && !queuedId) {
+      const id = uid();
+      followsBottom.current = true;
+      commit([...msgsRef.current, { id, role: "user", text: t, at: Date.now() }]);
+      waitingSends.current.push({ text: t, id });
+      setReplyingTo(null);
+      setChoiceQuery("");
+      setText("");
+      return;
+    }
     if (
       payment?.field === "review" &&
       /^(?:approve(?: payment)?|confirm(?: payment)?|pay now)$/i.test(t)
@@ -1575,9 +1857,26 @@ function ChatPage() {
       void prepareApproval(payment);
       return;
     }
-    if (payment?.field === "review" && /^\d{4}$/.test(t)) {
+    // Over the limit at review: the chip opens the upgrade screen; the payment waits.
+    if (t === RAISE_LIMIT_CHIP) {
       setText("");
-      setNotice("Keep your PIN out of chat. Tap Approve payment and enter it in the secure sheet.");
+      inputRef.current?.blur();
+      setUpgrading(true);
+      return;
+    }
+    if (!payment && t.toLowerCase() === SCAN_PROMPT.toLowerCase()) {
+      setText("");
+      inputRef.current?.blur();
+      void scanToPay();
+      return;
+    }
+    // A pasted Nella pay link opens the same pay-a-request flow as a scan.
+    const pastedCode =
+      !payment && /^(?:https:\/\/|creative\.lantid\.nella:)/i.test(t) ? payCodeFromScan(t) : null;
+    if (pastedCode) {
+      setText("");
+      inputRef.current?.blur();
+      void startPayRequest(pastedCode, ctx);
       return;
     }
     // Settings asks open their screen, which confirms on its own (28 Dec 2026).
@@ -1603,29 +1902,35 @@ function ChatPage() {
       return;
     }
     followsBottom.current = true;
-    const id = uid();
-    commit([
-      ...msgsRef.current,
-      {
-        id,
-        role: "user",
-        text: t,
-        ...(replyingTo
-          ? {
-              replyTo: {
-                id: replyingTo.id,
-                role: replyingTo.role,
-                text: quoteText(replyingTo.text ?? replyingTo.media?.label),
-              },
-            }
-          : {}),
-        at: Date.now(),
-      },
-    ]);
+    const id = queuedId ?? uid();
+    if (!queuedId)
+      commit([
+        ...msgsRef.current,
+        {
+          id,
+          role: "user",
+          text: t,
+          ...(replyingTo
+            ? {
+                replyTo: {
+                  id: replyingTo.id,
+                  role: replyingTo.role,
+                  text: quoteText(replyingTo.text ?? replyingTo.media?.label),
+                },
+              }
+            : {}),
+          at: Date.now(),
+        },
+      ]);
     setReplyingTo(null);
     setChoiceQuery("");
     setText("");
     setNotice("");
+    // Start fetching what the next question needs while this one is answered.
+    const about = payment ? null : paymentService(t);
+    if (about === "airtime" || about === "data" || about === "cable" || about === "electricity")
+      prefetchBillers(about);
+    else if (about === "transfer") void loadPayees().catch(() => undefined);
     route(t, id);
   };
 
@@ -1637,7 +1942,7 @@ function ChatPage() {
   };
 
   const retry = (m: ChatMsg) => {
-    if (!m.text || busyNow()) return;
+    if (!m.text || thinkingRef.current) return;
     patch(m.id, (x) => ({ ...x, failed: false }));
     setNotice("");
     followsBottom.current = true;
@@ -1734,7 +2039,7 @@ function ChatPage() {
 
   /** Send the photo to Nella to read; what it finds becomes a draft for review. */
   const sendSnap = async (caption: string) => {
-    if (!pendingPhoto || !user || snapBusy || busyNow()) return;
+    if (!pendingPhoto || !user || snapBusy) return;
     if (!navigator.onLine) {
       setNotice("You’re offline. Nella needs a connection to read a photo.");
       return;
@@ -1777,7 +2082,7 @@ function ChatPage() {
           seed.provider,
         ].filter(Boolean);
         showTurn(
-          startPayment("transfer", "", user.fullName ?? "", seed),
+          startPayment("transfer", "", user.fullName ?? "", seed, undefined, lang),
           `From your photo I read ${bits.join(" · ")}. Check it carefully.`,
         );
         return;
@@ -1790,6 +2095,7 @@ function ChatPage() {
             user.fullName ?? "",
             undefined,
             user.phone,
+            lang,
           ),
           "From your photo:",
         );
@@ -1819,6 +2125,13 @@ function ChatPage() {
 
   const sendRef = useRef(send);
   sendRef.current = send;
+  // Messages sent while Nella was answering get their answers now, in order.
+  useEffect(() => {
+    if (thinking || !waitingSends.current.length) return;
+    const next = waitingSends.current.shift();
+    if (next) sendRef.current(next.text, next.id);
+    if (waitingSends.current.length) setDrainTick((n) => n + 1);
+  }, [thinking, drainTick]);
   const ctx: CardContext = useMemo(
     () => ({
       say: (value: string) => sendRef.current(value),
@@ -1829,6 +2142,53 @@ function ChatPage() {
     }),
     [],
   );
+
+  /** Scan to pay: one picture of a Nella pay code, then the usual pay-a-request flow. */
+  const scanToPay = async () => {
+    if (!canScanToPay()) return;
+    const result = await scanPayCode();
+    if (result.kind === "code") {
+      leaveSheets(() => void startPayRequest(result.code, ctx));
+      return;
+    }
+    if (result.kind === "cancelled") return;
+    setNotice(
+      result.kind === "denied"
+        ? CAMERA_DENIED
+        : result.kind === "not_nella"
+          ? NOT_A_PAY_CODE
+          : result.kind === "no_qr"
+            ? "I couldn’t see a QR code in that picture. Try again closer, in good light."
+            : "That picture couldn’t be read. Try again.",
+    );
+  };
+
+  /** The phone number being asked for, taken from one contact the customer picks. */
+  const chooseContact = async () => {
+    const result = await pickContact();
+    if (result.kind === "picked") {
+      const only = result.phones.length === 1 ? result.phones[0] : undefined;
+      if (only) {
+        sendRef.current(only);
+        return;
+      }
+      // More than one number: let them say which, as a normal answer.
+      postRef.current({
+        text: result.name ? `Which number for ${result.name}?` : "Which number?",
+        ephemeral: true,
+      });
+      setChatChoices(result.phones);
+      return;
+    }
+    if (result.kind === "cancelled") return;
+    setNotice(
+      result.kind === "denied"
+        ? CONTACTS_DENIED
+        : result.kind === "no_number"
+          ? `${result.name || "That contact"} has no Nigerian mobile number saved. Type the number instead.`
+          : "Your contacts couldn’t be opened. Type the number instead.",
+    );
+  };
 
   // Paying a request: a usenella.com/r/CODE link or QR code that opened the
   // app, or "Pay" in Payment requests. The sheets close; the approval sheet
@@ -1892,11 +2252,34 @@ function ChatPage() {
     message.card?.kind === "preview" ? [message.card.preview] : [],
   );
   const reuse = (draft: PaymentDraft) => {
-    if (busyNow()) return;
+    reply.flush();
     setApproval(null);
     changePanel(null);
     followsBottom.current = true;
-    showTurn(startPayment(draft.service, "", user.fullName ?? "", draft));
+    showTurn(startPayment(draft.service, "", user.fullName ?? "", draft, undefined, lang));
+  };
+  const scanReady = canScanToPay();
+  // "Choose from contacts" sits beside the question while a phone number is asked for.
+  const wantsPhone =
+    payment?.field === "destination" &&
+    (payment.draft.service === "airtime" ||
+      payment.draft.service === "data" ||
+      isNellaTransfer(payment.draft) ||
+      (payment.draft.service === "transfer" && !payment.draft.provider));
+  const showFundPrompt =
+    balanceMinor === 0 && !fundDismissed && !payment && !approval && !!user.accountNumber;
+  const openAccount = () => {
+    inputRef.current?.blur();
+    setPanel("account");
+  };
+  const copyAccountNumber = async () => {
+    try {
+      await navigator.clipboard.writeText(user.accountNumber ?? "");
+      setAccountCopied(true);
+      window.setTimeout(() => setAccountCopied(false), 2000);
+    } catch {
+      setAccountCopied(false);
+    }
   };
   const latestPreviewId = [...msgs]
     .reverse()
@@ -1959,44 +2342,62 @@ function ChatPage() {
           }}
         />
       )}
-      {upgrading && <UpgradeSheet onClose={() => setUpgrading(false)} />}
+      {upgrading && (
+        <Suspense fallback={null}>
+          <UpgradeSheet
+            onClose={() => {
+              setUpgrading(false);
+              // An upgrade may have been sent: read the level again.
+              void myLimits(user.phone, true)
+                .then((card) => {
+                  limitsRef.current = card;
+                })
+                .catch(() => undefined);
+            }}
+          />
+        </Suspense>
+      )}
       {enrolling && bio && (
-        <BiometricEnroll
-          phone={user.phone}
-          kind={bio.kind}
-          onDone={(on) => {
-            setEnrolling(false);
-            if (on)
-              post({
-                text: `Done. Small payments now approve with your ${biometricLabel(bio.kind)} — your PIN still works, and bigger payments use it.`,
-              });
-          }}
-        />
+        <Suspense fallback={null}>
+          <BiometricEnroll
+            phone={user.phone}
+            kind={bio.kind}
+            onDone={(on) => {
+              setEnrolling(false);
+              if (on)
+                post({
+                  text: `Done. Small payments now approve with your ${biometricLabel(bio.kind)} — your PIN still works, and bigger payments use it.`,
+                });
+            }}
+          />
+        </Suspense>
       )}
       {settings && (
-        <SettingsSheet
-          user={user}
-          section={settings}
-          onSection={setSettings}
-          onClose={() => setSettings(null)}
-          onBack={() => {
-            setSettings(null);
-            setMenu(true);
-          }}
-          onFreeze={() => {
-            setSettings(null);
-            setFreezeFirst(true);
-            changePanel("security");
-          }}
-          onLanguage={(next) => {
-            setLang(next);
-            post({ text: LANGUAGE_SWITCHED[next] });
-          }}
-          onAsk={(t) => {
-            setSettings(null);
-            send(t);
-          }}
-        />
+        <Suspense fallback={null}>
+          <SettingsSheet
+            user={user}
+            section={settings}
+            onSection={setSettings}
+            onClose={() => setSettings(null)}
+            onBack={() => {
+              setSettings(null);
+              setMenu(true);
+            }}
+            onFreeze={() => {
+              setSettings(null);
+              setFreezeFirst(true);
+              changePanel("security");
+            }}
+            onLanguage={(next) => {
+              setLang(next);
+              post({ text: LANGUAGE_SWITCHED[next] });
+            }}
+            onAsk={(t) => {
+              setSettings(null);
+              send(t);
+            }}
+          />
+        </Suspense>
       )}
       {toast && (
         <button
@@ -2038,45 +2439,59 @@ function ChatPage() {
           {offline && (
             <span
               role="status"
-              className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground"
+              className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground"
             >
               <WifiOff className="h-3 w-3" /> Offline
             </span>
           )}
         </span>
-        <Button
-          variant="plain"
-          size="none"
-          className="flex h-11 min-w-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-sm font-bold tabular-nums text-foreground hover:bg-accent"
-          aria-label={
-            balanceHidden
-              ? "Balance hidden. Show balance"
-              : `Balance ${balanceMinor === null ? "loading" : naira(balanceMinor / 100)}. Hide balance`
-          }
-          aria-pressed={!balanceHidden}
-          onClick={() => {
-            const next = !balanceHidden;
-            setBalanceHidden(next);
-            try {
-              localStorage.setItem("nella.balance.hidden", next ? "1" : "0");
-            } catch {
-              /* the choice lasts this session */
+        {/* The balance opens the account sheet (account number, bank, copy,
+            share); the eye beside it hides or shows the figure. */}
+        <div className="flex h-11 min-w-0 items-center rounded-full border border-border bg-card text-sm font-bold tabular-nums text-foreground">
+          <Button
+            variant="plain"
+            size="none"
+            className="h-11 min-w-0 rounded-l-full pl-3 pr-1.5 hover:bg-accent"
+            aria-label={
+              balanceHidden
+                ? "Balance hidden. Open your account details"
+                : `Balance ${balanceMinor === null ? "loading" : naira(balanceMinor / 100)}. Open your account details`
             }
-            if (!next) refreshBalance();
-          }}
-        >
-          <span className="min-w-0 truncate">
-            {balanceHidden ? "₦ ••••" : balanceMinor === null ? "₦ …" : naira(balanceMinor / 100)}
-          </span>
-          {balanceHidden ? (
-            <EyeOff className="h-4 w-4 shrink-0 text-muted-foreground" />
-          ) : (
-            <Eye className="h-4 w-4 shrink-0 text-muted-foreground" />
-          )}
-        </Button>
+            onPointerDown={() => void loadServices().catch(() => undefined)}
+            onClick={openAccount}
+          >
+            <span className="min-w-0 truncate">
+              {balanceHidden ? "₦ ••••" : balanceMinor === null ? "₦ …" : naira(balanceMinor / 100)}
+            </span>
+          </Button>
+          <Button
+            variant="plain"
+            size="none"
+            className="h-11 w-10 shrink-0 rounded-r-full hover:bg-accent"
+            aria-label={balanceHidden ? "Show balance" : "Hide balance"}
+            aria-pressed={!balanceHidden}
+            onClick={() => {
+              const next = !balanceHidden;
+              setBalanceHidden(next);
+              try {
+                localStorage.setItem("nella.balance.hidden", next ? "1" : "0");
+              } catch {
+                /* the choice lasts this session */
+              }
+              if (!next) refreshBalance();
+            }}
+          >
+            {balanceHidden ? (
+              <EyeOff className="h-4 w-4 text-muted-foreground" />
+            ) : (
+              <Eye className="h-4 w-4 text-muted-foreground" />
+            )}
+          </Button>
+        </div>
         <Button
           variant="plain"
           size="none"
+          onPointerDown={() => void loadProfile().catch(() => undefined)}
           onClick={() => {
             setMenu(!menu);
             setConfirmClear(false);
@@ -2090,56 +2505,62 @@ function ChatPage() {
             {user.fullName ? first.slice(0, 1).toUpperCase() : "N"}
           </span>
         </Button>
-        <ProfileSheet
-          menu={menu}
-          setMenu={setMenu}
-          profileFull={profileFull}
-          setProfileFull={setProfileFull}
-          user={user}
-          onOpen={openFromProfile}
-          onSettings={(section) => {
-            setMenu(false);
-            setSettings(section);
-          }}
-          accounts={
-            <AccountList
+        {profileUsed && (
+          <Suspense fallback={null}>
+            <ProfileSheet
+              menu={menu}
+              setMenu={setMenu}
+              profileFull={profileFull}
+              setProfileFull={setProfileFull}
               user={user}
-              home={bizHome.home}
-              failed={bizHome.failed}
-              current={{ side: "personal" }}
-              onPick={pickAccount}
+              onOpen={openFromProfile}
+              onSettings={(section) => {
+                setMenu(false);
+                setSettings(section);
+              }}
+              accounts={
+                <AccountList
+                  user={user}
+                  home={bizHome.home}
+                  failed={bizHome.failed}
+                  current={{ side: "personal" }}
+                  onPick={pickAccount}
+                />
+              }
+              confirmClear={confirmClear}
+              setConfirmClear={setConfirmClear}
+              onClearChat={() => {
+                reply.cancel();
+                generation.current++;
+                waitingSends.current = [];
+                think(false);
+                setPayment(null);
+                setChatChoices([]);
+                pendingRequest.current = null;
+                commit([]);
+                setReplyingTo(null);
+                setConfirmClear(false);
+                setMenu(false);
+              }}
+              confirmLogout={confirmLogout}
+              setConfirmLogout={setConfirmLogout}
+              loggingOut={loggingOut}
+              onLogout={() => {
+                reply.cancel();
+                generation.current++;
+                waitingSends.current = [];
+                setLoggingOut(true);
+                markAction("logout_tapped");
+                // Instant: the phone side goes now, the server is told in the
+                // background (logout.ts). The chat stays on the phone.
+                void logout().finally(() => {
+                  setLoggingOut(false);
+                  navigate({ to: "/auth", replace: true });
+                });
+              }}
             />
-          }
-          confirmClear={confirmClear}
-          setConfirmClear={setConfirmClear}
-          onClearChat={() => {
-            reply.cancel();
-            generation.current++;
-            think(false);
-            setPayment(null);
-            setChatChoices([]);
-            pendingRequest.current = null;
-            commit([]);
-            setReplyingTo(null);
-            setConfirmClear(false);
-            setMenu(false);
-          }}
-          confirmLogout={confirmLogout}
-          setConfirmLogout={setConfirmLogout}
-          loggingOut={loggingOut}
-          onLogout={() => {
-            reply.cancel();
-            generation.current++;
-            setLoggingOut(true);
-            markAction("logout_tapped");
-            // Instant: the phone side goes now, the server is told in the
-            // background (logout.ts). The chat stays on the phone.
-            void logout().finally(() => {
-              setLoggingOut(false);
-              navigate({ to: "/auth", replace: true });
-            });
-          }}
-        />
+          </Suspense>
+        )}
         <AccountSwitcherSheet
           open={switcherView !== null}
           onOpenChange={(o) => !o && setSwitcherView(null)}
@@ -2181,7 +2602,7 @@ function ChatPage() {
           {empty ? (
             <div className="flex min-h-full flex-col items-center justify-center-safe pb-4 pt-5 text-center">
               <NellaMascot className="chat-welcome-mascot mb-3 h-32 w-32 shrink-0 [@media(max-height:700px)]:h-24 [@media(max-height:700px)]:w-24" />
-              <span className="mb-3 rounded-full bg-secondary px-3 py-1 text-[11px] font-semibold text-primary">
+              <span className="mb-3 rounded-full bg-secondary px-3 py-1 text-xs font-semibold text-primary">
                 YOUR MONEY, IN A CHAT
               </span>
               <h1 className="text-2xl font-extrabold">
@@ -2196,16 +2617,29 @@ function ChatPage() {
                     <QuickActionTile
                       key={action.label}
                       action={action}
-                      onClick={() => (action.snap ? openCamera() : send(action.prompt))}
-                      disabled={typing}
+                      onClick={() =>
+                        action.snap
+                          ? openCamera()
+                          : action.addMoney
+                            ? openAccount()
+                            : send(action.prompt)
+                      }
                     />
                   ))}
                 </div>
               </section>
-              <Button variant="link" className="mt-2 h-11" onClick={() => setPanel("services")}>
-                All money services
-                <ArrowUp className="rotate-45" />
-              </Button>
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-x-2">
+                {scanReady && (
+                  <Button variant="link" className="h-11" onClick={() => void scanToPay()}>
+                    <ScanLine />
+                    {SCAN_PROMPT}
+                  </Button>
+                )}
+                <Button variant="link" className="h-11" onClick={() => setPanel("services")}>
+                  All money services
+                  <ArrowUp className="rotate-45" />
+                </Button>
+              </div>
               {user && !user.onboardingComplete && (
                 <Button
                   variant="ghost"
@@ -2216,7 +2650,7 @@ function ChatPage() {
                   Finish opening your account
                 </Button>
               )}
-              <p className="mt-3 text-[11px] text-muted-foreground">
+              <p className="mt-3 text-xs text-muted-foreground">
                 Nella is a product of Lantid Creative LTD
               </p>
             </div>
@@ -2272,23 +2706,29 @@ function ChatPage() {
           {naira(Number(lastPrepared.amount))}
         </Button>
       )}
-      <NellaServices
-        panel={panel}
-        onChange={(next) => {
-          setFreezeFirst(false);
-          closePanel(next);
-        }}
-        onBack={() => {
-          setFreezeFirst(false);
-          panelBack();
-        }}
-        depth={panelDepth}
-        user={user}
-        openFreeze={freezeFirst && panel === "security"}
-        onAsk={(t) => leaveSheets(() => send(t))}
-        onOpenSettings={(section) => leaveSheets(() => setSettings(section))}
-        onBillQuoted={(quoted) => leaveSheets(() => setApproval(quoted))}
-      />
+      {servicesUsed && (
+        <Suspense fallback={null}>
+          <NellaServices
+            panel={panel}
+            onChange={(next) => {
+              setFreezeFirst(false);
+              closePanel(next);
+            }}
+            onBack={() => {
+              setFreezeFirst(false);
+              panelBack();
+            }}
+            depth={panelDepth}
+            user={user}
+            openFreeze={freezeFirst && panel === "security"}
+            onAsk={(t) => leaveSheets(() => send(t))}
+            onOpenSettings={(section) => leaveSheets(() => setSettings(section))}
+            onBillQuoted={(quoted) => leaveSheets(() => setApproval(quoted))}
+            onStartPayment={(draft) => leaveSheets(() => reuse(draft))}
+            onRaiseLimit={() => leaveSheets(() => setUpgrading(true))}
+          />
+        </Suspense>
+      )}
       <div className="chat-composer mx-auto w-full max-w-2xl shrink-0 px-2 sm:px-5">
         {pendingPhoto && (
           <PhotoReview
@@ -2327,6 +2767,59 @@ function ChatPage() {
             </Button>
           </div>
         )}
+        {showFundPrompt && (
+          <div
+            role="status"
+            className="mb-2 flex items-center gap-2 rounded-2xl border border-primary/30 bg-primary/5 py-1.5 pl-3 pr-1"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-foreground">Your wallet is empty</p>
+              <p className="truncate text-xs text-muted-foreground">
+                Send money to {user.accountNumber} · {user.bankName}
+              </p>
+            </div>
+            <Button
+              variant="ghost"
+              size="none"
+              type="button"
+              aria-label="Copy account number"
+              className="h-11 w-11 shrink-0 rounded-full text-primary"
+              onClick={() => void copyAccountNumber()}
+            >
+              {accountCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+            </Button>
+            <Button
+              size="none"
+              type="button"
+              className="h-9 shrink-0 rounded-full px-3 text-xs font-semibold"
+              onPointerDown={() => void loadServices().catch(() => undefined)}
+              onClick={openAccount}
+            >
+              Add money
+            </Button>
+            <Button
+              variant="ghost"
+              size="none"
+              type="button"
+              aria-label="Dismiss"
+              className="h-11 w-9 shrink-0 rounded-full text-muted-foreground"
+              onClick={() => setFundDismissed(true)}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
+        {wantsPhone && canPickContact() && (
+          <Button
+            variant="ghost"
+            type="button"
+            className="mb-1 h-11 px-2 text-sm font-semibold text-primary"
+            onClick={() => void chooseContact()}
+          >
+            <BookUser />
+            Choose from contacts
+          </Button>
+        )}
         {payment &&
           (() => {
             const steps = paymentSteps(payment);
@@ -2335,7 +2828,7 @@ function ChatPage() {
             return (
               <div className="mb-2 flex items-center gap-3 rounded-2xl border border-border bg-card px-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <p className="flex items-baseline gap-1.5 text-[11px]">
+                  <p className="flex items-baseline gap-1.5 text-xs">
                     <span className="shrink-0 font-semibold text-foreground">
                       Step {at} of {steps.length}
                     </span>
@@ -2440,7 +2933,9 @@ function ChatPage() {
           value={text}
           onChange={setText}
           onSend={send}
-          busy={typing}
+          // Never held back: a message sent while Nella is answering is
+          // shown at once and answered next (see `send`).
+          busy={false}
           inputRef={inputRef}
           chips={suggestions}
           showChips={!payment && chatChoices.length === 0}
@@ -2449,7 +2944,11 @@ function ChatPage() {
           photos={FEATURES.photoPayments}
           onCamera={openCamera}
           onLibrary={openLibrary}
-          shortcuts={SHORTCUTS}
+          shortcuts={
+            scanReady
+              ? [...SHORTCUTS, { label: SCAN_PROMPT, prompt: SCAN_PROMPT, icon: ScanLine }]
+              : SHORTCUTS
+          }
           onShortcut={(prompt) => send(prompt)}
           transcribe={transcribe}
           onFocus={() => {
@@ -2464,15 +2963,7 @@ function ChatPage() {
   );
 }
 
-function QuickActionTile({
-  action,
-  onClick,
-  disabled = false,
-}: {
-  action: QuickAction;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
+function QuickActionTile({ action, onClick }: { action: QuickAction; onClick: () => void }) {
   const Icon = action.icon;
 
   return (
@@ -2481,7 +2972,6 @@ function QuickActionTile({
       size="none"
       type="button"
       onClick={onClick}
-      disabled={disabled}
       className="flex min-h-20 w-full items-center justify-start gap-3 whitespace-normal rounded-2xl border border-border bg-card px-3 py-3 text-left text-foreground hover:border-primary/40 hover:bg-accent active:scale-[0.98] disabled:opacity-50 motion-reduce:active:scale-100"
     >
       <span

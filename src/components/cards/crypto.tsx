@@ -361,7 +361,7 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
                     {a.amount ? tokenText(Number(a.amount), a.token) : a.token}
                     {a.address ? ` · ${a.address}` : ""}
                   </p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {a.at ? dateTime(a.at) : ""}
                     {a.nairaKobo ? ` · ${money(a.nairaKobo)}` : ""}
                     {a.link ? (
@@ -819,7 +819,7 @@ function ReviewStep({
           {mode === "buy" ? "Approve purchase" : mode === "sell" ? "Approve sale" : "Approve send"}
         </Button>
       )}
-      <p className="text-center text-[11px] text-muted-foreground">
+      <p className="text-center text-xs text-muted-foreground">
         {mode === "buy" ? "Approve with your PIN or biometrics." : "Approve with your PIN."}
       </p>
     </div>

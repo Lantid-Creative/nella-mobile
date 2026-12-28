@@ -67,7 +67,7 @@ export function BalanceCard({ card, ctx }: { card: BalanceData; ctx: CardContext
       )}
       <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-muted px-3 py-2">
         <div className="min-w-0">
-          <p className="text-[11px] text-muted-foreground">{card.accountName}</p>
+          <p className="text-xs text-muted-foreground">{card.accountName}</p>
           <p className="font-mono text-sm font-bold tracking-wider">{card.accountNumber}</p>
         </div>
         <CopyButton

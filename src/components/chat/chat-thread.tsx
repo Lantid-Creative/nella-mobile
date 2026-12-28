@@ -1,7 +1,7 @@
 import { memo, useState, type ComponentProps } from "react";
 import { AlertCircle, ChevronRight, RefreshCw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CardView } from "@/components/cards";
+import { LazyCardView as CardView } from "@/components/cards/lazy";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { NellaMascot } from "@/components/nella-mascot";
 import { MessageGestures, toggleReaction } from "@/components/message-gestures";
@@ -84,7 +84,7 @@ export const ChatThread = memo(function ChatThread({
           <div key={m.id} className={g.firstInGroup ? (index ? "mt-4" : "") : "mt-1"}>
             {g.newDay && (
               <p className="nc-day sticky top-1 z-[1] mb-3 mt-1 text-center">
-                <span className="rounded-full bg-muted/90 px-3 py-1 text-[11px] font-semibold text-muted-foreground shadow-sm backdrop-blur">
+                <span className="rounded-full bg-muted/90 px-3 py-1 text-xs font-semibold text-muted-foreground shadow-sm backdrop-blur">
                   {dayLabel(m.at)}
                 </span>
               </p>
@@ -152,7 +152,7 @@ export const ChatThread = memo(function ChatThread({
                   <RefreshCw className={refetching.has(m.id) ? "animate-spin" : ""} />
                   {refetching.has(m.id) ? "Loading…" : "Show the latest"}
                 </Button>
-                <p className="mt-1 text-[11px] text-muted-foreground">
+                <p className="mt-1 text-xs text-muted-foreground">
                   Figures aren’t kept on this phone. Tap to load them fresh.
                 </p>
               </div>
@@ -173,7 +173,7 @@ export const ChatThread = memo(function ChatThread({
             ) : (
               showTime && (
                 <p
-                  className={`nc-time mt-1 text-[10px] text-muted-foreground ${mine ? "text-right" : "pl-9"}`}
+                  className={`nc-time mt-1 text-xs text-muted-foreground ${mine ? "text-right" : "pl-9"}`}
                 >
                   {m.source === "inbox" ? "Alert · " : m.source === "whatsapp" ? "WhatsApp · " : ""}
                   {time(m.at)}

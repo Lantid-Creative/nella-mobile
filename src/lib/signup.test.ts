@@ -100,7 +100,11 @@ describe("address and referral", () => {
 describe("sign-up client", () => {
   it("starts with a normalized phone and the device header", async () => {
     route(() => json({ ok: true }));
-    await expect(startSignup("0803 123 4567")).resolves.toEqual({ phone: "08031234567" });
+    await expect(startSignup("0803 123 4567")).resolves.toEqual({
+      phone: "08031234567",
+      channel: "whatsapp",
+      smsAvailable: false,
+    });
     const [url, init] = fetchMock.mock.calls[0]! as [string, RequestInit];
     expect(url).toMatch(/\/api\/mobile\/v1\/signup\/start$/);
     expect(bodyOf(0)).toEqual({ phone: "08031234567" });
@@ -131,7 +135,10 @@ describe("sign-up client", () => {
 
   it("returns the sign-up token", async () => {
     route(() => json({ ok: true, signupToken: "tok" }));
-    await expect(verifySignup("08031234567", "123456")).resolves.toEqual({ signupToken: "tok" });
+    await expect(verifySignup("08031234567", "123456")).resolves.toEqual({
+      signupToken: "tok",
+      expiresIn: 1200,
+    });
     expect(bodyOf(0)).toEqual({ phone: "08031234567", code: "123456" });
   });
 

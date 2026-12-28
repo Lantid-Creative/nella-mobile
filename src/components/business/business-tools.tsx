@@ -98,9 +98,7 @@ export function ToolsGrid({ tools, onOpen }: { tools: BizTool[]; onOpen: (t: Biz
               </span>
               <span className="min-w-0">
                 <span className="block text-sm font-semibold">{label}</span>
-                <span className="block text-[11px] leading-tight text-muted-foreground">
-                  {hint}
-                </span>
+                <span className="block text-xs leading-tight text-muted-foreground">{hint}</span>
               </span>
             </button>
           );
@@ -1866,7 +1864,7 @@ function Bars({
     group === "month" ? monthWords(k) : group === "week" ? `Week of ${dayWords(k)}` : dayWords(k);
   return (
     <div className="space-y-2">
-      <div className="flex gap-3 text-[11px] text-muted-foreground">
+      <div className="flex gap-3 text-xs text-muted-foreground">
         <span className="flex items-center gap-1">
           <span className="size-2 rounded-full bg-primary" /> Sales
         </span>

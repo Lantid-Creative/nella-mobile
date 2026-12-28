@@ -5,12 +5,20 @@
 //   POST /signup/complete { signupToken, nin, dob, bvn, address, pin, referral? }
 //                                                          → same shape as /auth/login
 //
-// The full name is not asked: the bank reads it from the BVN/NIN. Nothing
-// here is stored on the device — the NIN, BVN and PIN live only in the
-// sign-up screen's memory until /signup/complete answers, and the server is
-// the judge of every rule (these checks only save a round trip).
+// The full name is not asked: the bank reads it from the BVN/NIN. The NIN,
+// BVN, date of birth, address and PIN live only in the sign-up screen's
+// memory until /signup/complete answers, and the server is the judge of every
+// rule (these checks only save a round trip).
+//
+// What IS kept for up to 30 minutes (28 Dec 2026), so leaving for WhatsApp to
+// read the code — or the phone closing the app meanwhile — does not start the
+// customer over: the phone number, the step, and the sign-up token the code
+// earned. On a phone they sit in the protected store (secure-store.ts); in
+// the browser build in sessionStorage. See saveSignupProgress.
 import { ApiError, apiPublic, type PublicUser } from "./api";
 import { normalizePhone } from "./mobile-ux";
+import { isNativeShell } from "./native";
+import { secureGet, secureRemove, secureSet } from "./secure-store";
 
 const BASE = "/api/mobile/v1/signup";
 
@@ -36,11 +44,14 @@ export interface SignupSession {
 export class SignupError extends Error {
   readonly code: string;
   readonly step: SignupStep | null;
-  constructor(code: string, message: string, step: SignupStep | null = null) {
+  /** The server can send this number its code by SMS instead (said with `unreachable`). */
+  readonly smsAvailable: boolean;
+  constructor(code: string, message: string, step: SignupStep | null = null, smsAvailable = false) {
     super(message);
     this.name = "SignupError";
     this.code = code;
     this.step = step;
+    this.smsAvailable = smsAvailable;
   }
 }
 
@@ -184,13 +195,17 @@ const CODES: Record<string, { message: string; step: SignupStep | null }> = {
   },
   nin_invalid: {
     message:
-      "The bank couldn't find that NIN. Check the 11 digits on your NIN slip or the NIMC app.",
+      "The bank couldn't find that NIN. Check the 11 digits: dial *346# to see your NIN, or look at your NIN slip or the NIMC app.",
     step: "nin",
   },
   invalid_nin: {
     message:
-      "The bank couldn't find that NIN. Check the 11 digits on your NIN slip or the NIMC app.",
+      "The bank couldn't find that NIN. Check the 11 digits: dial *346# to see your NIN, or look at your NIN slip or the NIMC app.",
     step: "nin",
+  },
+  sms_unavailable: {
+    message: "I couldn't send the code by SMS just now. Use the code on WhatsApp.",
+    step: "otp",
   },
   bvn_invalid: {
     message:
@@ -217,7 +232,8 @@ const CODES: Record<string, { message: string; step: SignupStep | null }> = {
     step: "nin",
   },
   dob_mismatch: {
-    message: "That date of birth doesn't match your BVN. Use the date on your BVN record.",
+    message:
+      "That date of birth doesn't match your NIN record. Check the day, month and year, and use the date on your NIN.",
     step: "dob",
   },
   under_age: {
@@ -300,17 +316,41 @@ export function toSignupError(err: unknown): SignupError {
   return new SignupError("unknown", "Couldn’t reach Nella. Check your connection and try again.");
 }
 
-type Outcome<T> = (T & { ok?: true }) | { ok: false; code?: string; message?: string };
+type Outcome<T> =
+  | (T & { ok?: true })
+  | { ok: false; code?: string; message?: string; field?: string; sms?: boolean };
+
+/** The answers the bank can refuse on its own (server `field`, 28 Dec 2026), in the app's words. */
+const FIELD_PROBLEM: Partial<Record<string, { message: string; step: SignupStep }>> = {
+  nin: { message: CODES["nin_invalid"]!.message, step: "nin" },
+  dob: { message: CODES["dob_mismatch"]!.message, step: "dob" },
+};
+const FIELD_STEPS: readonly SignupStep[] = ["nin", "dob", "bvn", "address", "pin", "referral"];
 
 /** A business refusal (HTTP 200, ok:false) becomes a SignupError too. */
 function settle<T>(res: Outcome<T>): T {
   if (res && typeof res === "object" && (res as { ok?: unknown }).ok === false) {
-    const { code = "refused", message } = res as { code?: string; message?: string };
+    const {
+      code = "refused",
+      message,
+      field,
+      sms,
+    } = res as {
+      code?: string;
+      message?: string;
+      field?: string;
+      sms?: boolean;
+    };
     const known = CODES[code];
+    // The bank refused one answer (`not_opened` + field): straight back to
+    // that step, in the app's own words; everything else typed is kept.
+    const byField = !known && field ? FIELD_PROBLEM[field] : undefined;
+    const fieldStep = FIELD_STEPS.find((s) => s === field) ?? null;
     throw new SignupError(
       code,
-      known?.message ?? message ?? "Please check your details and try again.",
-      known?.step ?? null,
+      known?.message ?? byField?.message ?? message ?? "Please check your details and try again.",
+      known?.step ?? byField?.step ?? fieldStep,
+      sms === true,
     );
   }
   return res as T;
@@ -331,22 +371,214 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 
 // -------------------------------------------------------------------- api --
 
-/** Send the 6-digit code to the phone on WhatsApp. Returns the normalized number. */
-export async function startSignup(rawPhone: string): Promise<{ phone: string }> {
+export interface SignupStart {
+  /** The normalized number (0XXXXXXXXXX). */
+  phone: string;
+  /** How this code went. */
+  channel: "whatsapp" | "sms";
+  /** The server can send the code by SMS too ("Send by SMS instead"). An older server: false. */
+  smsAvailable: boolean;
+}
+
+/**
+ * Send the 6-digit code to the phone — on WhatsApp, or with `channel: "sms"`
+ * as a text message (same code rules, same 3-an-hour limit; the server only
+ * allows it after a WhatsApp code was asked for the number).
+ */
+export async function startSignup(rawPhone: string, channel?: "sms"): Promise<SignupStart> {
   const phone = normalizePhone(rawPhone);
   if (!phone) throw new SignupError("invalid_phone", CODES["invalid_phone"]!.message, "phone");
-  await post<unknown>("/start", { phone });
-  return { phone };
+  const res = await post<{ sms?: unknown; channel?: unknown } | null>(
+    "/start",
+    channel ? { phone, channel } : { phone },
+  );
+  return {
+    phone,
+    channel: res?.channel === "sms" ? "sms" : "whatsapp",
+    smsAvailable: res?.sms === true,
+  };
 }
 
 /** Check the code; the token it returns carries the sign-up to completion. */
-export async function verifySignup(phone: string, code: string): Promise<{ signupToken: string }> {
+export async function verifySignup(
+  phone: string,
+  code: string,
+): Promise<{ signupToken: string; expiresIn: number }> {
   if (!new RegExp(`^\\d{${OTP_LENGTH}}$`).test(code))
     throw new SignupError("invalid_code", `Enter the ${OTP_LENGTH}-digit code.`, "otp");
-  const res = await post<{ signupToken?: unknown }>("/verify", { phone, code });
+  const res = await post<{ signupToken?: unknown; expiresIn?: unknown }>("/verify", {
+    phone,
+    code,
+  });
   if (typeof res.signupToken !== "string" || !res.signupToken)
     throw new SignupError("bad_response", "Something went wrong on our side. Please try again.");
-  return { signupToken: res.signupToken };
+  const expiresIn = Number(res.expiresIn);
+  return {
+    signupToken: res.signupToken,
+    expiresIn: Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : SIGNUP_TOKEN_SEC,
+  };
+}
+
+// --------------------------------------------------------------- progress --
+// Leaving the app to read the code on WhatsApp must not start the customer
+// over (28 Dec 2026). Kept for 30 minutes at most: the phone number, the step
+// and the sign-up token. NEVER the NIN, BVN, date of birth, address or PIN —
+// the type below has no place for them, and loadSignupProgress rebuilds the
+// object field by field, so nothing else can ride along.
+
+const PROGRESS_KEY = "nella.signup.progress.v1";
+/** How long a sign-up in progress can be picked up again. */
+export const SIGNUP_RESUME_MS = 30 * 60_000;
+/** The server's sign-up token lifetime when it does not say (signup.ts SIGNUP_TOKEN_TTL_MS). */
+const SIGNUP_TOKEN_SEC = 20 * 60;
+/** The code itself lasts 10 minutes on the server. */
+const CODE_LIFE_MS = 10 * 60_000;
+
+export interface SignupProgress {
+  /** National format, 0XXXXXXXXXX. */
+  phone: string;
+  /** Where they were. Only "otp" (waiting for the code) and later steps are worth keeping. */
+  step: SignupStep;
+  /** The sign-up token, once the code was confirmed; "" before. */
+  token: string;
+  /** When the token stops working (ms since epoch); 0 without a token. */
+  tokenExpiresAt: number;
+  smsAvailable: boolean;
+  savedAt: number;
+}
+
+/** What a relaunch can pick up: the step to show, with the number filled in. */
+export interface SignupResume {
+  phone: string;
+  /** "nin": the number is still confirmed. "otp": the code is still on its way. "phone": start, number kept. */
+  step: "phone" | "otp" | "nin";
+  token: string;
+  /** When the token stops working (ms since epoch); 0 without one. */
+  tokenExpiresAt: number;
+  smsAvailable: boolean;
+  /** True when answers typed after the code were lost (they are never kept). */
+  lostAnswers: boolean;
+}
+
+const STEPS: readonly SignupStep[] = [
+  "phone",
+  "otp",
+  "nin",
+  "dob",
+  "bvn",
+  "address",
+  "pin",
+  "pinConfirm",
+  "referral",
+];
+
+const progressStore = {
+  async get(): Promise<string | null> {
+    if (isNativeShell()) return secureGet(PROGRESS_KEY);
+    try {
+      return sessionStorage.getItem(PROGRESS_KEY);
+    } catch {
+      return null;
+    }
+  },
+  async set(value: string): Promise<void> {
+    if (isNativeShell()) return secureSet(PROGRESS_KEY, value);
+    sessionStorage.setItem(PROGRESS_KEY, value);
+  },
+  async remove(): Promise<void> {
+    if (isNativeShell()) return secureRemove(PROGRESS_KEY);
+    try {
+      sessionStorage.removeItem(PROGRESS_KEY);
+    } catch {
+      /* nothing kept */
+    }
+  },
+};
+
+/** Keep where the sign-up is. Best effort: a phone that cannot store it just starts over. */
+export async function saveSignupProgress(
+  progress: Omit<SignupProgress, "savedAt">,
+  now = Date.now(),
+): Promise<void> {
+  // Built field by field: only these six values are ever written.
+  const kept: SignupProgress = {
+    phone: progress.phone,
+    step: progress.step,
+    token: progress.token,
+    tokenExpiresAt: progress.tokenExpiresAt,
+    smsAvailable: progress.smsAvailable,
+    savedAt: now,
+  };
+  try {
+    await progressStore.set(JSON.stringify(kept));
+  } catch {
+    /* not kept */
+  }
+}
+
+export async function clearSignupProgress(): Promise<void> {
+  try {
+    await progressStore.remove();
+  } catch {
+    /* nothing more to do */
+  }
+}
+
+/** Read (and validate) a sign-up in progress; anything stale or odd is removed. */
+export async function loadSignupProgress(now = Date.now()): Promise<SignupResume | null> {
+  let raw: string | null = null;
+  try {
+    raw = await progressStore.get();
+  } catch {
+    raw = null;
+  }
+  if (!raw) return null;
+  let v: Partial<Record<keyof SignupProgress, unknown>>;
+  try {
+    v = JSON.parse(raw) as Partial<Record<keyof SignupProgress, unknown>>;
+  } catch {
+    void clearSignupProgress();
+    return null;
+  }
+  const phone = typeof v.phone === "string" && /^0[789][01]\d{8}$/.test(v.phone) ? v.phone : "";
+  const step = STEPS.find((s) => s === v.step);
+  const savedAt = typeof v.savedAt === "number" ? v.savedAt : 0;
+  const token = typeof v.token === "string" && /^[\w-]{20,100}$/.test(v.token) ? v.token : "";
+  const tokenExpiresAt = typeof v.tokenExpiresAt === "number" ? v.tokenExpiresAt : 0;
+  if (!phone || !step || savedAt > now || now - savedAt > SIGNUP_RESUME_MS) {
+    void clearSignupProgress();
+    return null;
+  }
+  const smsAvailable = v.smsAvailable === true;
+  // The number is still confirmed: carry on from the NIN (a minute of slack,
+  // so a token about to run out does not fail on the last step).
+  if (token && tokenExpiresAt - now > 60_000)
+    return {
+      phone,
+      step: "nin",
+      token,
+      tokenExpiresAt,
+      smsAvailable,
+      lostAnswers: step !== "nin" && step !== "otp" && step !== "phone",
+    };
+  // Still waiting for the code, and it can still be right.
+  if (!token && step === "otp" && now - savedAt < CODE_LIFE_MS)
+    return {
+      phone,
+      step: "otp",
+      token: "",
+      tokenExpiresAt: 0,
+      smsAvailable,
+      lostAnswers: false,
+    };
+  return {
+    phone,
+    step: "phone",
+    token: "",
+    tokenExpiresAt: 0,
+    smsAvailable: false,
+    lostAnswers: Boolean(token),
+  };
 }
 
 export interface SignupDetails {

@@ -56,6 +56,8 @@ export interface Transaction {
   currency: string;
   description: string;
   createdAt: string;
+  /** "pending" | "failed" | "reversed" … only when the server says (it may not). */
+  status?: string;
 }
 
 export interface Beneficiary {
@@ -302,6 +304,7 @@ function saveSession(next: StoredSession): void {
 
 function clearSession(): void {
   session = null;
+  clearBillCache();
   void persist(SESSION_KEY, null);
 }
 
@@ -345,7 +348,41 @@ const isUpload = (body: unknown) =>
   (typeof FormData !== "undefined" && body instanceof FormData) ||
   (typeof Blob !== "undefined" && body instanceof Blob);
 
+/** How long a failed read waits before its one automatic second try. */
+export const GET_RETRY_DELAY_MS = 350;
+
+/** A read that never reached Nella, or met a gateway hiccup: worth one more try. */
+function worthRetrying(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  if (error.status === 502 || error.status === 503 || error.status === 504) return true;
+  // A dropped connection, not a time-out (that already waited long enough)
+  // and not a phone that knows it is offline.
+  return (
+    error.status === 0 &&
+    error.code === "offline" &&
+    !(typeof navigator !== "undefined" && navigator.onLine === false)
+  );
+}
+
+/**
+ * One request, with ONE automatic retry for reads only (GET, no body) after
+ * a short pause. Anything that changes something — every POST, PUT, PATCH and
+ * DELETE, so every quote, payment and PIN — is sent exactly once: a lost
+ * payment answer is settled by payment-reconcile, never by sending it again.
+ */
 async function call<T>(path: string, init: CallInit = {}): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  try {
+    return await callOnce<T>(path, init);
+  } catch (error) {
+    if (method !== "GET" || init.body || init.signal?.aborted || !worthRetrying(error)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, GET_RETRY_DELAY_MS));
+    if (init.signal?.aborted) throw error;
+    return callOnce<T>(path, init);
+  }
+}
+
+async function callOnce<T>(path: string, init: CallInit = {}): Promise<T> {
   const { timeoutMs: asked, ...request } = init;
   const timeoutMs = asked ?? (isUpload(request.body) ? UPLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
   const controller = new AbortController();
@@ -661,6 +698,8 @@ export async function balance(): Promise<{
 export async function history(
   page = 1,
   pageSize = 50,
+  /** A search in the customer's own words ("Tunde last week", "DSTV"). */
+  q = "",
 ): Promise<{
   transactions: Transaction[];
   total: number;
@@ -669,7 +708,9 @@ export async function history(
   totalPages: number;
 }> {
   const res = record(
-    await authed<unknown>(`/api/mobile/v1/history?page=${page}&pageSize=${pageSize}`),
+    await authed<unknown>(
+      `/api/mobile/v1/history?page=${page}&pageSize=${pageSize}${q.trim() ? `&q=${encodeURIComponent(q.trim().slice(0, 200))}` : ""}`,
+    ),
   );
   const transactions = (Array.isArray(res["transactions"]) ? res["transactions"] : []).flatMap(
     (raw): Transaction[] => {
@@ -686,6 +727,7 @@ export async function history(
           currency: text(t["currency"]) || "NGN",
           description: text(t["description"]) || (t["type"] === "credit" ? "Credit" : "Debit"),
           createdAt: text(t["createdAt"]),
+          ...(text(t["status"]).trim() ? { status: text(t["status"]).trim().toLowerCase() } : {}),
         },
       ];
     },
@@ -790,7 +832,55 @@ export async function executeTransfer(pin: string, reference: string): Promise<E
 
 export type BillCategory = "airtime" | "data" | "electricity" | "cable";
 
-export async function billBillers(category: BillCategory): Promise<MobileBiller[]> {
+/**
+ * Billers and their plans change rarely, and one purchase used to ask for
+ * them three times (choices, review, quote). Kept for the session for a few
+ * minutes; two callers at once share one request; a failure is never kept.
+ * Prices are still the server's: every purchase is quoted again before a PIN.
+ */
+export const BILL_CACHE_MS = 10 * 60_000;
+type Kept<T> = { at: number; value: Promise<T> };
+const billerCache = new Map<string, Kept<MobileBiller[]>>();
+const itemCache = new Map<string, Kept<BillItemsResult>>();
+
+function kept<T>(cache: Map<string, Kept<T>>, key: string, load: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < BILL_CACHE_MS) return hit.value;
+  const value = load();
+  const entry = { at: Date.now(), value };
+  cache.set(key, entry);
+  value.catch(() => {
+    if (cache.get(key) === entry) cache.delete(key);
+  });
+  return value;
+}
+
+/** Forget the kept billers and plans (sign-out, tests). */
+export function clearBillCache(): void {
+  billerCache.clear();
+  itemCache.clear();
+}
+
+/** Warm the biller list (and nothing else) so the first question is instant. */
+export function prefetchBillers(category: BillCategory): void {
+  void billBillers(category).catch(() => undefined);
+}
+
+export function billBillers(category: BillCategory): Promise<MobileBiller[]> {
+  return kept(billerCache, category, () => loadBillers(category));
+}
+
+export interface BillItemsResult {
+  biller: MobileBiller;
+  items: MobileBillItem[];
+  openAmount: boolean;
+}
+
+export function billItems(billerId: string): Promise<BillItemsResult> {
+  return kept(itemCache, billerId, () => loadBillItems(billerId));
+}
+
+async function loadBillers(category: BillCategory): Promise<MobileBiller[]> {
   const res = record(await authed<unknown>(`/api/mobile/v1/bills/billers?category=${category}`));
   return (Array.isArray(res["billers"]) ? res["billers"] : []).flatMap((raw): MobileBiller[] => {
     const b = record(raw);
@@ -808,11 +898,7 @@ export async function billBillers(category: BillCategory): Promise<MobileBiller[
   });
 }
 
-export async function billItems(billerId: string): Promise<{
-  biller: MobileBiller;
-  items: MobileBillItem[];
-  openAmount: boolean;
-}> {
+async function loadBillItems(billerId: string): Promise<BillItemsResult> {
   const res = record(
     await authed<unknown>(`/api/mobile/v1/bills/items?billerId=${encodeURIComponent(billerId)}`),
   );
@@ -929,6 +1015,7 @@ export function __resetForTests(): void {
   signedOutReason = null;
   writes = Promise.resolve();
   bankList = null;
+  clearBillCache();
 }
 
 // ---------------------------------------------------------------------------

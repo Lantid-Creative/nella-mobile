@@ -1,10 +1,12 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowLeft,
   Bell,
   ChevronDown,
+  ChevronRight,
   KeyRound,
   Languages,
+  LockKeyhole,
   Mail,
   MonitorSmartphone,
   ShieldAlert,
@@ -12,6 +14,18 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { DigitBoxes } from "@/components/auth-fields";
+import { ForgotPinFlow } from "@/components/forgot-pin-flow";
+import { RowsSkeleton, TryAgain } from "@/components/load-state";
+import {
+  loadLockSetting,
+  lockEnabled,
+  lockSupport,
+  setLockEnabled,
+  verifyDeviceOwner,
+  type LockSupport,
+} from "@/lib/app-lock";
+import { setDeviceLang } from "@/lib/auth-phrases";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -38,7 +52,6 @@ import { setLanguage, storedLang, type Lang } from "@/lib/converse";
 import { LANGUAGES } from "@/lib/phrases";
 import { BiometricEnroll } from "./biometric-enroll";
 import {
-  DEFAULT_PREFS,
   changePin,
   notificationPrefs,
   resetPin,
@@ -65,9 +78,6 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
 
 const failure = (error: unknown, fallback: string) =>
   error instanceof ApiError ? error.message : fallback;
-
-const FIELD =
-  "h-12 w-full rounded-xl border border-input bg-card px-4 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** Settings behind the profile sheet: security, alerts, language and email. */
 export function SettingsSheet({
@@ -213,28 +223,103 @@ function Expandable({
   );
 }
 
+/** A 4-digit PIN in the same boxes the log-in and payment screens use. */
 function PinInput({
   label,
   value,
   onChange,
+  autoFocus = false,
+  inputRef,
+  invalid = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  autoFocus?: boolean;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
+  invalid?: boolean;
 }) {
   return (
-    <label className="block text-xs font-semibold text-muted-foreground">
-      {label}
-      <input
-        type="password"
-        inputMode="numeric"
-        autoComplete="off"
-        maxLength={4}
+    <div>
+      <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{label}</p>
+      <DigitBoxes
+        label={label}
+        length={4}
+        secret
+        autoFocus={autoFocus}
+        invalid={invalid}
         value={value}
-        onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 4))}
-        className={`${FIELD} mt-1 text-center tracking-[0.5em] tabular-nums`}
+        onChange={onChange}
+        {...(inputRef ? { inputRef } : {})}
       />
-    </label>
+    </div>
+  );
+}
+
+/**
+ * App lock (src/lib/app-lock.ts): ask for the phone's own unlock when Nella
+ * opens and after five minutes away. Phone apps only — the browser build has
+ * no device unlock, so the row is not drawn there.
+ */
+export function AppLockRow({ phone }: { phone: string }) {
+  const [support, setSupport] = useState<LockSupport | null>(null);
+  const [enabled, setEnabled] = useState(() => lockEnabled(phone));
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    let live = true;
+    void lockSupport().then((s) => {
+      if (live) setSupport(s);
+    });
+    // The setting is read from the protected store; show what it really is.
+    void loadLockSetting().then(() => {
+      if (live) setEnabled(lockEnabled(phone));
+    });
+    return () => {
+      live = false;
+    };
+  }, [phone]);
+  if (!isNativeShell()) return null;
+  const toggle = async (next: boolean) => {
+    setBusy(true);
+    setMessage("");
+    try {
+      // Turning it on: prove the device unlock works before relying on it.
+      if (next && !(await verifyDeviceOwner("Turn on app lock for Nella."))) {
+        setMessage("App lock was not turned on.");
+        return;
+      }
+      if (!(await setLockEnabled(phone, next))) {
+        setMessage("Nella couldn’t save this setting on this phone.");
+        return;
+      }
+      setEnabled(next);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Group title="App lock" icon={<LockKeyhole className="h-3.5 w-3.5" />}>
+      <ToggleRow
+        icon={<LockKeyhole className="h-5 w-5" />}
+        label="Lock Nella when I’m away"
+        description={
+          support === null
+            ? "Checking this phone…"
+            : support.available
+              ? "Ask for your phone’s biometrics or screen lock when Nella opens and after 5 minutes away. Payments still need your Nella PIN."
+              : support.reason
+        }
+        checked={enabled}
+        disabled={busy || (!enabled && !support?.available)}
+        onChange={(next) => void toggle(next)}
+      />
+      {message && (
+        <p role="status" className="px-2 pb-2 text-xs leading-relaxed text-muted-foreground">
+          {message}
+        </p>
+      )}
+    </Group>
   );
 }
 
@@ -252,19 +337,16 @@ function SecuritySettings({
   const [enabled, setEnabled] = useState(() => biometricEnabled(user.phone));
   const [enrolling, setEnrolling] = useState(false);
   const [bioBusy, setBioBusy] = useState(false);
-  const [devices, setDevices] = useState<DeviceSession[] | null>(null);
-  const [devicesError, setDevicesError] = useState("");
+  const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
     void biometricSupport().then(setSupport);
-    void fetchSessions()
-      .then(setDevices)
-      .catch((e: unknown) => setDevicesError(failure(e, "Couldn’t load your devices.")));
   }, []);
 
   const label = support ? biometricLabel(support.kind) : "biometrics";
   return (
     <>
+      <AppLockRow phone={user.phone} />
       <Group title="Approvals" icon={<ShieldCheck className="h-3.5 w-3.5" />}>
         <ToggleRow
           icon={<BiometricIcon kind={support?.kind ?? "biometric"} className="h-5 w-5" />}
@@ -313,37 +395,36 @@ function SecuritySettings({
             />
           )}
         </Expandable>
-        <Expandable
-          title="Forgot PIN? Reset with NIN and BVN"
-          icon={<ShieldAlert className="h-4 w-4" />}
+        {/* The same reset flow as the log-in screen (forgot-pin-flow.tsx). */}
+        <Button
+          variant="plain"
+          size="none"
+          onClick={() => setResetting(true)}
+          className="flex min-h-12 w-full items-center justify-start gap-3 rounded-xl px-2 text-left text-sm font-semibold text-foreground hover:bg-accent"
         >
-          {(close) => (
-            <ResetPin
-              onReset={() => {
-                void revokeBiometric(user.phone).finally(() => setEnabled(false));
-                close();
-              }}
-            />
-          )}
-        </Expandable>
+          <span className="text-muted-foreground">
+            <ShieldAlert className="h-4 w-4" />
+          </span>
+          <span className="flex-1">
+            Forgot PIN? Reset with NIN and BVN
+            <span className="block text-xs font-normal text-muted-foreground">
+              Transfers pause for 24 hours after a reset.
+            </span>
+          </span>
+          <ChevronRight className="text-muted-foreground" />
+        </Button>
       </Group>
+      {resetting && (
+        <ResetPinSheet
+          onClose={() => setResetting(false)}
+          onReset={() => {
+            // The server revokes biometric keys on a reset: forget ours.
+            void revokeBiometric(user.phone).finally(() => setEnabled(false));
+          }}
+        />
+      )}
 
-      <Group title="Signed-in devices" icon={<MonitorSmartphone className="h-3.5 w-3.5" />}>
-        {devices === null && !devicesError && (
-          <p className="px-2 py-3 text-sm text-muted-foreground">Loading…</p>
-        )}
-        {devicesError && <p className="px-2 py-3 text-sm text-destructive">{devicesError}</p>}
-        {devices?.length === 0 && (
-          <p className="px-2 py-3 text-sm text-muted-foreground">No other devices.</p>
-        )}
-        {devices?.map((d) => (
-          <DeviceRow
-            key={d.id}
-            device={d}
-            onRevoked={() => setDevices((list) => list?.filter((x) => x.id !== d.id) ?? null)}
-          />
-        ))}
-      </Group>
+      <DevicesGroup />
 
       <Group title="Emergency" icon={<ShieldAlert className="h-3.5 w-3.5" />}>
         <Button
@@ -415,12 +496,56 @@ function DeviceRow({ device, onRevoked }: { device: DeviceSession; onRevoked: ()
   );
 }
 
+/** Signed-in devices, with "Try again" when the list cannot be loaded. */
+function DevicesGroup() {
+  const [devices, setDevices] = useState<DeviceSession[] | null>(null);
+  const [error, setError] = useState("");
+  const load = () => {
+    setError("");
+    void fetchSessions()
+      .then(setDevices)
+      .catch((e: unknown) => setError(failure(e, "Couldn’t load your devices.")));
+  };
+  useEffect(load, []);
+  return (
+    <Group title="Signed-in devices" icon={<MonitorSmartphone className="h-3.5 w-3.5" />}>
+      {devices === null && !error && (
+        <div className="px-2">
+          <RowsSkeleton label="Loading your devices" />
+        </div>
+      )}
+      {error && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-2">
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+          <Button variant="outline" className="h-11 rounded-full px-4" onClick={load}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {devices?.length === 0 && (
+        <p className="px-2 py-3 text-sm text-muted-foreground">No other devices.</p>
+      )}
+      {devices?.map((d) => (
+        <DeviceRow
+          key={d.id}
+          device={d}
+          onRevoked={() => setDevices((list) => list?.filter((x) => x.id !== d.id) ?? null)}
+        />
+      ))}
+    </Group>
+  );
+}
+
 function ChangePin({ onChanged }: { onChanged: () => void }) {
   const [oldPin, setOld] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const nextRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const weak = weakPin(next);
@@ -446,10 +571,37 @@ function ChangePin({ onChanged }: { onChanged: () => void }) {
       .finally(() => setBusy(false));
   };
   return (
-    <form onSubmit={submit} className="space-y-3">
-      <PinInput label="Current PIN" value={oldPin} onChange={setOld} />
-      <PinInput label="New PIN" value={next} onChange={setNext} />
-      <PinInput label="Confirm new PIN" value={confirm} onChange={setConfirm} />
+    <form onSubmit={submit} className="space-y-4">
+      {/* The same digit boxes as log-in and payments; each one hands on to the next. */}
+      <PinInput
+        label="Current PIN"
+        value={oldPin}
+        autoFocus
+        onChange={(v) => {
+          setOld(v);
+          setMessage(null);
+          if (v.length === 4) nextRef.current?.focus();
+        }}
+      />
+      <PinInput
+        label="New PIN"
+        value={next}
+        inputRef={nextRef}
+        onChange={(v) => {
+          setNext(v);
+          setMessage(null);
+          if (v.length === 4) confirmRef.current?.focus();
+        }}
+      />
+      <PinInput
+        label="Confirm new PIN"
+        value={confirm}
+        inputRef={confirmRef}
+        onChange={(v) => {
+          setConfirm(v);
+          setMessage(null);
+        }}
+      />
       {message && (
         <p
           role={message.ok ? "status" : "alert"}
@@ -468,85 +620,39 @@ function ChangePin({ onChanged }: { onChanged: () => void }) {
   );
 }
 
-function ResetPin({ onReset }: { onReset: () => void }) {
-  const [nin, setNin] = useState("");
-  const [bvn, setBvn] = useState("");
-  const [next, setNext] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!/^\d{11}$/.test(nin)) return setMessage({ ok: false, text: "Your NIN is 11 digits." });
-    if (!/^\d{11}$/.test(bvn)) return setMessage({ ok: false, text: "Your BVN is 11 digits." });
-    const weak = weakPin(next);
-    if (weak) return setMessage({ ok: false, text: weak });
-    if (next !== confirm) return setMessage({ ok: false, text: "The new PINs don’t match." });
-    setBusy(true);
-    setMessage(null);
-    void resetPin(nin, bvn, next)
-      .then((r) => {
-        setMessage({
-          ok: r.ok,
-          text: r.ok
-            ? r.message || "Your PIN is reset. For your safety, transfers pause for 24 hours."
-            : r.message,
-        });
-        if (r.ok) {
-          setNin("");
-          setBvn("");
-          setNext("");
-          setConfirm("");
-          window.setTimeout(onReset, 2500);
-        }
-      })
-      .catch((e: unknown) =>
-        setMessage({ ok: false, text: failure(e, "Couldn’t reset your PIN.") }),
-      )
-      .finally(() => setBusy(false));
-  };
-  const digits = (set: (v: string) => void) => (e: ChangeEvent<HTMLInputElement>) =>
-    set(e.target.value.replace(/\D/g, "").slice(0, 11));
+/**
+ * Forgot PIN while signed in: the SAME flow as the log-in screen
+ * (forgot-pin-flow.tsx), full screen, starting at the NIN because the session
+ * already proves the phone. The first screen says what a reset needs and costs.
+ */
+function ResetPinSheet({ onClose, onReset }: { onClose: () => void; onReset: () => void }) {
   return (
-    <form onSubmit={submit} className="space-y-3">
-      <p className="text-xs text-muted-foreground">
-        We check your NIN and BVN against your account. After a reset, transfers pause for 24 hours
-        to keep your money safe. Nothing you type here is kept on this phone.
-      </p>
-      <label className="block text-xs font-semibold text-muted-foreground">
-        NIN
-        <input
-          inputMode="numeric"
-          autoComplete="off"
-          value={nin}
-          onChange={digits(setNin)}
-          className={`${FIELD} mt-1 tabular-nums`}
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        showCloseButton={false}
+        className="auth-surface left-0 top-0 flex h-[var(--app-height,100dvh)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-y-auto border-0 p-0 sm:rounded-none"
+      >
+        <DialogTitle className="sr-only">Reset your PIN</DialogTitle>
+        <DialogDescription className="sr-only">
+          Reset your PIN with your NIN and BVN. Transfers pause for 24 hours after a reset.
+        </DialogDescription>
+        <ForgotPinFlow
+          signedIn={{
+            reset: async (nin, bvn, newPin) => {
+              try {
+                const r = await resetPin(nin, bvn, newPin);
+                if (r.ok) onReset();
+                return r;
+              } catch (e) {
+                return { ok: false, message: failure(e, "Couldn’t reset your PIN.") };
+              }
+            },
+          }}
+          onCancel={onClose}
+          onDone={onClose}
         />
-      </label>
-      <label className="block text-xs font-semibold text-muted-foreground">
-        BVN
-        <input
-          inputMode="numeric"
-          autoComplete="off"
-          value={bvn}
-          onChange={digits(setBvn)}
-          className={`${FIELD} mt-1 tabular-nums`}
-        />
-      </label>
-      <PinInput label="New PIN" value={next} onChange={setNext} />
-      <PinInput label="Confirm new PIN" value={confirm} onChange={setConfirm} />
-      {message && (
-        <p
-          role={message.ok ? "status" : "alert"}
-          className={`text-sm ${message.ok ? "text-primary" : "text-destructive"}`}
-        >
-          {message.text}
-        </p>
-      )}
-      <Button type="submit" className="h-12 w-full" disabled={busy}>
-        {busy ? "Checking…" : "Reset PIN"}
-      </Button>
-    </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -575,14 +681,16 @@ function NotificationSettings({ onEmail }: { onEmail: () => void }) {
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  useEffect(() => {
+  // A failed load shows "Try again", never the default switches: saving one
+  // of those would overwrite the customer's real choices.
+  const [loadError, setLoadError] = useState("");
+  const load = () => {
+    setLoadError("");
     void notificationPrefs()
       .then(setPrefs)
-      .catch((e: unknown) => {
-        setError(failure(e, "Couldn’t load your alert settings."));
-        setPrefs(DEFAULT_PREFS);
-      });
-  }, []);
+      .catch((e: unknown) => setLoadError(failure(e, "Couldn’t load your alert settings.")));
+  };
+  useEffect(load, []);
   const update = (key: keyof NotificationPrefs, value: boolean) => {
     if (!prefs) return;
     const before = prefs;
@@ -603,7 +711,16 @@ function NotificationSettings({ onEmail }: { onEmail: () => void }) {
       })
       .finally(() => setSaving(false));
   };
-  if (!prefs) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (!prefs && loadError)
+    return (
+      <div className="py-4 text-center">
+        <p role="alert" className="text-sm text-destructive">
+          {loadError}
+        </p>
+        <TryAgain onRetry={load} className="mt-3" />
+      </div>
+    );
+  if (!prefs) return <RowsSkeleton label="Loading your alert settings" />;
   return (
     <>
       <PhoneNotifications />
@@ -687,7 +804,11 @@ function LanguageSettings({
     setBusy(true);
     setError("");
     void setLanguage(phone, next)
-      .then(() => onLanguage(next))
+      .then(() => {
+        // The log-in screen on this phone follows the same choice.
+        setDeviceLang(next, false);
+        onLanguage(next);
+      })
       .catch((e: unknown) => {
         setLang(before);
         setError(failure(e, "Couldn’t change the language. Try again."));
@@ -752,16 +873,10 @@ function EmailSettings() {
  * freeze — those belong to a personal account. A forgotten PIN is reset with
  * the WhatsApp code from the sign-in screen.
  */
-export function BusinessSecuritySettings() {
-  const [devices, setDevices] = useState<DeviceSession[] | null>(null);
-  const [devicesError, setDevicesError] = useState("");
-  useEffect(() => {
-    void fetchSessions()
-      .then(setDevices)
-      .catch((e: unknown) => setDevicesError(failure(e, "Couldn’t load your devices.")));
-  }, []);
+export function BusinessSecuritySettings({ phone }: { phone?: string } = {}) {
   return (
     <>
+      {phone ? <AppLockRow phone={phone} /> : null}
       <Group title="PIN" icon={<KeyRound className="h-3.5 w-3.5" />}>
         <Expandable title="Change PIN" icon={<KeyRound className="h-4 w-4" />}>
           {(close) => <ChangePin onChanged={close} />}
@@ -770,22 +885,7 @@ export function BusinessSecuritySettings() {
           Forgot it? Log out, then tap “Forgot PIN?” — we send a code to your WhatsApp.
         </p>
       </Group>
-      <Group title="Signed-in devices" icon={<MonitorSmartphone className="h-3.5 w-3.5" />}>
-        {devices === null && !devicesError && (
-          <p className="px-2 py-3 text-sm text-muted-foreground">Loading…</p>
-        )}
-        {devicesError && <p className="px-2 py-3 text-sm text-destructive">{devicesError}</p>}
-        {devices?.length === 0 && (
-          <p className="px-2 py-3 text-sm text-muted-foreground">No other devices.</p>
-        )}
-        {devices?.map((d) => (
-          <DeviceRow
-            key={d.id}
-            device={d}
-            onRevoked={() => setDevices((list) => list?.filter((x) => x.id !== d.id) ?? null)}
-          />
-        ))}
-      </Group>
+      <DevicesGroup />
     </>
   );
 }

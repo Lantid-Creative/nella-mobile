@@ -86,6 +86,47 @@ export function clearLockSetting(): void {
 export function __resetLockSettingForTests(): void {
   setting = undefined;
   loading = null;
+  offeredThisLaunch = false;
+}
+
+// ---------------------------------------------------------------------------
+// The one-time offer (28 Dec 2026). App lock used to be found only by people
+// who went looking for it. After the first sign-in on a phone that can do a
+// device unlock, Nella offers it ONCE (components/app-lock.tsx AppLockOffer);
+// "Not now" is final — it is never offered again on this phone, and stays in
+// Settings → Security. The marker is not a secret and authorises nothing, so
+// it lives in localStorage; it survives sign-out on purpose.
+
+const OFFER_KEY = "nella.applock.offered.v1";
+let offeredThisLaunch = false;
+
+/** Fired on this window right after a customer signs in (log in, sign-up, PIN reset). */
+export const SIGNED_IN_EVENT = "nella-signed-in";
+
+/** Tell the app a customer has just signed in on this phone. */
+export function announceSignIn(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(SIGNED_IN_EVENT));
+}
+
+/** Has the app-lock offer already been shown on this phone? */
+export function lockOfferSeen(): boolean {
+  if (offeredThisLaunch) return true;
+  try {
+    return localStorage.getItem(OFFER_KEY) === "1";
+  } catch {
+    // No storage to remember it in: do not risk offering on every launch.
+    return true;
+  }
+}
+
+/** Remember the offer was shown — set when it appears, so it can never nag. */
+export function markLockOfferSeen(): void {
+  offeredThisLaunch = true;
+  try {
+    localStorage.setItem(OFFER_KEY, "1");
+  } catch {
+    /* remembered for this launch only */
+  }
 }
 
 /** Whether to ask again after the app was away since `awayAt`. */

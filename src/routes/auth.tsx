@@ -1,15 +1,20 @@
 import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-router";
-import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, Loader2, LockKeyhole, MessageCircle, Store } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowRight, Loader2, LockKeyhole, MessageCircle, RotateCw, Store } from "lucide-react";
 import {
   currentUser,
   hasPersonalAccount,
   initSession,
-  signIn,
   takeSignedOutReason,
   ApiError,
   type PublicUser,
 } from "@/lib/api";
+import { SIGNIN_CODE_LENGTH, finishSignInWithCode, signInWithPin } from "@/lib/signin-code";
+import { applyChosenLanguage, resendClock } from "@/lib/auth-phrases";
+import { LanguagePicker, useAuthLang } from "@/components/auth-language";
+import { openExternal } from "@/lib/open-external";
+import { announceSignIn } from "@/lib/app-lock";
+import { RESEND_AFTER_SEC } from "@/lib/signup";
 import { launchPath, rememberSide } from "@/lib/account-side";
 import { formatPhone, loginPinReady, normalizePhone, signInError } from "@/lib/mobile-ux";
 import { forgetAccount, rememberAccount, rememberedAccount } from "@/lib/remembered-account";
@@ -76,8 +81,40 @@ function AuthPage() {
   const [forgot, setForgot] = useState(false);
   // Where a signed-in customer goes: business-only to the business side, the
   // rest to the side they used last.
-  const enter = (user: PublicUser | null) => navigate({ to: launchPath(user), replace: true });
+  const enter = (user: PublicUser | null) => {
+    // The one-time app-lock offer listens for this (components/app-lock.tsx).
+    announceSignIn();
+    return navigate({ to: launchPath(user), replace: true });
+  };
   const slow = useBusyFeedback(busy, "signin");
+  // English, Pidgin, Hausa, Yoruba or Igbo, chosen before signing in.
+  const { lang, setLang, t } = useAuthLang(known?.phone);
+  // A new phone for this account: the server holds the sign-in until the
+  // 6-digit WhatsApp code is typed (src/lib/signin-code.ts). The PIN stays in
+  // memory only, for "Send the code again".
+  const [challenge, setChallenge] = useState<{ loginToken: string } | null>(null);
+  const heldPin = useRef("");
+  const [code, setCode] = useState("");
+  const [resendAt, setResendAt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!challenge) return;
+    const id = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [challenge]);
+  const resendIn = Math.max(0, Math.ceil((resendAt - now) / 1000));
+  const problem = (err: unknown) => {
+    if (lang === "en") return signInError(err);
+    if (!(err instanceof ApiError)) return t.common.offline;
+    return err.code === "invalid_credentials" ? t.login.wrongCredentials : signInError(err);
+  };
+  const signedIn = (normalized: string, user: PublicUser) => {
+    heldPin.current = "";
+    rememberAccount(normalized, user.fullName, !hasPersonalAccount(user));
+    // A language picked on this screen becomes the account's language.
+    void applyChosenLanguage(user.phone);
+    void enter(user);
+  };
 
   // The chat is where a PIN leads: fetch its code while they type, so the
   // fourth digit opens it without a wait.
@@ -112,18 +149,27 @@ function AuthPage() {
     setNeedsWhatsAppPin(false);
     const normalized = normalizePhone(phone);
     if (!normalized) {
-      setError("Enter the phone number on your Nella account, e.g. 803 123 4567.");
+      setError(t.common.phoneNeeded);
       return;
     }
     setBusy(true);
     markAction("signin_pin");
     try {
-      const res = await signIn(normalized, value);
-      rememberAccount(normalized, res.user.fullName, !hasPersonalAccount(res.user));
-      void enter(res.user);
+      const res = await signInWithPin(normalized, value);
+      if (res.step === "code") {
+        // Right PIN, new phone: the code step.
+        heldPin.current = value;
+        setPin("");
+        setCode("");
+        setResendAt(Date.now() + RESEND_AFTER_SEC * 1000);
+        setNow(Date.now());
+        setChallenge({ loginToken: res.loginToken });
+        return;
+      }
+      signedIn(normalized, res.user);
     } catch (err) {
       setPin("");
-      setError(signInError(err));
+      setError(problem(err));
       // On a small phone the message would sit below the fold.
       requestAnimationFrame(() =>
         document
@@ -136,21 +182,53 @@ function AuthPage() {
     }
   };
 
+  const checkCode = async (value: string) => {
+    if (busy || !challenge) return;
+    const normalized = normalizePhone(phone);
+    if (!normalized) return;
+    setBusy(true);
+    setError("");
+    markAction("signin_code");
+    try {
+      const res = await finishSignInWithCode(challenge.loginToken, value);
+      signedIn(normalized, res.user);
+    } catch (err) {
+      setCode("");
+      setError(problem(err));
+      // Out of time or tries: back to the PIN, which sends a new code.
+      if (err instanceof ApiError && err.code === "code_expired") leaveCodeStep();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const leaveCodeStep = () => {
+    heldPin.current = "";
+    setChallenge(null);
+    setCode("");
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (challenge) {
+      if (code.length === SIGNIN_CODE_LENGTH) await checkCode(code);
+      else setError(t.common.codeNeeded);
+      return;
+    }
     // 0803 123 4567, 8031234567 and +234 803 123 4567 are the same line.
     if (!normalizePhone(phone)) {
-      setError("Enter the phone number on your Nella account, e.g. 803 123 4567.");
+      setError(t.common.phoneNeeded);
       return;
     }
     if (!/^\d{4}$/.test(pin)) {
-      setError("Enter your 4-digit PIN.");
+      setError(t.login.pinNeeded);
       return;
     }
     await login(pin);
   };
 
   const notYou = () => {
+    leaveCodeStep();
     forgetAccount();
     setKnown(null);
     setPhone("");
@@ -174,6 +252,7 @@ function AuthPage() {
             const national = user.phone.replace(/^234/, "0");
             if (/^0\d{10}$/.test(national)) rememberAccount(national, user.fullName, true);
             rememberSide(user.phone, "business");
+            announceSignIn();
             void navigate({ to: "/business", replace: true });
           }}
           onUseSignIn={(number) => {
@@ -203,10 +282,14 @@ function AuthPage() {
         <ForgotPinFlow
           initialPhone={known ? known.phone : (normalizePhone(phone) ?? "")}
           onCancel={() => setMode("signin")}
+          lang={lang}
+          onLang={setLang}
           onDone={(user) => {
+            if (!user) return setMode("signin");
             const national = user.phone.replace(/^234/, "0");
             if (/^0\d{10}$/.test(national))
               rememberAccount(national, user.fullName, !hasPersonalAccount(user));
+            void applyChosenLanguage(user.phone);
             void enter(user);
           }}
           onUseSignIn={(number, text) => {
@@ -234,6 +317,8 @@ function AuthPage() {
     return (
       <main className="auth-surface flex min-h-dvh flex-col">
         <SignupFlow
+          lang={lang}
+          onLang={setLang}
           onCancel={() => setMode("signin")}
           onDone={() => void enter(currentUser())}
           onUseSignIn={(number) => {
@@ -257,21 +342,22 @@ function AuthPage() {
         />
         <header className="relative flex h-12 items-center justify-between">
           <img src={nellaLogoLight} alt="Nella" width={697} height={178} className="h-7 w-auto" />
-          <a
-            href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I need help logging in.")}`}
-            target="_blank"
-            rel="noreferrer"
-            className="flex h-11 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-white/90 backdrop-blur"
-          >
-            <MessageCircle className="h-4 w-4" /> Help
-          </a>
+          <div className="flex items-center gap-2">
+            <LanguagePicker lang={lang} onChange={setLang} label={t.common.language} />
+            <a
+              href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I need help logging in.")}`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex h-11 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-white/90 backdrop-blur"
+            >
+              <MessageCircle className="h-4 w-4" /> {t.login.help}
+            </a>
+          </div>
         </header>
         <div className="relative mt-4 flex items-end gap-3 [@media(max-height:620px)]:hidden">
           <NellaMascot className="h-28 w-28 shrink-0 drop-shadow-[0_14px_30px_rgb(0_0_0/35%)]" />
           <p className="step-enter mb-4 rounded-2xl rounded-bl-md bg-white/12 px-4 py-3 text-sm font-medium leading-relaxed text-white backdrop-blur">
-            {known
-              ? "Good to see you again 👋 Your chat is right where you left it."
-              : "Hi, I'm Nella 👋 Your bank, in a chat. Send money, pay bills and save — just tell me."}
+            {challenge ? t.login.newPhoneSay : known ? t.login.bubbleKnown : t.login.bubbleNew}
           </p>
         </div>
       </section>
@@ -279,12 +365,18 @@ function AuthPage() {
       <section className="relative -mt-9 flex flex-1 flex-col rounded-t-[32px] bg-background px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-7 shadow-[0_-12px_40px_-24px_rgb(0_0_0/45%)]">
         <div className="mx-auto flex w-full max-w-sm flex-1 flex-col">
           <h1 className="text-[26px] font-extrabold leading-tight tracking-tight">
-            {known ? `Welcome back${name ? `, ${name}` : ""}` : "Log in to Nella"}
+            {challenge
+              ? t.login.newPhoneTitle
+              : known
+                ? t.login.welcomeBack(name ?? null)
+                : t.login.title}
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-            {known
-              ? "Enter your 4-digit PIN to continue."
-              : "Use the phone number and PIN you use with Nella."}
+            {challenge
+              ? `${t.login.newPhoneSay} ${t.common.codeExpires}`
+              : known
+                ? t.login.subKnown
+                : t.login.subNew}
           </p>
 
           <form onSubmit={submit} className="mt-6 space-y-5" noValidate>
@@ -294,7 +386,7 @@ function AuthPage() {
                   {(name ?? "N").charAt(0)}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-bold">{name ?? "Your Nella account"}</p>
+                  <p className="truncate text-sm font-bold">{name ?? "Nella"}</p>
                   <p className="text-sm tabular-nums text-muted-foreground">
                     +234 {formatPhone(known.phone)}
                   </p>
@@ -306,12 +398,16 @@ function AuthPage() {
                   onClick={notYou}
                   disabled={busy}
                 >
-                  Not you?
+                  {t.login.notYou}
                 </Button>
               </div>
+            ) : challenge ? (
+              <p className="rounded-2xl border border-border bg-card p-3 text-sm font-semibold tabular-nums">
+                +234 {formatPhone(phone)}
+              </p>
             ) : (
               <div className="space-y-2">
-                <span className="block text-sm font-semibold">Phone number</span>
+                <span className="block text-sm font-semibold">{t.login.phone}</span>
                 <PhoneField
                   value={phone}
                   autoFocus={!phone}
@@ -323,88 +419,157 @@ function AuthPage() {
               </div>
             )}
 
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold">PIN</span>
-                <button
-                  type="button"
-                  className="-my-2 -mr-2 h-11 rounded-full px-3 text-xs font-semibold text-primary"
-                  onClick={() => setShowPin(!showPin)}
-                >
-                  {showPin ? "Hide" : "Show"}
-                </button>
-              </div>
-              <DigitBoxes
-                label="4-digit PIN"
-                length={4}
-                secret={!showPin}
-                autoFocus={Boolean(known)}
-                autoComplete="current-password"
-                disabled={busy}
-                invalid={Boolean(error) && !pin}
-                value={pin}
-                onChange={(value) => {
-                  setPin(value);
-                  setError("");
-                  if (!busy && loginPinReady(phone, value)) void login(value);
-                }}
-              />
-              {busy && (
-                <p
-                  role="status"
-                  className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground"
-                >
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                  {slow ? "Still working — your connection is slow." : "Checking your PIN…"}
-                </p>
-              )}
-              {notice && !error && (
-                <p
-                  role="status"
-                  className="step-enter rounded-2xl bg-primary/10 p-3 text-sm leading-relaxed text-foreground"
-                >
-                  {notice}
-                </p>
-              )}
-              {error && (
-                <p
-                  id="auth-error"
-                  role="alert"
-                  className="step-enter rounded-2xl bg-destructive/10 p-3 text-sm leading-relaxed text-destructive"
-                >
-                  {error}
-                </p>
-              )}
-              <div className="flex justify-center">
-                {known?.business ? (
-                  <button
-                    type="button"
-                    className="flex h-11 items-center rounded-full px-4 text-sm font-bold text-primary"
-                    onClick={() => {
-                      setError("");
-                      setForgot(true);
-                      setMode("business");
-                    }}
+            {challenge ? (
+              // New phone for this account: the 6-digit code from WhatsApp.
+              <div className="space-y-2.5">
+                <span className="block text-sm font-semibold">{t.common.codeAsk}</span>
+                <DigitBoxes
+                  key="signin-code"
+                  label={t.common.codeAsk}
+                  length={SIGNIN_CODE_LENGTH}
+                  autoComplete="one-time-code"
+                  disabled={busy}
+                  invalid={Boolean(error) && !code}
+                  value={code}
+                  onChange={(value) => {
+                    setCode(value);
+                    setError("");
+                    if (!busy && value.length === SIGNIN_CODE_LENGTH) void checkCode(value);
+                  }}
+                />
+                {busy && (
+                  <p
+                    role="status"
+                    className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground"
                   >
-                    Forgot PIN?
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="flex h-11 items-center rounded-full px-4 text-sm font-bold text-primary"
-                    onClick={() => {
-                      setError("");
-                      setNotice("");
-                      setMode("forgot");
-                    }}
-                  >
-                    Forgot PIN?
-                  </button>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                    {slow ? t.login.slow : t.login.signingIn}
+                  </p>
                 )}
+                {error && (
+                  <p
+                    id="auth-error"
+                    role="alert"
+                    className="step-enter rounded-2xl bg-destructive/10 p-3 text-sm leading-relaxed text-destructive"
+                  >
+                    {error}
+                  </p>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-12 w-full rounded-2xl text-[15px] font-bold"
+                  onClick={() => void openExternal(WHATSAPP)}
+                >
+                  <MessageCircle className="text-primary" /> {t.common.openWhatsApp}
+                </Button>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
+                  <button
+                    type="button"
+                    className="-ml-2 flex min-h-11 items-center rounded-full px-2 font-semibold text-muted-foreground"
+                    onClick={() => {
+                      setError("");
+                      leaveCodeStep();
+                    }}
+                    disabled={busy}
+                  >
+                    {t.common.back}
+                  </button>
+                  {resendIn > 0 ? (
+                    <span
+                      className="flex min-h-11 items-center tabular-nums text-muted-foreground"
+                      aria-live="polite"
+                    >
+                      {t.common.resendIn(resendClock(resendIn))}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="-mr-2 flex min-h-11 items-center gap-1.5 rounded-full px-2 font-bold text-primary"
+                      onClick={() => void login(heldPin.current)}
+                      disabled={busy}
+                    >
+                      <RotateCw className="h-4 w-4" /> {t.common.resend}
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold">PIN</span>
+                  <button
+                    type="button"
+                    className="-my-2 -mr-2 h-11 rounded-full px-3 text-xs font-semibold text-primary"
+                    onClick={() => setShowPin(!showPin)}
+                  >
+                    {showPin ? t.login.hide : t.login.show}
+                  </button>
+                </div>
+                <DigitBoxes
+                  key="signin-pin"
+                  label="4-digit PIN"
+                  length={4}
+                  secret={!showPin}
+                  autoFocus={Boolean(known)}
+                  autoComplete="current-password"
+                  disabled={busy}
+                  invalid={Boolean(error) && !pin}
+                  value={pin}
+                  onChange={(value) => {
+                    setPin(value);
+                    setError("");
+                    if (!busy && loginPinReady(phone, value)) void login(value);
+                  }}
+                />
+                {busy && (
+                  <p
+                    role="status"
+                    className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground"
+                  >
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                    {slow ? t.login.slow : t.login.checkingPin}
+                  </p>
+                )}
+                {notice && !error && (
+                  <p
+                    role="status"
+                    className="step-enter rounded-2xl bg-primary/10 p-3 text-sm leading-relaxed text-foreground"
+                  >
+                    {notice}
+                  </p>
+                )}
+                {error && (
+                  <p
+                    id="auth-error"
+                    role="alert"
+                    className="step-enter rounded-2xl bg-destructive/10 p-3 text-sm leading-relaxed text-destructive"
+                  >
+                    {error}
+                  </p>
+                )}
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    className="flex h-11 items-center rounded-full px-4 text-sm font-bold text-primary"
+                    onClick={() => {
+                      setError("");
+                      if (known?.business) {
+                        setForgot(true);
+                        setMode("business");
+                      } else {
+                        setNotice("");
+                        setMode("forgot");
+                      }
+                    }}
+                  >
+                    {t.login.forgot}
+                  </button>
+                </div>
+              </div>
+            )}
 
-            {needsWhatsAppPin && (
+            {needsWhatsAppPin && !challenge && (
               <Button variant="outline" className="h-12 w-full rounded-2xl" asChild>
                 <a
                   href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I need to set my PIN.")}`}
@@ -421,65 +586,71 @@ function AuthPage() {
               className="h-14 w-full rounded-2xl text-base font-bold shadow-glow"
             >
               {busy && <Loader2 className="animate-spin" aria-hidden />}
-              {busy ? "Logging in…" : "Log in"}
+              {busy ? t.login.loggingIn : challenge ? t.common.confirm : t.login.logIn}
               {!busy && <ArrowRight />}
             </Button>
           </form>
 
-          <div className="mt-7 flex items-center gap-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            <span className="h-px flex-1 bg-border" /> New to Nella?{" "}
-            <span className="h-px flex-1 bg-border" />
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            className="mt-4 h-13 w-full rounded-2xl text-base font-bold text-primary"
-            onClick={() => {
-              setError("");
-              setMode("signup");
-            }}
-          >
-            Open an account — 2 minutes
-          </Button>
-          <a
-            href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I'd like to open an account.")}`}
-            target="_blank"
-            rel="noreferrer"
-            className="mx-auto mt-1 inline-flex h-11 items-center rounded-full px-4 text-sm font-semibold text-muted-foreground"
-          >
-            or open one on WhatsApp
-          </a>
-          <Button
-            type="button"
-            variant="secondary"
-            className="mt-3 h-13 w-full rounded-2xl text-[15px] font-bold"
-            onClick={() => {
-              setError("");
-              setForgot(false);
-              setMode("business");
-            }}
-          >
-            <Store className="text-primary" />I have a business on Nella
-          </Button>
+          {!challenge && (
+            <>
+              <div className="mt-7 flex items-center gap-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <span className="h-px flex-1 bg-border" /> {t.login.newHere}{" "}
+                <span className="h-px flex-1 bg-border" />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="mt-4 h-13 w-full rounded-2xl text-base font-bold text-primary"
+                onClick={() => {
+                  setError("");
+                  setMode("signup");
+                }}
+              >
+                {t.login.openAccount}
+              </Button>
+              <p className="mt-1.5 text-center text-xs text-muted-foreground">{t.login.openHint}</p>
+              <a
+                href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I'd like to open an account.")}`}
+                target="_blank"
+                rel="noreferrer"
+                className="mx-auto inline-flex h-11 items-center rounded-full px-4 text-sm font-semibold text-muted-foreground"
+              >
+                {t.login.openOnWhatsApp}
+              </a>
+              <Button
+                type="button"
+                variant="secondary"
+                className="mt-3 h-13 w-full rounded-2xl text-[15px] font-bold"
+                onClick={() => {
+                  setError("");
+                  setForgot(false);
+                  setMode("business");
+                }}
+              >
+                <Store className="text-primary" />
+                {t.login.business}
+              </Button>
+            </>
+          )}
 
           <footer className="mt-auto pt-6 text-center">
-            <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
-              <LockKeyhole className="h-3.5 w-3.5" /> Nella never asks for your PIN in chat
+            <p className="flex items-center justify-center gap-1.5 text-xs font-semibold text-muted-foreground">
+              <LockKeyhole className="h-3.5 w-3.5" /> {t.common.neverAsksPin}
             </p>
             <nav
               aria-label="About Nella"
               className="mt-1 flex items-center justify-center text-xs font-semibold text-muted-foreground"
             >
               <Link to="/privacy" className="flex h-11 items-center px-3">
-                Privacy
+                {t.login.privacy}
               </Link>
               <span aria-hidden>·</span>
               <Link to="/terms" className="flex h-11 items-center px-3">
-                Terms
+                {t.login.terms}
               </Link>
               <span aria-hidden>·</span>
               <Link to="/support" className="flex h-11 items-center px-3">
-                Help
+                {t.login.help}
               </Link>
             </nav>
           </footer>

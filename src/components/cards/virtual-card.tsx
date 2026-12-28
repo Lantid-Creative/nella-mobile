@@ -407,7 +407,7 @@ export function CardTxnList({ items }: { items: CardTxn[] }) {
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">{t.merchant}</p>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {dateTime(t.at)}
               {t.status && t.status !== "success" ? ` · ${t.status}` : ""}
             </p>
@@ -734,7 +734,7 @@ export function VirtualCardCard({
             stroke={3}
             label={`Hides in ${left} seconds`}
           >
-            <span className="text-[11px] font-bold tabular-nums">{left}</span>
+            <span className="text-xs font-bold tabular-nums">{left}</span>
           </ProgressRing>
           <div className="min-w-0 flex-1 text-xs">
             <p className="font-semibold">Details hide automatically</p>
@@ -768,7 +768,7 @@ export function VirtualCardCard({
 
       <div className="mt-3 flex items-end justify-between">
         <div>
-          <p className="text-[11px] font-medium text-muted-foreground">Card balance</p>
+          <p className="text-xs font-medium text-muted-foreground">Card balance</p>
           <p className="text-xl font-extrabold tabular-nums">{money(card.balanceKobo)}</p>
         </div>
         {!secrets && (
@@ -1048,7 +1048,7 @@ function DesignSheet({
               aria-checked={picked === d.style}
               onClick={() => setPicked(d.style)}
               className={cn(
-                "flex flex-col items-center gap-1 rounded-xl p-1 text-[11px] font-semibold capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex flex-col items-center gap-1 rounded-xl p-1 text-xs font-semibold capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 picked === d.style && "bg-primary/10 text-primary",
               )}
             >

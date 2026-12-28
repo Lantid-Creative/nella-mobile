@@ -106,7 +106,7 @@ function SplashScreen() {
       </div>
 
       <footer className="absolute inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] px-6">
-        <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground/50">
+        <p className="flex items-center justify-center gap-1.5 text-xs font-semibold text-sidebar-foreground/50">
           <LockKeyhole className="h-3.5 w-3.5" /> Protected by your PIN and device lock
         </p>
       </footer>

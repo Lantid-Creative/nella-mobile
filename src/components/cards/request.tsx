@@ -122,7 +122,7 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
               <span
                 aria-hidden
                 className={cn(
-                  "grid h-8 w-8 shrink-0 place-items-center rounded-full text-[11px] font-bold",
+                  "grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-bold",
                   r.status === "paid"
                     ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
                     : "bg-muted",
@@ -134,7 +134,7 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
                 <p className="truncate text-sm font-semibold">
                   {r.payerName || r.payerPhone || r.note || "Anyone with the link"}
                 </p>
-                <p className="text-[11px] tabular-nums text-muted-foreground">
+                <p className="text-xs tabular-nums text-muted-foreground">
                   {money(r.amountKobo)}
                   {r.paidAt ? ` · paid ${dateTime(r.paidAt)}` : ""}
                 </p>
@@ -158,7 +158,7 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
       {single && qr === single.id && single.status === "open" && (
         <div className="animate-in fade-in zoom-in-95 mt-3 flex flex-col items-center gap-1.5">
           <QrCode value={single.link} label={`QR code to pay ${money(single.amountKobo)}`} />
-          <p className="text-[11px] text-muted-foreground">Scan with any phone camera to pay</p>
+          <p className="text-xs text-muted-foreground">Scan with any phone camera to pay</p>
         </div>
       )}
 

@@ -188,7 +188,7 @@ export function BusinessWorkspace({
             aria-current={tab === t ? "page" : undefined}
             onClick={() => setTab(t)}
             className={cn(
-              "flex min-h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium",
+              "flex min-h-16 flex-col items-center justify-center gap-1 text-xs font-medium",
               tab === t ? "text-primary" : "text-muted-foreground",
             )}
           >
