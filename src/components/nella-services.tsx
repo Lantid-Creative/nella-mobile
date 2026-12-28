@@ -45,6 +45,7 @@ import { StatementDownload } from "@/components/statement-download";
 import { ReferralsPanel } from "@/components/referrals-panel";
 import { ScheduledPanel, SupportPanel } from "@/components/menu-panels";
 import { ReceiptPdfButton } from "@/components/receipt-pdf-button";
+import { ReceiptEmailButton } from "@/components/receipt-email-button";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { naira } from "@/lib/chat-store";
 import { spending } from "@/lib/api-v2";
@@ -597,6 +598,9 @@ function ActivityPanel({ onReport }: { onReport: (reference: string) => void }) 
           }
         />
         <ReceiptPdfButton
+          reference={receiptRef || receipt.rows.find(([key]) => key === "Reference")?.[1] || ""}
+        />
+        <ReceiptEmailButton
           reference={receiptRef || receipt.rows.find(([key]) => key === "Reference")?.[1] || ""}
         />
         <Button variant="outline" className="h-12 w-full" onClick={() => void reportFrom(receipt)}>

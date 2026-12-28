@@ -24,7 +24,8 @@ import { BiometricIcon } from "@/components/chat/biometric-icon";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ApiError, type PublicUser } from "@/lib/api";
 import { isNativeShell } from "@/lib/native";
-import { profileEmail, setProfileEmail } from "@/lib/api-v2";
+import { useEmailState } from "@/lib/customer-email";
+import { EmailFlow } from "./email-flow";
 import {
   biometricEnabled,
   biometricLabel,
@@ -144,7 +145,9 @@ export function SettingsSheet({
         >
           <ErrorBoundary name={`settings:${section}`} resetKey={section} variant="panel">
             {section === "security" && <SecuritySettings user={user} onFreeze={onFreeze} />}
-            {section === "notifications" && <NotificationSettings />}
+            {section === "notifications" && (
+              <NotificationSettings onEmail={() => onSection("email")} />
+            )}
             {section === "language" && (
               <LanguageSettings phone={user.phone} onLanguage={onLanguage} />
             )}
@@ -534,7 +537,8 @@ const PREF_ROWS: { key: keyof NotificationPrefs; label: string; description: str
   },
 ];
 
-function NotificationSettings() {
+function NotificationSettings({ onEmail }: { onEmail: () => void }) {
+  const email = useEmailState();
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -591,6 +595,40 @@ function NotificationSettings() {
           onChange={(v) => update("showAmounts", v)}
         />
       </Group>
+      {email.available && (
+        <Group title="By email" icon={<Mail className="h-3.5 w-3.5" />}>
+          {/* Only a confirmed address gets mail, so until then the switch
+              shows off and points at the email screen. */}
+          <ToggleRow
+            label="Monthly wrap by email"
+            description={
+              email.verified
+                ? "A fun recap of your month, with your statement PDF attached."
+                : "Verify your email to get this"
+            }
+            checked={email.verified && prefs.emailStatements}
+            disabled={saving || !email.verified}
+            onChange={(v) => update("emailStatements", v)}
+          />
+          {!email.verified && (
+            <Button
+              variant="plain"
+              size="none"
+              onClick={onEmail}
+              className="mb-1 ml-2 flex h-11 items-center gap-1.5 px-0 text-sm font-bold text-primary"
+            >
+              <Mail className="h-4 w-4" />
+              {email.email ? "Verify my email" : "Add my email"}
+            </Button>
+          )}
+          {/* TODO(marketing prefs): "News and offers" switch goes here, right
+              under the monthly wrap, once GET/PUT /api/mobile/v1/marketing/prefs
+              ships (being built separately). Same ToggleRow, label "News and
+              offers", its own load/save against that endpoint (not
+              notifications/prefs), off by default, and like the wrap it needs
+              a verified email for the email channel. Not shown until then. */}
+        </Group>
+      )}
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -665,90 +703,22 @@ function LanguageSettings({
   );
 }
 
+/**
+ * Email (28 Dec 2026): the address on file from the session user (/me), its
+ * Verified / Not verified state, and add / change → 6-digit code. A business-
+ * only sign-in never gets here (the endpoints refuse it).
+ */
 function EmailSettings() {
-  const [email, setEmail] = useState("");
-  const [saved, setSaved] = useState<string | null | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => {
-    void profileEmail()
-      .then((value) => {
-        setSaved(value);
-        setEmail(value ?? "");
-      })
-      .catch((e: unknown) => {
-        setSaved(null);
-        setMessage({ ok: false, text: failure(e, "Couldn’t load your email.") });
-      });
-  }, []);
-  const save = (value: string | null) => {
-    if (value !== null && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value))
-      return setMessage({ ok: false, text: "That email doesn’t look right." });
-    setBusy(true);
-    setMessage(null);
-    void setProfileEmail(value)
-      .then((r) => {
-        if (r.ok) {
-          setSaved(value);
-          setEmail(value ?? "");
-          setMessage({
-            ok: true,
-            text: value ? "Saved. Statements and receipts can go there." : "Email removed.",
-          });
-        } else setMessage({ ok: false, text: r.message || "Couldn’t save your email." });
-      })
-      .catch((e: unknown) =>
-        setMessage({ ok: false, text: failure(e, "Couldn’t save your email.") }),
-      )
-      .finally(() => setBusy(false));
-  };
+  const email = useEmailState();
+  if (!email.available)
+    return (
+      <p className="px-2 text-sm text-muted-foreground">
+        Email is part of a personal Nella account.
+      </p>
+    );
   return (
-    <Group title="Email for statements" icon={<Mail className="h-3.5 w-3.5" />}>
-      <form
-        className="space-y-3 p-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          save(email.trim() || null);
-        }}
-      >
-        <input
-          type="email"
-          inputMode="email"
-          autoComplete="email"
-          autoCapitalize="none"
-          enterKeyHint="done"
-          placeholder="you@example.com"
-          aria-label="Email address"
-          disabled={saved === undefined || busy}
-          value={email}
-          onChange={(e) => setEmail(e.target.value.slice(0, 120))}
-          className={FIELD}
-        />
-        {message && (
-          <p
-            role={message.ok ? "status" : "alert"}
-            className={`text-sm ${message.ok ? "text-primary" : "text-destructive"}`}
-          >
-            {message.text}
-          </p>
-        )}
-        <div className="flex gap-2">
-          <Button type="submit" className="h-11 flex-1" disabled={busy || saved === undefined}>
-            Save
-          </Button>
-          {saved && (
-            <Button
-              type="button"
-              variant="outline"
-              className="h-11"
-              disabled={busy}
-              onClick={() => save(null)}
-            >
-              Remove
-            </Button>
-          )}
-        </div>
-      </form>
+    <Group title="Email" icon={<Mail className="h-3.5 w-3.5" />}>
+      <EmailFlow />
     </Group>
   );
 }

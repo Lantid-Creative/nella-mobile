@@ -96,6 +96,8 @@ export type NotificationPrefs = {
   reminders: boolean;
   insights: boolean;
   showAmounts: boolean;
+  /** The monthly wrap email with the statement PDF (server default on; sent only to a verified address). */
+  emailStatements: boolean;
 };
 
 export const DEFAULT_PREFS: NotificationPrefs = {
@@ -105,6 +107,7 @@ export const DEFAULT_PREFS: NotificationPrefs = {
   reminders: true,
   insights: true,
   showAmounts: false,
+  emailStatements: true,
 };
 
 export function readPrefs(value: unknown): NotificationPrefs {
@@ -122,6 +125,7 @@ export function readPrefs(value: unknown): NotificationPrefs {
     reminders: pick("reminders"),
     insights: pick("insights"),
     showAmounts: pick("showAmounts"),
+    emailStatements: pick("emailStatements"),
   };
 }
 

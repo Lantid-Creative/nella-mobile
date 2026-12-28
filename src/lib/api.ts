@@ -32,6 +32,13 @@ export interface PublicUser {
   hasPersonal: boolean;
   /** Businesses this login can open (own number and linked numbers); null when the server did not say. */
   businesses: number | null;
+  /**
+   * The customer's email on file and whether a 6-digit code confirmed it
+   * (28 Dec 2026; /me and the sign-in user carry both). An older server
+   * sends neither: no email, not verified.
+   */
+  email: string | null;
+  emailVerified: boolean;
 }
 
 /** A personal account the chat and the money screens can use. */
@@ -182,6 +189,7 @@ export function readPublicUser(value: unknown): PublicUser {
   const v = record(value);
   const fullName = text(v["fullName"]).trim();
   const accountNumber = text(v["accountNumber"]).trim();
+  const email = text(v["email"]).trim().slice(0, 254);
   return {
     phone: text(v["phone"]),
     fullName: fullName || null,
@@ -196,6 +204,8 @@ export function readPublicUser(value: unknown): PublicUser {
       v["businesses"] === undefined || v["businesses"] === null
         ? null
         : Math.max(0, Math.floor(finite(v["businesses"], 0))),
+    email: email || null,
+    emailVerified: !!email && v["emailVerified"] === true,
   };
 }
 
@@ -274,9 +284,18 @@ export function currentUser(): PublicUser | null {
   return session?.user ?? null;
 }
 
+/** Fired when the signed-in account's email details change (a /me refresh, a code confirmed). */
+export const USER_CHANGED_EVENT = "nella-user";
+
 function saveSession(next: StoredSession): void {
+  const before = session?.user;
   session = next;
   void persist(SESSION_KEY, JSON.stringify(next));
+  if (
+    typeof window !== "undefined" &&
+    (before?.email !== next.user.email || before?.emailVerified !== next.user.emailVerified)
+  )
+    window.dispatchEvent(new Event(USER_CHANGED_EVENT));
 }
 
 function clearSession(): void {

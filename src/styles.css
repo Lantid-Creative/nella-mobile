@@ -72,7 +72,7 @@
   --card-foreground: oklch(0.24 0.025 260);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.24 0.025 260);
-  --primary: oklch(0.56 0.22 262);
+  --primary: oklch(0.549 0.235 262); /* Nella Blue #1461F7 (owner logo files, 28 Dec 2026) */
   --primary-foreground: oklch(0.99 0 0);
   --primary-glow: oklch(0.49 0.2 254);
   --primary-deep: oklch(0.36 0.2 266);
@@ -125,7 +125,7 @@
   --card-foreground: oklch(0.95 0.01 250);
   --popover: oklch(0.21 0.03 264);
   --popover-foreground: oklch(0.95 0.01 250);
-  --primary: oklch(0.66 0.19 260);
+  --primary: oklch(0.66 0.19 262); /* Nella Blue, lifted for dark backgrounds */
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.26 0.04 264);
   --secondary-foreground: oklch(0.95 0.01 250);

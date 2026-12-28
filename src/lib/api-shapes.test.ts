@@ -56,6 +56,9 @@ describe("api.ts against the server's real shapes", () => {
       // An older server or build never said: a personal account, business count unknown.
       hasPersonal: true,
       businesses: null,
+      // No email on file until /me says so.
+      email: null,
+      emailVerified: false,
     });
     expect(readPublicUser(null).phone).toBe("");
   });

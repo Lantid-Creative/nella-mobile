@@ -29,6 +29,8 @@ import type { AppPanel } from "@/lib/app-provisions";
 import { formatPhone } from "@/lib/mobile-ux";
 import { useTheme } from "@/lib/theme";
 import type { SettingsSection } from "@/components/settings/settings-sheet";
+import { EmailBadge } from "@/components/settings/email-flow";
+import { useEmailState } from "@/lib/customer-email";
 
 /** The profile sheet behind the header avatar: account views, theme, clear chat, log out. */
 export function ProfileSheet({
@@ -281,7 +283,7 @@ export function ProfileSheet({
                 label="Language · English or Pidgin"
                 onClick={() => onSettings("language")}
               />
-              <ProfileAction icon={Mail} label="Email" onClick={() => onSettings("email")} />
+              <EmailAction onClick={() => onSettings("email")} />
               {accounts ? null : (
                 <ProfileAction
                   icon={Store}
@@ -377,14 +379,36 @@ export function ProfileSheet({
   );
 }
 
+/** "Email" with its state at a glance: Verified, Not verified, or Add email. */
+function EmailAction({ onClick }: { onClick: () => void }) {
+  const email = useEmailState();
+  if (!email.available) return null;
+  return (
+    <ProfileAction
+      icon={Mail}
+      label="Email"
+      onClick={onClick}
+      hint={
+        email.email ? (
+          <EmailBadge verified={email.verified} />
+        ) : (
+          <span className="shrink-0 text-xs font-semibold text-primary">Add email</span>
+        )
+      }
+    />
+  );
+}
+
 function ProfileAction({
   icon: Icon,
   label,
   onClick,
+  hint,
 }: {
   icon: LucideIcon;
   label: string;
   onClick: () => void;
+  hint?: ReactNode;
 }) {
   return (
     <Button
@@ -395,6 +419,7 @@ function ProfileAction({
     >
       <Icon className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1">{label}</span>
+      {hint}
       <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/70" />
     </Button>
   );
