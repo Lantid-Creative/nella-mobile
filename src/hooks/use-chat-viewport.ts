@@ -59,9 +59,8 @@ export function useChatViewport(
 
     // Native keyboard height (app only; the browser build has no plugin).
     void (async () => {
-      const cap = (
-        window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }
-      ).Capacitor;
+      const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } })
+        .Capacitor;
       if (!cap?.isNativePlatform?.()) return;
       try {
         const { Keyboard } = await import("@capacitor/keyboard");

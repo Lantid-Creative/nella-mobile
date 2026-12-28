@@ -52,6 +52,7 @@ import { hasNativeCamera, takeNativePhoto } from "@/lib/native-camera";
 import { draftFromPreview } from "@/lib/preview-workspace";
 import { PaymentApproval, type BiometricOutcome } from "@/components/payment-approval";
 import { NellaServices } from "@/components/nella-services";
+import { MORE_BILLS_CHIP, extraBillAsk, serviceChoices, setBillPrefill } from "@/lib/bills-extra";
 import { panelForMessage, type AppPanel } from "@/lib/app-provisions";
 import { usePendingReply, isNearConversationBottom } from "@/hooks/use-chat-behavior";
 import { useServiceNavigation } from "@/hooks/use-service-navigation";
@@ -1325,7 +1326,7 @@ function ChatPage() {
     const service = paymentService(t);
     if (service === "services") {
       setPayment(null);
-      setChatChoices(Object.values(SERVICE_LABELS));
+      setChatChoices(serviceChoices(Object.values(SERVICE_LABELS)));
       nellaSays([{ text: "What would you like to pay for?" }]);
       return;
     }
@@ -1386,7 +1387,7 @@ function ChatPage() {
       }
       if (plan?.kind === "services") {
         setPayment(null);
-        setChatChoices(Object.values(SERVICE_LABELS));
+        setChatChoices(serviceChoices(Object.values(SERVICE_LABELS)));
         nellaSays([{ text: result.reply || "Which bill would you like to pay?" }]);
         return;
       }
@@ -1485,13 +1486,23 @@ function ChatPage() {
       nellaSays([{ text: PROBLEM_REPLY }]);
       return;
     }
+    // Betting, internet and exam PINs have their own screen: the server lists
+    // only what Nella offers, and the usual approval sheet moves the money.
+    const extraBill = t === MORE_BILLS_CHIP ? null : extraBillAsk(t);
+    if (t === MORE_BILLS_CHIP || (extraBill && (!current || extraBill.explicit))) {
+      setChatChoices([]);
+      setBillPrefill(extraBill);
+      inputRef.current?.blur();
+      setPanel("more_bills");
+      return;
+    }
     // A payment being prepared takes the answers; a side question ("what's my
     // balance?") goes to Nella and the payment waits where it was.
     if (current && !isSideQuestion(t)) {
       const service = /^\d{10}$/.test(t) ? null : paymentService(t);
       if (service === "services") {
         setPayment(null);
-        setChatChoices(Object.values(SERVICE_LABELS));
+        setChatChoices(serviceChoices(Object.values(SERVICE_LABELS)));
         nellaSays([{ text: "What would you like to pay for?" }]);
         return;
       }
@@ -2212,6 +2223,7 @@ function ChatPage() {
         openFreeze={freezeFirst && panel === "security"}
         onAsk={(t) => leaveSheets(() => send(t))}
         onOpenSettings={(section) => leaveSheets(() => setSettings(section))}
+        onBillQuoted={(quoted) => leaveSheets(() => setApproval(quoted))}
       />
       <div className="chat-composer mx-auto w-full max-w-2xl shrink-0 px-2 sm:px-5">
         {pendingPhoto && (

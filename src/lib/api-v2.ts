@@ -545,6 +545,45 @@ export async function billBillersV2(category: BillCategoryV2): Promise<MobileBil
     : [];
 }
 
+const BILL_CATEGORIES_V2: readonly BillCategoryV2[] = [
+  "airtime",
+  "data",
+  "electricity",
+  "cable",
+  "betting",
+  "internet",
+  "education",
+];
+
+/**
+ * The categories the server offers right now. Betting, internet and exam
+ * PINs appear only when the provider lists them, Nella sells them and the
+ * category is switched on — the app never assumes.
+ */
+export async function billCategoriesV2(): Promise<BillCategoryV2[]> {
+  const res = await get<unknown>("/bills/billers");
+  const raw = isObj(res) && Array.isArray(res["categories"]) ? res["categories"] : [];
+  return raw.filter((c): c is BillCategoryV2 => BILL_CATEGORIES_V2.includes(c as BillCategoryV2));
+}
+
+export type BillCheck = { ok: true; name: string } | { ok: false; message: string };
+
+/** Whose betting, internet or JAMB account this is, before any quote. Free and read-only. */
+export async function validateBillV2(input: {
+  billerId: string;
+  paymentItem: string;
+  customerId: string;
+}): Promise<BillCheck> {
+  const res = await post<unknown>("/bills/validate", input);
+  if (isObj(res) && res["ok"] === true) return { ok: true, name: str(res["name"]) };
+  return {
+    ok: false,
+    message:
+      (isObj(res) && str(res["message"])) ||
+      "That ID could not be checked with the provider. Check it and try again.",
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Profile
 

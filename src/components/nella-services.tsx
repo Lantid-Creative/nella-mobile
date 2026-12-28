@@ -47,6 +47,8 @@ import { ScheduledPanel, SupportPanel } from "@/components/menu-panels";
 import { ReceiptPdfButton } from "@/components/receipt-pdf-button";
 import { ReceiptEmailButton } from "@/components/receipt-email-button";
 import { ErrorBoundary } from "@/components/error-boundary";
+import { BillsMorePanel } from "@/components/bills-more";
+import type { ExtraBillApproval } from "@/lib/bills-extra";
 import { naira } from "@/lib/chat-store";
 import { spending } from "@/lib/api-v2";
 import {
@@ -69,6 +71,7 @@ const SUPPORT_EMAIL = "support@usenella.com";
 const TITLES: Record<AppPanel, string> = {
   ...SERVICE_LABELS,
   services: "What would you like to do?",
+  more_bills: "Betting, internet & exam PINs",
   account: "Your Nella account",
   onboarding: "Your account",
   activity: "Activity & receipts",
@@ -112,6 +115,7 @@ export function NellaServices({
   user,
   onAsk,
   onOpenSettings,
+  onBillQuoted,
   openFreeze = false,
 }: {
   panel: AppPanel | null;
@@ -125,6 +129,8 @@ export function NellaServices({
   onAsk?: (text: string) => void;
   /** Close the menu and open a Settings section (PIN, alerts). */
   onOpenSettings?: (section: "security" | "notifications") => void;
+  /** A betting, internet or exam PIN quote is ready: close and open the approval sheet. */
+  onBillQuoted?: (approval: ExtraBillApproval) => void;
 }) {
   const [support, setSupport] = useState<SupportDraft>({
     category: "Transfer issue",
@@ -223,6 +229,7 @@ export function NellaServices({
               support={support}
               setSupport={setSupport}
               onOpenSettings={onOpenSettings}
+              onBillQuoted={onBillQuoted}
               openFreeze={openFreeze}
             />
           </ErrorBoundary>
@@ -239,9 +246,11 @@ function PanelBody({
   support,
   setSupport,
   onOpenSettings,
+  onBillQuoted,
   openFreeze,
 }: {
   onOpenSettings?: ((section: "security" | "notifications") => void) | undefined;
+  onBillQuoted?: ((approval: ExtraBillApproval) => void) | undefined;
   openFreeze: boolean;
   support: SupportDraft;
   setSupport: Dispatch<SetStateAction<SupportDraft>>;
@@ -264,6 +273,8 @@ function PanelBody({
   }, [openFreeze]);
   if (panel === null) return null;
   if (panel in SERVICE_LABELS || panel === "services") return null;
+  if (panel === "more_bills")
+    return <BillsMorePanel phone={user.phone} onQuoted={(a) => onBillQuoted?.(a)} />;
   if (panel === "onboarding")
     return (
       <div className="space-y-5">

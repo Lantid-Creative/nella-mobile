@@ -2,6 +2,8 @@ export type MoneyService = "transfer" | "airtime" | "data" | "electricity" | "ca
 export type AppPanel =
   | MoneyService
   | "services"
+  /** Betting wallet funding, internet and exam PINs (bills-more.tsx). */
+  | "more_bills"
   | "account"
   | "onboarding"
   | "activity"
