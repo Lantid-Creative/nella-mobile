@@ -163,8 +163,7 @@ export function BusinessApply({ home, onBack }: { home: BizHome; onBack: () => v
           <p className="text-lg font-bold">Submitted for review</p>
           <p className="text-sm text-muted-foreground">
             Our team checks {app?.name || "your business"} with the CAC, usually within one working
-            day. We will message you on WhatsApp with the result, and your business will appear
-            here.
+            day. We will tell you the result here in the app, and your business will appear here.
           </p>
           <BizButton onClick={onBack}>Done</BizButton>
         </div>

@@ -25,6 +25,7 @@ import {
   inputClass,
   whenLagos,
 } from "./business-ui";
+import { BankAccountPrompt } from "./business-bank";
 
 /** Naira typed by a person ("12,500.50") to kobo; NaN when it is not an amount. */
 export function koboFromTyped(raw: string): number {
@@ -38,7 +39,16 @@ export function koboFromTyped(raw: string): number {
  * for the owner's PIN, and a withdrawal. Owner, Manager and Accountant (the
  * server checks every call). Nothing leaves without the owner's PIN.
  */
-export function MoneyTab({ businessId, role }: { businessId: string; role: BizRole }) {
+export function MoneyTab({
+  businessId,
+  role,
+  onOpenBank,
+}: {
+  businessId: string;
+  role: BizRole;
+  /** The business bank account's opening (owner). */
+  onOpenBank: () => void;
+}) {
   const wallet = useQuery({ queryKey: ["biz", businessId, "wallet"], queryFn: biz.wallet });
   const [withdrawing, setWithdrawing] = useState(false);
   if (wallet.isLoading) return <BizLoading />;
@@ -46,10 +56,10 @@ export function MoneyTab({ businessId, role }: { businessId: string; role: BizRo
   const w = wallet.data!;
   if (!w.accountNo) {
     return (
-      <BizEmpty
-        title="No business bank account yet"
-        text="Open one with Nella on WhatsApp: say “open business bank account”. You will need a director’s BVN and NIN."
-      />
+      <div className="space-y-4">
+        {role === "Owner" ? <Approvals businessId={businessId} /> : null}
+        <BankAccountPrompt role={role} onOpen={onOpenBank} />
+      </div>
     );
   }
   return (

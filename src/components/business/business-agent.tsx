@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Pause, Play, ScanLine, Send, Ticket } from "lucide-react";
 import { biz, type BizAppointment, type BizRole, type BizTicketCheck } from "@/lib/business-api";
 import { hasNativeCamera, takeNativePhoto } from "@/lib/native-camera";
+import { AgentSetupNudge } from "./business-agent-setup";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import {
@@ -382,7 +383,16 @@ function AgentPauseCard({ businessId }: { businessId: string }) {
 }
 
 /** The sales agent's chats: the ones that need the owner first; read, take over, reply, hand back. */
-export function ChatsTab({ businessId, role }: { businessId: string; role: BizRole }) {
+export function ChatsTab({
+  businessId,
+  role,
+  onSetup,
+}: {
+  businessId: string;
+  role: BizRole;
+  /** The owner: the sales agent's setup (shown until Nella is live). */
+  onSetup?: () => void;
+}) {
   const [open, setOpen] = useState<string | null>(null);
   const q = useQuery({
     queryKey: ["biz", businessId, "inbox"],
@@ -394,6 +404,7 @@ export function ChatsTab({ businessId, role }: { businessId: string; role: BizRo
   const list = [...(q.data || [])].sort((a, b) => Number(b.needsOwner) - Number(a.needsOwner));
   return (
     <div className="space-y-2">
+      {onSetup ? <AgentSetupNudge businessId={businessId} onOpen={onSetup} /> : null}
       {role === "Owner" ? <AgentPauseCard businessId={businessId} /> : null}
       <BizError text={q.error ? errorWords(q.error) : null} />
       {!list.length && !q.error ? (

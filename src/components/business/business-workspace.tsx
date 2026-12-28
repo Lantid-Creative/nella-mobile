@@ -6,18 +6,21 @@ import {
   ChevronRight,
   ExternalLink,
   HandCoins,
+  Landmark,
   LayoutDashboard,
   MessageSquare,
   Phone,
   Repeat,
   ShoppingBag,
   ShoppingCart,
+  Sparkles,
   Wallet,
 } from "lucide-react";
 import { biz, BusinessSignedOut, naira, type BizRole, type OpenBusiness } from "@/lib/business-api";
 import type { SwitcherView } from "@/components/account-switcher";
 import { openExternal } from "@/lib/open-external";
 import { BUSINESS_TAB_KEY } from "@/lib/notification-route";
+import { useBackHandler } from "@/hooks/use-back-handler";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -34,8 +37,25 @@ import { orderStatusWords, OrdersTab, SellTab } from "./business-sales";
 import { BookingsTab, ChatsTab } from "./business-agent";
 import { Approvals, MoneyTab, RequestPaymentSheet } from "./business-money";
 import { ProductsPanel } from "./business-products";
+import { BankAccountPrompt, BusinessBankScreen } from "./business-bank";
+import { AgentSetupNudge, AgentSetupScreen } from "./business-agent-setup";
 
 export type BizTab = "today" | "orders" | "sell" | "money" | "bookings" | "chats";
+/** A full screen over the tabs: the business bank account, the sales agent's setup. */
+export type BizPage = "bank" | "agent";
+
+/** What the owner can set up from the More menu (the server checks every call). */
+export function setupPagesFor(
+  role: BizRole,
+  features: { agent?: boolean },
+  products?: string,
+): BizPage[] {
+  if (role !== "Owner") return [];
+  const pages: BizPage[] = [];
+  if (products !== "agent") pages.push("bank");
+  if (features.agent) pages.push("agent");
+  return pages;
+}
 
 /** The tab a business notification asked for, read once (push.ts writes it). */
 function pushedTab(): BizTab | null {
@@ -79,6 +99,8 @@ export function BusinessWorkspace({
   onPersonal,
   onSignedOut,
   menuExtra,
+  initialPage,
+  onOpenPersonal,
 }: {
   open: OpenBusiness;
   /** The account switcher (Personal, other businesses, add a number). */
@@ -88,8 +110,14 @@ export function BusinessWorkspace({
   onSignedOut: () => void;
   /** More actions for the menu (a business-only sign-in: security, help, log out). */
   menuExtra?: (close: () => void) => ReactNode;
+  /** Open on this screen (back from opening a personal account, or the connect page). */
+  initialPage?: BizPage | null;
+  /** A business-only sign-in: open a personal account (the bank account needs one). */
+  onOpenPersonal?: (() => void) | undefined;
 }) {
   const [tab, setTabState] = useState<BizTab>(() => pushedTab() ?? "today");
+  const [page, setPage] = useState<BizPage | null>(initialPage ?? null);
+  useBackHandler(page !== null, () => setPage(null));
   // A new tab opens at its top, not wherever the last one was scrolled to.
   const setTab = (t: BizTab) => {
     setTabState(t);
@@ -113,6 +141,19 @@ export function BusinessWorkspace({
   useEffect(() => {
     if (!tabs.includes(tab)) setTabState("today");
   }, [tabs, tab]);
+  const pages = useMemo(
+    () => setupPagesFor(role, me.data?.features || {}, me.data?.products),
+    [role, me.data?.features, me.data?.products],
+  );
+  const openPage = (p: BizPage) => {
+    setMenu(false);
+    setPage(p);
+    window.scrollTo({ top: 0 });
+  };
+  const closePage = () => {
+    setPage(null);
+    window.scrollTo({ top: 0 });
+  };
 
   // Going to the personal side keeps this business open on the phone, so
   // coming back is instant (sign-out closes it).
@@ -147,6 +188,26 @@ export function BusinessWorkspace({
       })}
     </nav>
   );
+
+  if (page === "bank" && !signedOut) {
+    return (
+      <BusinessBankScreen
+        businessId={open.business.id}
+        businessName={open.business.name}
+        onBack={closePage}
+        onOpenPersonal={onOpenPersonal}
+      />
+    );
+  }
+  if (page === "agent" && !signedOut) {
+    return (
+      <AgentSetupScreen
+        businessId={open.business.id}
+        businessName={open.business.name}
+        onBack={closePage}
+      />
+    );
+  }
 
   return (
     <BizScreen
@@ -210,6 +271,9 @@ export function BusinessWorkspace({
               }}
               role={role}
               canRequest={me.data.products !== "agent"}
+              pages={pages}
+              agentInUse={me.data.products !== "account"}
+              onPage={openPage}
             />
           ) : null}
           {tab === "orders" ? <OrdersTab businessId={open.business.id} role={role} /> : null}
@@ -221,7 +285,13 @@ export function BusinessWorkspace({
               onView={setSellView}
             />
           ) : null}
-          {tab === "money" ? <MoneyTab businessId={open.business.id} role={role} /> : null}
+          {tab === "money" ? (
+            <MoneyTab
+              businessId={open.business.id}
+              role={role}
+              onOpenBank={() => openPage("bank")}
+            />
+          ) : null}
           {tab === "bookings" ? (
             <BookingsTab
               businessId={open.business.id}
@@ -229,7 +299,13 @@ export function BusinessWorkspace({
               tickets={!!(me.data.features?.tickets || me.data.features?.agent)}
             />
           ) : null}
-          {tab === "chats" ? <ChatsTab businessId={open.business.id} role={role} /> : null}
+          {tab === "chats" ? (
+            <ChatsTab
+              businessId={open.business.id}
+              role={role}
+              {...(pages.includes("agent") ? { onSetup: () => openPage("agent") } : {})}
+            />
+          ) : null}
         </>
       ) : null}
 
@@ -244,6 +320,18 @@ export function BusinessWorkspace({
               <ExternalLink />
               Full dashboard on the website
             </BizButton>
+            {pages.includes("bank") ? (
+              <BizButton variant="outline" onClick={() => openPage("bank")}>
+                <Landmark />
+                Business bank account
+              </BizButton>
+            ) : null}
+            {pages.includes("agent") ? (
+              <BizButton variant="outline" onClick={() => openPage("agent")}>
+                <Sparkles />
+                Sales agent
+              </BizButton>
+            ) : null}
             <BizButton variant="outline" onClick={() => leave(() => onSwitcher())}>
               <Repeat />
               Switch account
@@ -317,11 +405,19 @@ function TodayTab({
   onOpen,
   role,
   canRequest,
+  pages,
+  agentInUse,
+  onPage,
 }: {
   businessId: string;
   onOpen: (t: BizTab, sellView?: "sell" | "products") => void;
   role: BizRole;
   canRequest: boolean;
+  /** What this owner can set up (bank account, sales agent). */
+  pages: BizPage[];
+  /** The business uses the sales agent (nudge until it is live). */
+  agentInUse: boolean;
+  onPage: (p: BizPage) => void;
 }) {
   const [requesting, setRequesting] = useState(false);
   const q = useQuery({
@@ -358,6 +454,12 @@ function TodayTab({
   return (
     <div className="space-y-4">
       {role === "Owner" ? <Approvals businessId={businessId} /> : null}
+      {pages.includes("bank") ? (
+        <NoBankNudge businessId={businessId} role={role} onOpen={() => onPage("bank")} />
+      ) : null}
+      {pages.includes("agent") && agentInUse ? (
+        <AgentSetupNudge businessId={businessId} onOpen={() => onPage("agent")} />
+      ) : null}
       {canRequest ? (
         <BizButton variant="outline" onClick={() => setRequesting(true)}>
           <HandCoins />
@@ -529,6 +631,25 @@ function TodayTab({
       ) : null}
     </div>
   );
+}
+
+/** Today: the owner of a business without its bank account yet. Same query as the Money tab. */
+function NoBankNudge({
+  businessId,
+  role,
+  onOpen,
+}: {
+  businessId: string;
+  role: BizRole;
+  onOpen: () => void;
+}) {
+  const wallet = useQuery({
+    queryKey: ["biz", businessId, "wallet"],
+    queryFn: biz.wallet,
+    retry: false,
+  });
+  if (!wallet.data || wallet.data.accountNo) return null;
+  return <BankAccountPrompt role={role} onOpen={onOpen} compact />;
 }
 
 function Stat({

@@ -94,4 +94,63 @@ function fresh(url: string): boolean {
 export function __resetDeepLinksForTests(): void {
   launchHandled = null;
   lastSeen = null;
+  businessSeen = null;
+}
+
+// ------------------------------------------------------------- business --
+//
+// The page that connects a business's WhatsApp number (usenella.com/connect,
+// Meta's own login) sends the owner back with
+//   creative.lantid.nella://business?whatsapp=done
+// That only opens the business side and asks the server how the connection
+// ended; it never does anything by itself.
+
+/** Fired on window when the connect page sent the owner back to the app. */
+export const BUSINESS_RETURN_EVENT = "nella-business-return";
+
+export function parseBusinessDeepLink(url: string): { whatsapp: "done" } | null {
+  if (typeof url !== "string" || !url.toLowerCase().startsWith(SCHEME)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  const target = (parsed.host || parsed.pathname.replace(/^\/+/, "")).replace(/\/+$/, "");
+  if (target.toLowerCase() !== "business") return null;
+  return parsed.searchParams.get("whatsapp")?.toLowerCase() === "done"
+    ? { whatsapp: "done" }
+    : null;
+}
+
+let businessSeen: { url: string; at: number } | null = null;
+
+/** Listen for the business return link (native only). Returns an unsubscribe function. */
+export function initBusinessDeepLinks(onReturn: () => void): () => void {
+  if (!isNativeShell()) return () => {};
+  let removed = false;
+  let remove: (() => void) | null = null;
+  const take = (url: string | undefined) => {
+    if (!url || !parseBusinessDeepLink(url) || removed) return;
+    const now = Date.now();
+    if (businessSeen && businessSeen.url === url && now - businessSeen.at < 1500) return;
+    businessSeen = { url, at: now };
+    onReturn();
+  };
+  void import("@capacitor/app")
+    .then(async ({ App }) => {
+      const handle = await App.addListener("appUrlOpen", ({ url }) => take(url));
+      if (removed) {
+        void handle.remove();
+        return;
+      }
+      remove = () => void handle.remove();
+    })
+    .catch(() => {
+      /* no App plugin: nothing to listen to */
+    });
+  return () => {
+    removed = true;
+    remove?.();
+  };
 }

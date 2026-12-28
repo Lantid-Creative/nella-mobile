@@ -264,7 +264,13 @@ function EntryRow({
         <Row
           icon={Building2}
           title={e.label}
-          subtitle={e.inReview ? "See where it stands" : "A business account in about 5 minutes"}
+          subtitle={
+            e.activate
+              ? "Confirm it’s yours"
+              : e.inReview
+                ? "See where it stands"
+                : "A business account in about 5 minutes"
+          }
           onClick={pick}
         />
       );

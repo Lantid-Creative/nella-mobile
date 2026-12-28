@@ -142,7 +142,7 @@ export type SwitcherEntry =
       active: boolean;
     }
   | { kind: "add-number" }
-  | { kind: "apply"; label: string; inReview: boolean }
+  | { kind: "apply"; label: string; inReview: boolean; activate?: boolean }
   /** Older server or not loaded: one door to the business side. */
   | { kind: "business-home" };
 
@@ -151,7 +151,12 @@ export function seatTrusted(seat: BizSeat, home: Pick<BizHome, "trusted">): bool
   return typeof seat.trusted === "boolean" ? seat.trusted : home.trusted;
 }
 
-export function applyLabel(home: BizHome): { label: string; inReview: boolean } | null {
+export function applyLabel(
+  home: BizHome,
+): { label: string; inReview: boolean; activate?: boolean } | null {
+  // A business our team set up for this number: switched on here, in the app.
+  if (home.activation)
+    return { label: `Switch on ${home.activation.name}`, inReview: true, activate: true };
   const status = home.application?.status;
   if (status === "PENDING_KYB" || status === "AWAITING_OWNER")
     return { label: "Your business application", inReview: true };

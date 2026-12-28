@@ -62,7 +62,8 @@ import {
   inputClass,
 } from "./business-ui";
 import { BusinessApply } from "./business-apply";
-import { BusinessWorkspace } from "./business-workspace";
+import { ActivationCard } from "./business-activate";
+import { BusinessWorkspace, type BizPage } from "./business-workspace";
 
 /** The seat may be opened on this phone now. */
 const usable = (home: BizHome, id: string): boolean => {
@@ -100,7 +101,12 @@ export function BusinessGate({
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [applying, setApplying] = useState(intent.current === "apply");
-  const [openingPersonal, setOpeningPersonal] = useState(false);
+  // Opening a personal account: from the switcher (then the personal side), or
+  // from the business bank account (then back to it, to finish opening).
+  const [openingPersonal, setOpeningPersonal] = useState<false | "personal" | "bank">(false);
+  const [resumePage, setResumePage] = useState<BizPage | null>(
+    intent.current === "agent" ? "agent" : null,
+  );
   // "Your business application" (in review): where it stands.
   const [statusView, setStatusView] = useState(intent.current === "status");
   const [codeFor, setCodeFor] = useState<BizSeat | null>(null);
@@ -191,6 +197,7 @@ export function BusinessGate({
           return;
         }
         wanted.current = e.businessId;
+        setResumePage(null);
         if (e.needsCode) {
           setSwitcher(null);
           setOpen(null);
@@ -204,7 +211,7 @@ export function BusinessGate({
         return;
       case "open-personal":
         setSwitcher(null);
-        setOpeningPersonal(true);
+        setOpeningPersonal("personal");
         return;
       case "add-number":
         setSwitcher({ view: "add" });
@@ -310,17 +317,43 @@ export function BusinessGate({
   );
 
   if (openingPersonal) {
+    const forBank = openingPersonal === "bank";
     return (
       <OpenPersonalFlow
-        onCancel={() => setOpeningPersonal(false)}
+        onCancel={() => {
+          setOpeningPersonal(false);
+          if (forBank) setResumePage("bank");
+        }}
         onDone={(next) => {
           onUserChange(next);
+          setOpeningPersonal(false);
+          if (forBank) {
+            // Back to the business bank account, now that there is a personal one.
+            setResumePage("bank");
+            return;
+          }
           rememberSide(next.phone, "personal");
           onPersonal();
         }}
       />
     );
   }
+
+  // A business our team set up for this number: "Is this your business?"
+  const activationCard = home?.activation ? (
+    <ActivationCard
+      key={home.activation.businessId}
+      activation={home.activation}
+      trusted={home.trusted}
+      renderCode={(done) => <CodeStep onDone={done} />}
+      onOpen={(id) => {
+        setStatusView(false);
+        wanted.current = id;
+        void load().then(() => enter(id));
+      }}
+      onReload={() => void load()}
+    />
+  ) : null;
 
   if (applying && home) {
     return (
@@ -341,7 +374,11 @@ export function BusinessGate({
         onBack={() => setStatusView(false)}
         backLabel="Back"
       >
-        <NoBusiness home={home} onApply={() => (setStatusView(false), setApplying(true))} />
+        <NoBusiness
+          home={home}
+          activation={activationCard}
+          onApply={() => (setStatusView(false), setApplying(true))}
+        />
       </BizScreen>
     );
   }
@@ -354,6 +391,8 @@ export function BusinessGate({
           open={open}
           onSwitcher={(view) => setSwitcher(view ?? { view: "list" })}
           onPersonal={personal ? onPersonal : undefined}
+          initialPage={resumePage}
+          onOpenPersonal={personal ? undefined : () => setOpeningPersonal("bank")}
           onSignedOut={() => {
             setOpen(null);
             tried.current = true;
@@ -389,7 +428,7 @@ export function BusinessGate({
           text={notice}
           onOpen={() => {
             setNotice(null);
-            setOpeningPersonal(true);
+            setOpeningPersonal("personal");
           }}
           onLink={() => {
             setNotice(null);
@@ -435,6 +474,7 @@ export function BusinessGate({
         </div>
       ) : home.seats.length ? (
         <div className="space-y-3">
+          {activationCard}
           <p className="text-sm text-muted-foreground">Choose a business to open.</p>
           <AccountList
             user={user}
@@ -451,7 +491,7 @@ export function BusinessGate({
         </div>
       ) : (
         <>
-          <NoBusiness home={home} onApply={() => setApplying(true)} />
+          <NoBusiness home={home} activation={activationCard} onApply={() => setApplying(true)} />
           <BizButton
             variant="outline"
             className="mt-3"
@@ -462,7 +502,7 @@ export function BusinessGate({
           </BizButton>
           {!personal ? (
             <div className="mt-3 space-y-2">
-              <BizButton variant="outline" onClick={() => setOpeningPersonal(true)}>
+              <BizButton variant="outline" onClick={() => setOpeningPersonal("personal")}>
                 <UserRound />
                 Open a personal account
               </BizButton>
@@ -667,17 +707,26 @@ function CodeStep({ onDone }: { onDone: () => void }) {
 
 const STATUS_WORDS: Record<string, string> = {
   PENDING_KYB:
-    "With our team for review. We usually decide within one working day and tell you on WhatsApp.",
-  AWAITING_OWNER:
-    "Your business is ready. Send “hi” to Nella on WhatsApp from this number to switch it on.",
+    "With our team for review. We usually decide within one working day and tell you here in the app.",
+  AWAITING_OWNER: "Your business is ready. Confirm it’s yours here in the app to switch it on.",
   SUSPENDED:
     "This business is suspended. Message our team from Help & support in your Nella menu and we will help.",
 };
 
 /** No business on this number yet: the application, or where it stands. */
-function NoBusiness({ home, onApply }: { home: BizHome; onApply: () => void }) {
+function NoBusiness({
+  home,
+  activation,
+  onApply,
+}: {
+  home: BizHome;
+  /** "Is this your business?" for a business our team set up for this number. */
+  activation?: ReactNode;
+  onApply: () => void;
+}) {
   const a = home.application;
   const status = a?.status && a.status !== "DRAFT" && a.status !== "REJECTED" ? a.status : null;
+  if (activation) return <div className="space-y-4">{activation}</div>;
   return (
     <div className="space-y-4">
       <BizCard className="space-y-2">
@@ -719,8 +768,8 @@ function NoBusiness({ home, onApply }: { home: BizHome; onApply: () => void }) {
         <BizCard>
           <p className="font-semibold">Opening soon</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Business applications are not open to every number yet. We will tell you on WhatsApp as
-            soon as you can apply.
+            Business applications are not open to every number yet. We will tell you here in the app
+            as soon as you can apply.
           </p>
         </BizCard>
       )}

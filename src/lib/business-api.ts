@@ -11,6 +11,14 @@
 //    when it runs out.
 import { ApiError, apiBase, apiRequest, currentDeviceId, currentUser } from "./api";
 import { secureGet, secureRemove, secureSet } from "./secure-store";
+import {
+  readAgentSetup,
+  readBankAccount,
+  readConnectStatus,
+  type AgentSetup,
+  type BizBankAccount,
+  type ConnectLinkStatus,
+} from "./business-setup";
 
 export type BizRole = "Owner" | "Manager" | "Accountant" | "Cashier";
 export type BizProducts = "account" | "agent" | "both";
@@ -52,6 +60,18 @@ export interface BizApplication {
   missing: string[];
 }
 
+/** A business our team set up for this number, waiting for it to say "yes, it's mine". */
+export interface BizActivation {
+  businessId: string;
+  name: string;
+  regType: string;
+  regNumber: string;
+  accountNo: string | null;
+  bank: string;
+  /** Already said yes once (in the chat), the PIN not chosen there. */
+  confirmed: boolean;
+}
+
 export interface BizHome {
   seats: BizSeat[];
   /** This device proved the login's own number. */
@@ -64,6 +84,8 @@ export interface BizHome {
   canApply: boolean;
   personalVerified: boolean;
   application: BizApplication | null;
+  /** A staff-added business waiting for this number (older servers: absent). */
+  activation?: BizActivation | null;
 }
 
 export interface OpenBusiness {
@@ -124,6 +146,22 @@ export function readBizHome(value: unknown): BizHome {
     canApply: v["canApply"] === true,
     personalVerified: v["personalVerified"] === true,
     application: (v["application"] as BizApplication | null | undefined) ?? null,
+    activation: readActivation(v["activation"]),
+  };
+}
+
+function readActivation(value: unknown): BizActivation | null {
+  const a = (value && typeof value === "object" ? value : null) as Record<string, unknown> | null;
+  const businessId = str(a?.["businessId"]);
+  if (!a || !businessId) return null;
+  return {
+    businessId,
+    name: str(a["name"]) || "Your business",
+    regType: str(a["regType"]),
+    regNumber: str(a["regNumber"]),
+    accountNo: str(a["accountNo"]) || null,
+    bank: str(a["bank"]),
+    confirmed: a["confirmed"] === true,
   };
 }
 
@@ -179,8 +217,9 @@ export function forgetBusinessHome(): void {
 }
 
 // What the business side should do first when it opens ("Apply for a
-// business" or "Add a business on another number" tapped in the chat).
-export type BusinessIntent = "apply" | "status" | null;
+// business" or "Add a business on another number" tapped in the chat; the
+// sales agent's setup after the WhatsApp connect page sent the owner back).
+export type BusinessIntent = "apply" | "status" | "agent" | null;
 let intent: BusinessIntent = null;
 export function setBusinessIntent(next: BusinessIntent): void {
   intent = next;
@@ -344,6 +383,47 @@ export async function bizCall<T>(fn: string, args: Record<string, unknown> = {})
       body.error || "Something went wrong. Please try again.",
     );
   return body.data as T;
+}
+
+// ----------------------------------------------- business bank account --
+// The owner opens the business's bank account in the app (27 Dec 2026): a
+// director's BVN (the server holds it encrypted for 30 minutes), then the same
+// director's NIN, and the partner bank opens it in the business's name. Neither
+// number is kept on the phone.
+
+async function bankCall(action: string, body: Record<string, unknown>): Promise<BizBankAccount> {
+  const r = await apiRequest<{ account?: unknown }>(
+    `/api/mobile/v1/business/${action}`,
+    JSON_POST(body),
+  );
+  return readBankAccount(r?.account);
+}
+
+export const bankAccount = (businessId: string) => bankCall("bank-account", { businessId });
+export const bankAccountBvn = (businessId: string, bvn: string) =>
+  bankCall("bank-account-bvn", { businessId, bvn });
+export const bankAccountNin = (businessId: string, nin: string) =>
+  bankCall("bank-account-nin", { businessId, nin });
+export const bankAccountCancel = (businessId: string) =>
+  bankCall("bank-account-cancel", { businessId });
+
+// ------------------------------------------- switching on a staff-added one --
+
+/**
+ * "Is this your business?" Yes needs the owner's PIN (sent only here, never
+ * kept); no tells our team to check the number.
+ */
+export async function activateBusiness(
+  businessId: string,
+  answer: "yes" | "no",
+  pin = "",
+): Promise<{ status: "ACTIVE" | "DECLINED"; name: string }> {
+  const r = await apiRequest<{ status?: string; name?: string }>(
+    "/api/mobile/v1/business/activate",
+    JSON_POST(answer === "yes" ? { businessId, answer, pin } : { businessId, answer }),
+  );
+  forgetBusinessHome();
+  return { status: r?.status === "DECLINED" ? "DECLINED" : "ACTIVE", name: str(r?.name) };
 }
 
 // ------------------------------------------------------------ application --
@@ -520,6 +600,50 @@ export interface BizAgentSettings {
   awayMessage: string;
   takeoverMinutes: number;
 }
+/** The sales agent plans (agentPlanGet), the parts the app shows. */
+export interface BizAgentPlanTransfer {
+  code: string;
+  amountMinor: number;
+  planCode: string;
+  planName: string;
+  cycle: "month" | "year";
+  expiresAt: string;
+  bank: { accountNo: string; bankName: string; accountName: string };
+}
+export interface BizAgentPlans {
+  enforced: boolean;
+  current: null | { code: string; name: string; expiresAt: string | null };
+  endedPlan: string | null;
+  offers: Array<{
+    code: string;
+    name: string;
+    quotas: {
+      repliesPerMonth: number | null;
+      conversationsPerMonth: number | null;
+      agentProducts: number | null;
+      inboxSeats: number | null;
+    };
+    monthMinor: number | null;
+    yearMinor: number | null;
+    discounted: number;
+  }>;
+  payFromAccount: boolean;
+  pendingTransfer: BizAgentPlanTransfer | null;
+}
+export interface BizOwnerId {
+  needed: boolean;
+  verifiedAt: string | null;
+  name: string | null;
+  last4: string | null;
+  triesLeft: number;
+}
+export interface BizConnectLink {
+  ticketId: string;
+  url: string;
+  expiresAt: string;
+  returnUrl: string;
+}
+
 export interface BizAgentStatus {
   products: BizProducts;
   needsOwner: number;
@@ -654,6 +778,27 @@ export const biz = {
   agentStatus: () => bizCall<BizAgentStatus>("agentStatus"),
   agentSettingsSave: (s: Omit<BizAgentSettings, "pausedAt"> & { paused: boolean }) =>
     bizCall<BizAgentSettings>("agentSettingsSave", s),
+  // The sales agent's setup in the app (27 Dec 2026; owner, behind the agent feature).
+  agentSetup: async (): Promise<AgentSetup> => readAgentSetup(await bizCall<unknown>("agentSetup")),
+  agentUseSalesAgent: () =>
+    bizCall<{ ok: boolean; products: string }>("agentUseSalesAgent", { on: true }),
+  agentVerifyOwner: (nin: string) => bizCall<BizOwnerId>("agentVerifyOwner", { nin }),
+  agentPlans: () => bizCall<BizAgentPlans>("agentPlanGet"),
+  /** The payment then waits for the owner's PIN under "Waiting for your PIN". */
+  agentPlanPayAccount: (code: string, cycle: "month" | "year") =>
+    bizCall<{ reference: string; amountMinor: number; message: string }>("agentPlanPayAccount", {
+      code,
+      cycle,
+    }),
+  agentPlanPayTransfer: (code: string, cycle: "month" | "year") =>
+    bizCall<BizAgentPlanTransfer>("agentPlanPayTransfer", { code, cycle }),
+  agentPause: (paused: boolean) =>
+    bizCall<{ paused: boolean; pausedAt: string | null; enabled: boolean }>("agentPause", {
+      paused,
+    }),
+  agentConnectLink: () => bizCall<BizConnectLink>("agentConnectLink"),
+  agentConnectLinkStatus: async (ticketId: string): Promise<ConnectLinkStatus> =>
+    readConnectStatus(await bizCall<unknown>("agentConnectLinkStatus", { ticketId })),
 };
 
 /** ₦ from kobo, no decimals when whole. */
