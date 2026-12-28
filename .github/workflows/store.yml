@@ -68,12 +68,14 @@ jobs:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.mode != 'submit' && inputs.mode != 'testflight_cleanup' && (inputs.platform == 'both' || inputs.platform == 'ios'))
-    # Intel Macs (macos-26-intel: macOS 26, Xcode 26): the Apple-silicon pool
-    # (macos-latest) twice dropped this job on 28 Dec 2026 after 15 minutes with
-    # "not acquired ... capacity constraints". Same OS and Xcode; slower build.
-    runs-on: macos-26-intel
-    # A build and upload takes ~5 minutes on Apple silicon, more on Intel; a
-    # stuck run must not sit here (review submission waits in ios-submit).
+    # Apple-silicon Macs. macos-26-intel was tried on 28-29 Dec 2026 when this
+    # pool had no capacity: its first build signed, but every later one failed
+    # with "already has an Apple Development signing certificate for this
+    # machine" (the Intel VMs share one machine identity, whatever their name).
+    # If this pool drops a job ("not acquired"), re-run it; do not go to Intel.
+    runs-on: macos-latest
+    # A build and upload takes ~5 minutes; a stuck run must not sit here
+    # (review submission waits in ios-submit).
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
@@ -81,16 +83,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
-
-      # Xcode ties its automatic "Apple Development" certificate to the machine
-      # name. Intel runners reuse names, so a second run on the same name found a
-      # certificate whose key was gone and refused to sign (build 16, 29 Dec 2026).
-      - name: Give this build machine a unique name
-        run: |
-          NAME="nella-ci-${{ github.run_id }}-${{ github.run_attempt }}"
-          sudo scutil --set ComputerName "$NAME"
-          sudo scutil --set LocalHostName "$NAME"
-          sudo scutil --set HostName "$NAME"
 
       - name: Show the Xcode toolchain
         run: |
