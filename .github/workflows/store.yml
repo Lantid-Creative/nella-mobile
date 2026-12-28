@@ -82,6 +82,16 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
+      # Xcode ties its automatic "Apple Development" certificate to the machine
+      # name. Intel runners reuse names, so a second run on the same name found a
+      # certificate whose key was gone and refused to sign (build 16, 29 Dec 2026).
+      - name: Give this build machine a unique name
+        run: |
+          NAME="nella-ci-${{ github.run_id }}-${{ github.run_attempt }}"
+          sudo scutil --set ComputerName "$NAME"
+          sudo scutil --set LocalHostName "$NAME"
+          sudo scutil --set HostName "$NAME"
+
       - name: Show the Xcode toolchain
         run: |
           xcodebuild -version
