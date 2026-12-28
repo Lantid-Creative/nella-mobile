@@ -10,7 +10,13 @@
 // never replaces the 4-digit Nella PIN: the fallback is always to sign out and
 // sign in again with phone number and PIN. The browser build has no app lock.
 import { isNativeShell } from "./native";
+import { secureGet, secureRemove, secureSet } from "./secure-store";
 
+// The on/off setting lives in the protected store (Keychain / Keystore) with
+// the session, so editing the WebView's files cannot switch the lock off.
+// secureGet moves an older localStorage copy across on the first read. Reads
+// are async: until loadLockSetting() has finished the state is "unknown", and
+// the lock screen treats unknown as locked.
 const KEY = "nella.applock.v1";
 
 /** Coming back after this long away asks for the device unlock again. */
@@ -18,10 +24,13 @@ export const RELOCK_AFTER_MS = 5 * 60_000;
 
 type LockSetting = { phone: string; enabled: boolean };
 
-function read(): LockSetting | null {
+/** undefined: not read from the device yet. */
+let setting: LockSetting | null | undefined;
+let loading: Promise<void> | null = null;
+
+function parse(raw: string | null): LockSetting | null {
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return null;
     const v = JSON.parse(raw) as Partial<LockSetting>;
     return typeof v.phone === "string" && typeof v.enabled === "boolean"
       ? { phone: v.phone, enabled: v.enabled }
@@ -31,17 +40,37 @@ function read(): LockSetting | null {
   }
 }
 
-/** True when this customer turned the app lock on, on this device. */
-export function lockEnabled(phone: string | null | undefined): boolean {
-  if (!phone) return false;
-  const setting = read();
-  return !!setting && setting.enabled && setting.phone === phone;
+/** Read the setting once per launch (moving an old localStorage copy into the protected store). */
+export function loadLockSetting(): Promise<void> {
+  loading ??= secureGet(KEY)
+    .then(parse, () => null)
+    .then((stored) => {
+      // A change made while we were reading wins.
+      if (setting === undefined) setting = stored;
+    });
+  return loading;
 }
 
-export function setLockEnabled(phone: string, enabled: boolean): boolean {
+export type LockState = "on" | "off" | "unknown";
+
+/** "unknown" until loadLockSetting() has finished. */
+export function lockState(phone: string | null | undefined): LockState {
+  if (!phone) return "off";
+  if (setting === undefined) return "unknown";
+  return setting && setting.enabled && setting.phone === phone ? "on" : "off";
+}
+
+/** True when this customer turned the app lock on, on this device. */
+export function lockEnabled(phone: string | null | undefined): boolean {
+  return lockState(phone) === "on";
+}
+
+/** Save the setting. Resolves false when the phone could not store it. */
+export async function setLockEnabled(phone: string, enabled: boolean): Promise<boolean> {
   try {
-    if (enabled) localStorage.setItem(KEY, JSON.stringify({ phone, enabled }));
-    else localStorage.removeItem(KEY);
+    if (enabled) await secureSet(KEY, JSON.stringify({ phone, enabled }));
+    else await secureRemove(KEY);
+    setting = enabled ? { phone, enabled } : null;
     return true;
   } catch {
     return false;
@@ -49,11 +78,14 @@ export function setLockEnabled(phone: string, enabled: boolean): boolean {
 }
 
 export function clearLockSetting(): void {
-  try {
-    localStorage.removeItem(KEY);
-  } catch {
-    /* nothing more to do */
-  }
+  setting = null;
+  void secureRemove(KEY).catch(() => undefined);
+}
+
+/** Tests only: forget what was read, as a fresh launch would. */
+export function __resetLockSettingForTests(): void {
+  setting = undefined;
+  loading = null;
 }
 
 /** Whether to ask again after the app was away since `awayAt`. */

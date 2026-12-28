@@ -138,6 +138,18 @@ export interface BizInvoiceRow {
   dueAt: string | null;
   createdAt: string;
 }
+export interface BizPayee {
+  id: string;
+  name: string;
+  accountNo: string;
+  bankCode: string;
+  bankName: string;
+  /** The name the bank confirmed for the account. */
+  accountName: string;
+  verifiedAt: string | null;
+  defaultAmountMinor: number;
+  note: string;
+}
 export interface BizStatementTotals {
   accountNo: string | null;
   from: string;
@@ -198,6 +210,8 @@ export const bizTools = {
   // Reports and statements.
   report: (days: number) => bizCall<BizReport>("reportsSummary", { days }),
   customers: () => bizCall<BizCustomer[]>("customersList"),
+  /** Who paid most in the last `days` days (paid orders and paid invoices in the period). */
+  topCustomers: (days: number) => bizCall<BizCustomer[]>("reportsTopCustomers", { days }),
   statement: (from: string, to: string) =>
     bizCall<BizStatementTotals>("statementGet", { from, to, page: 1 }),
   statementPdf: (from: string, to: string) => bizCall<BizPdf>("statementPdf", { from, to }),
@@ -205,6 +219,19 @@ export const bizTools = {
   invoices: () => bizCall<BizInvoiceRow[]>("invoicesList"),
   invoiceSend: (id: string) => bizCall<{ status: string }>("invoicesSend", { id }),
   invoicePaid: (id: string) => bizCall<BizInvoiceRow>("invoicesPaid", { id }),
+  // Saved payroll payees: each checked with the bank once when saved (payroll-payees.ts).
+  payees: () => bizCall<BizPayee[]>("payeesList"),
+  payeeSave: (p: {
+    id?: string;
+    name: string;
+    accountNo: string;
+    bankCode: string;
+    defaultAmountMinor: number;
+  }) => bizCall<BizPayee>("payeesSave", p),
+  payeeRemove: (id: string) => bizCall<{ ok: boolean }>("payeesRemove", { id }),
+  /** A run from the chosen payees, each at the amount given; it still waits for the owner's PIN. */
+  payPayees: (label: string, payees: Array<{ id: string; amountMinor: number }>) =>
+    bizCall<BizBatch>("payeesPay", { label, payees }),
 };
 
 // ------------------------------------------------------------------ roles --

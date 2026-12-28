@@ -135,24 +135,46 @@ export async function computeProof(
 type StoredKey = { keyId: string; secret: string };
 
 const KEY = (phone: string) => `nella.biometric.v1.${phone}`;
-/** A non-secret marker so screens can tell "on" without touching the protected store. */
+/**
+ * "On" marker, kept in the protected store too (an older build kept it in
+ * localStorage; secureGet moves it across on the first read). Screens read it
+ * synchronously from memory, filled by loadBiometricFlag() at start-up (the
+ * app lock does it, components/app-lock.tsx) and by every change here. Not
+ * read yet counts as off, so the PIN is offered: the safe side.
+ */
 const FLAG = (phone: string) => `nella.biometric.on.${phone}`;
+const flags = new Map<string, boolean>();
 
 function readFlag(phone: string): boolean {
+  return flags.get(phone) === true;
+}
+
+async function writeFlag(phone: string, on: boolean): Promise<void> {
+  flags.set(phone, on);
   try {
-    return localStorage.getItem(FLAG(phone)) === "1";
+    if (on) await secureSet(FLAG(phone), "1");
+    else await secureRemove(FLAG(phone));
   } catch {
-    return false;
+    /* the key itself (readKey) is the source of truth */
   }
 }
 
-function writeFlag(phone: string, on: boolean): void {
+/** Read this customer's marker from the device once per launch. Never throws. */
+export async function loadBiometricFlag(phone: string | null | undefined): Promise<void> {
+  if (!phone || flags.has(phone)) return;
+  let on = false;
   try {
-    if (on) localStorage.setItem(FLAG(phone), "1");
-    else localStorage.removeItem(FLAG(phone));
+    on = (await secureGet(FLAG(phone))) === "1";
   } catch {
-    /* the protected store is the source of truth */
+    on = false;
   }
+  // A change made while we were reading wins.
+  if (!flags.has(phone)) flags.set(phone, on);
+}
+
+/** Tests only: forget what was read, as a fresh launch would. */
+export function __resetBiometricFlagsForTests(): void {
+  flags.clear();
 }
 
 /** Quick, synchronous: did this customer turn on biometric approvals on this phone? */
@@ -174,7 +196,7 @@ async function readKey(phone: string): Promise<StoredKey | null> {
 }
 
 async function forgetKey(phone: string): Promise<void> {
-  writeFlag(phone, false);
+  await writeFlag(phone, false);
   try {
     await secureRemove(KEY(phone));
   } catch {
@@ -261,7 +283,7 @@ export async function enrollBiometric(
     }).catch(() => {});
     return { ok: false, message: "This phone couldn’t store the key safely. Use your PIN." };
   }
-  writeFlag(phone, true);
+  await writeFlag(phone, true);
   return { ok: true };
 }
 
@@ -327,7 +349,7 @@ export async function unlockBiometric(
 ): Promise<UnlockResult> {
   const stored = await readKey(phone);
   if (!stored) {
-    writeFlag(phone, false);
+    await writeFlag(phone, false);
     return {
       ok: false,
       reason: "not_enrolled",

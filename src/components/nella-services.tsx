@@ -1016,7 +1016,10 @@ function AppLockSetting({ user }: { user: PublicUser }) {
     setMessage("");
     try {
       if (enabled) {
-        setLockEnabled(user.phone, false);
+        if (!(await setLockEnabled(user.phone, false))) {
+          setMessage("Nella couldn’t save this setting on this phone.");
+          return;
+        }
         setEnabled(false);
         setMessage("App lock is off. Nella opens without asking for your device unlock.");
         return;
@@ -1026,7 +1029,7 @@ function AppLockSetting({ user }: { user: PublicUser }) {
         setMessage("App lock was not turned on.");
         return;
       }
-      if (!setLockEnabled(user.phone, true)) {
+      if (!(await setLockEnabled(user.phone, true))) {
         setMessage("Nella couldn’t save this setting on this phone.");
         return;
       }

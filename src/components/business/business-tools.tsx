@@ -41,12 +41,13 @@ import {
   reportCsv,
   topCustomers,
   type BizBatch,
+  type BizPayee,
   type BizTool,
   type InvoiceFilter,
   type PayLineInput,
   type ReportGroup,
 } from "@/lib/business-tools";
-import { banks, type Bank } from "@/lib/api";
+import { ApiError, banks, type Bank } from "@/lib/api";
 import { base64Blob } from "@/lib/native-camera";
 import { shareFile } from "@/components/cards/parts";
 import { dayWords, rangeFor } from "@/components/statement-download";
@@ -301,6 +302,7 @@ function PayrollPanel({ businessId, role }: { businessId: string; role: BizRole 
           New payroll run
         </BizButton>
       </BizCard>
+      <SavedPayees businessId={businessId} onCreated={setOpenId} />
       <section className="space-y-2">
         <h2 className="text-sm font-bold">Runs</h2>
         {list.isLoading ? <BizLoading /> : null}
@@ -353,6 +355,301 @@ function PayrollPanel({ businessId, role }: { businessId: string; role: BizRole 
         }}
       />
     </div>
+  );
+}
+
+/**
+ * Saved payees: the people paid every month, each checked with the bank once
+ * when saved (payroll-payees.ts). Tick people, adjust this month's amounts,
+ * and "Pay these people" builds a run the owner approves with their PIN.
+ */
+function SavedPayees({
+  businessId,
+  onCreated,
+}: {
+  businessId: string;
+  onCreated: (batchId: string) => void;
+}) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["biz", businessId, "payees"], queryFn: bizTools.payees });
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [label, setLabel] = useState("");
+  const [editing, setEditing] = useState<BizPayee | "new" | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const refresh = () => void qc.invalidateQueries({ queryKey: ["biz", businessId] });
+  const remove = useMutation({
+    mutationFn: (id: string) => bizTools.payeeRemove(id),
+    onSuccess: (_r, id) => {
+      setRemoving(null);
+      setPicked(({ [id]: _gone, ...rest }) => rest);
+      refresh();
+    },
+  });
+  const chosen = Object.entries(picked);
+  const amounts = chosen.map(([id, v]) => ({ id, amountMinor: koboFromTyped(v) }));
+  const ready = chosen.length > 0 && amounts.every((a) => a.amountMinor >= 10_000);
+  const pay = useMutation({
+    mutationFn: () => bizTools.payPayees(label.trim() || "Payroll", amounts),
+    onSuccess: (b) => {
+      setPicked({});
+      setLabel("");
+      refresh();
+      onCreated(b.id);
+    },
+  });
+  const list = q.data || [];
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-bold">Saved people</h2>
+        <button
+          type="button"
+          className="flex h-9 items-center gap-1 rounded-full px-3 text-sm font-semibold text-primary"
+          onClick={() => setEditing("new")}
+        >
+          <Plus className="size-4" />
+          Add
+        </button>
+      </div>
+      {q.isLoading ? <BizLoading /> : null}
+      <BizError
+        text={
+          q.error
+            ? errorWords(q.error)
+            : remove.error
+              ? errorWords(remove.error)
+              : pay.error
+                ? errorWords(pay.error)
+                : null
+        }
+      />
+      {q.data && !list.length ? (
+        <BizEmpty
+          title="No saved people yet"
+          text="Save the people you pay every month, then pay them all in a few taps."
+        />
+      ) : null}
+      {list.map((p) => {
+        const on = p.id in picked;
+        return (
+          <BizCard key={p.id} className="space-y-2 py-3">
+            <div className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                className="mt-1 size-5 shrink-0 accent-primary"
+                aria-label={`Pay ${p.name || p.accountName}`}
+                checked={on}
+                onChange={(e) =>
+                  setPicked((cur) => {
+                    const next = { ...cur };
+                    if (e.target.checked)
+                      next[p.id] = p.defaultAmountMinor ? String(p.defaultAmountMinor / 100) : "";
+                    else delete next[p.id];
+                    return next;
+                  })
+                }
+              />
+              <div className="min-w-0 flex-1">
+                <p className="break-words font-semibold">{p.name || p.accountName}</p>
+                <p className="break-words text-xs text-muted-foreground">
+                  {p.accountName} · {p.bankName} ··{p.accountNo.slice(-4)}
+                </p>
+              </div>
+              <p className="shrink-0 text-sm font-semibold">
+                {p.defaultAmountMinor ? naira(p.defaultAmountMinor) : "—"}
+              </p>
+            </div>
+            {on ? (
+              <input
+                className={inputClass}
+                inputMode="decimal"
+                aria-label={`Amount for ${p.name || p.accountName} this time (₦)`}
+                placeholder="Amount this time (₦)"
+                value={picked[p.id]}
+                onChange={(e) => setPicked({ ...picked, [p.id]: e.target.value })}
+              />
+            ) : null}
+            {removing === p.id ? (
+              <div className="grid grid-cols-2 gap-2">
+                <BizButton
+                  className="h-10"
+                  variant="destructive"
+                  busy={remove.isPending}
+                  onClick={() => remove.mutate(p.id)}
+                >
+                  Yes, remove
+                </BizButton>
+                <BizButton className="h-10" variant="outline" onClick={() => setRemoving(null)}>
+                  Keep
+                </BizButton>
+              </div>
+            ) : (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="h-9 rounded-full border border-border px-3 text-xs font-semibold"
+                  onClick={() => setEditing(p)}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  className="h-9 rounded-full px-3 text-xs font-semibold text-destructive"
+                  onClick={() => setRemoving(p.id)}
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+          </BizCard>
+        );
+      })}
+      {chosen.length ? (
+        <BizCard className="space-y-2 bg-primary/5">
+          <input
+            className={inputClass}
+            aria-label="Name of this run"
+            placeholder="Name of this run, e.g. December salaries"
+            maxLength={80}
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+          <p className="text-sm">
+            {chosen.length} {chosen.length === 1 ? "person" : "people"} ·{" "}
+            {naira(amounts.reduce((s, a) => s + (a.amountMinor > 0 ? a.amountMinor : 0), 0))} before
+            fees
+          </p>
+          {!ready ? (
+            <p className="text-xs text-muted-foreground">Give everyone ticked at least ₦100.</p>
+          ) : null}
+          <BizButton busy={pay.isPending} disabled={!ready} onClick={() => pay.mutate()}>
+            <Send />
+            Pay these {chosen.length === 1 ? "person" : "people"}
+          </BizButton>
+          <p className="text-xs text-muted-foreground">
+            Next you see the fees. Nothing is paid until the owner approves with their PIN.
+          </p>
+        </BizCard>
+      ) : null}
+      <PayeeSheet businessId={businessId} payee={editing} onClose={() => setEditing(null)} />
+    </section>
+  );
+}
+
+/** Add or change a saved person. A new account or bank is checked with the bank; a new name or amount is not. */
+function PayeeSheet({
+  businessId,
+  payee,
+  onClose,
+}: {
+  businessId: string;
+  payee: BizPayee | "new" | null;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const bankList = useBanks(payee !== null);
+  const [name, setName] = useState("");
+  const [account, setAccount] = useState("");
+  const [bankCode, setBankCode] = useState("");
+  const [amount, setAmount] = useState("");
+  useEffect(() => {
+    const p = payee && payee !== "new" ? payee : null;
+    setName(p?.name ?? "");
+    setAccount(p?.accountNo ?? "");
+    setBankCode(p?.bankCode ?? "");
+    setAmount(p?.defaultAmountMinor ? String(p.defaultAmountMinor / 100) : "");
+  }, [payee]);
+  const save = useMutation({
+    mutationFn: () =>
+      bizTools.payeeSave({
+        ...(payee && payee !== "new" ? { id: payee.id } : {}),
+        name: name.trim(),
+        accountNo: account,
+        bankCode,
+        defaultAmountMinor: amount.trim() ? koboFromTyped(amount) : 0,
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["biz", businessId, "payees"] });
+      onClose();
+    },
+  });
+  useEffect(() => {
+    save.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payee]);
+  const kobo = amount.trim() ? koboFromTyped(amount) : 0;
+  const ready = /^\d{10}$/.test(account) && !!bankCode && (kobo === 0 || kobo >= 10_000);
+  const current = payee && payee !== "new" ? payee : null;
+  return (
+    <Dialog open={payee !== null} onOpenChange={(o) => !o && !save.isPending && onClose()}>
+      <DialogContent className={sheetClass}>
+        <DialogTitle className="break-words pr-10 leading-snug">
+          {current ? "Change saved person" : "Save a person"}
+        </DialogTitle>
+        <div className="space-y-3">
+          <BizField label="Name">
+            <input
+              className={inputClass}
+              value={name}
+              maxLength={80}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Ada Obi"
+            />
+          </BizField>
+          <BizField label="Account number">
+            <input
+              className={inputClass}
+              inputMode="numeric"
+              maxLength={10}
+              placeholder="0123456789"
+              value={account}
+              onChange={(e) => setAccount(e.target.value.replace(/\D/g, ""))}
+            />
+          </BizField>
+          <BizField label="Bank">
+            <select
+              className={inputClass}
+              value={bankCode}
+              onChange={(e) => setBankCode(e.target.value)}
+            >
+              <option value="">Choose a bank</option>
+              {current && !bankList.some((b) => b.code === current.bankCode) ? (
+                <option value={current.bankCode}>{current.bankName}</option>
+              ) : null}
+              {bankList.map((b) => (
+                <option key={b.code} value={b.code}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </BizField>
+          <BizField
+            label="Usual amount (₦, optional)"
+            hint={kobo > 0 && kobo < 10_000 ? "At least ₦100." : undefined}
+          >
+            <input
+              className={inputClass}
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </BizField>
+          {current?.accountName ? (
+            <p className="text-xs text-muted-foreground">
+              The bank says this account is {current.accountName}.
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Nella checks the account name with the bank when you save.
+            </p>
+          )}
+          <BizError text={save.error ? errorWords(save.error) : null} />
+          <BizButton busy={save.isPending} disabled={!ready} onClick={() => save.mutate()}>
+            Save
+          </BizButton>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1374,9 +1671,17 @@ function ReportsPanel({
     queryKey: ["biz", businessId, "report", days],
     queryFn: () => bizTools.report(Number(days)),
   });
+  // Who paid most in the chosen period; an older server without it gives the all-time list.
   const customers = useQuery({
-    queryKey: ["biz", businessId, "customers"],
-    queryFn: bizTools.customers,
+    queryKey: ["biz", businessId, "topCustomers", days],
+    queryFn: async () => {
+      try {
+        return { period: true, list: await bizTools.topCustomers(Number(days)) };
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.status !== 404) throw e;
+        return { period: false, list: topCustomers(await bizTools.customers()) };
+      }
+    },
     retry: false,
   });
   const batches = useQuery({
@@ -1385,7 +1690,7 @@ function ReportsPanel({
     retry: false,
   });
   const r = report.data;
-  const top = useMemo(() => topCustomers(customers.data || []), [customers.data]);
+  const top = useMemo(() => topCustomers(customers.data?.list || []), [customers.data]);
   const payouts = useMemo(() => payoutsIn(batches.data || [], Number(days)), [batches.data, days]);
   const rows = useMemo(() => (r ? groupDays(r.days_, group) : []), [r, group]);
   const shareCsv = async () => {
@@ -1487,7 +1792,11 @@ function ReportsPanel({
           {top.length ? (
             <section className="space-y-1">
               <h2 className="text-sm font-bold">Top customers</h2>
-              <p className="text-xs text-muted-foreground">All time, by what they have spent.</p>
+              <p className="text-xs text-muted-foreground">
+                {customers.data?.period
+                  ? "By what they paid in this period."
+                  : "All time, by what they have spent."}
+              </p>
               {top.map((c) => (
                 <div
                   key={c.id}

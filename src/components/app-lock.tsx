@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { LockKeyhole } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
 import { useBackHandler } from "@/hooks/use-back-handler";
 import { currentUser, initSession } from "@/lib/api";
-import { lockEnabled, shouldRelock, verifyDeviceOwner } from "@/lib/app-lock";
+import { loadLockSetting, lockState, shouldRelock, verifyDeviceOwner } from "@/lib/app-lock";
+import { loadBiometricFlag } from "@/lib/biometric-approval";
 import { logout } from "@/lib/logout";
 import { isNativeShell, onAppStateChange } from "@/lib/native";
 
@@ -17,6 +18,9 @@ import { isNativeShell, onAppStateChange } from "@/lib/native";
 export function AppLock() {
   const navigate = useNavigate();
   const [locked, setLocked] = useState(false);
+  // Native: covered from the first paint until the lock setting has been read
+  // from the protected store (a few ms), so nothing private shows unlocked.
+  const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const awayAt = useRef<number | null>(null);
@@ -41,14 +45,43 @@ export function AppLock() {
     }
   }, []);
 
-  useEffect(() => {
+  // Layout effect: the cover is up before the first frame is painted.
+  useLayoutEffect(() => {
     if (!isNativeShell()) return;
     let cancelled = false;
-    void initSession().then(() => {
-      if (cancelled || !lockEnabled(currentUser()?.phone)) return;
+    let settled = false;
+    setPending(true);
+    const settle = (state: "on" | "off" | "unknown") => {
+      if (cancelled || settled) return;
+      settled = true;
+      setPending(false);
+      // Unknown counts as locked: the device unlock, or sign in again.
+      if (state === "off") return;
       setLocked(true);
       void unlock();
-    });
+    };
+    // A protected store that never answers must not hold the app on a blank
+    // screen: after 3 s the lock screen (device unlock, or sign in again)
+    // replaces the cover, unless we know nobody is signed in.
+    let sessionRead = false;
+    const fallback = window.setTimeout(() => {
+      const user = currentUser();
+      settle(user ? lockState(user.phone) : sessionRead ? "off" : "unknown");
+    }, 3_000);
+    void Promise.all([
+      initSession().then(() => {
+        sessionRead = true;
+      }),
+      loadLockSetting(),
+    ])
+      .then(() => {
+        const phone = currentUser()?.phone;
+        // Biometric approvals' marker, read once now so the approval sheet knows.
+        void loadBiometricFlag(phone);
+        settle(lockState(phone));
+      })
+      .catch(() => settle(currentUser() ? "unknown" : "off"))
+      .finally(() => window.clearTimeout(fallback));
     const stop = onAppStateChange((active) => {
       if (prompting.current) return;
       if (!active) {
@@ -57,13 +90,14 @@ export function AppLock() {
       }
       const away = awayAt.current;
       awayAt.current = null;
-      if (lockEnabled(currentUser()?.phone) && shouldRelock(away)) {
+      if (lockState(currentUser()?.phone) !== "off" && shouldRelock(away)) {
         setLocked(true);
         void unlock();
       }
     });
     return () => {
       cancelled = true;
+      window.clearTimeout(fallback);
       stop();
     };
   }, [unlock]);
@@ -74,6 +108,15 @@ export function AppLock() {
     if (isNativeShell()) void import("@capacitor/app").then(({ App }) => App.exitApp());
   });
 
+  if (pending && !locked)
+    return (
+      <div
+        aria-hidden="true"
+        // data-app-lock: notification taps wait for this to go, as for the lock.
+        data-app-lock=""
+        className="splash-surface pointer-events-auto fixed inset-0 z-[100]"
+      />
+    );
   if (!locked) return null;
   return (
     <div
