@@ -546,11 +546,19 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn }: Props) {
             <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
               By continuing you agree to Nella's{" "}
               {/* Opened over the app (in-app browser) so the answers typed so far stay put. */}
-              <a href={TERMS_URL} onClick={externalClick} className="font-semibold text-primary">
+              <a
+                href={TERMS_URL}
+                onClick={externalClick}
+                className="tap-44 font-semibold text-primary"
+              >
                 Terms
               </a>{" "}
               and{" "}
-              <a href={PRIVACY_URL} onClick={externalClick} className="font-semibold text-primary">
+              <a
+                href={PRIVACY_URL}
+                onClick={externalClick}
+                className="tap-44 font-semibold text-primary"
+              >
                 Privacy notice
               </a>
               . Your account is held with our CBN-licensed partner bank.

@@ -10,6 +10,7 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
+import jakartaLatin from "../assets/fonts/plus-jakarta-sans-latin.woff2?url";
 import { themeBootScript, useThemeSync } from "../lib/theme";
 import { useNativeShell } from "../hooks/use-native-shell";
 import { useAppSession } from "../hooks/use-app-session";
@@ -17,6 +18,7 @@ import { AppLock } from "../components/app-lock";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { installChunkErrorRecovery, reloadOnceForChunkError } from "../lib/chunk-reload";
 import { AppErrorScreen } from "../components/error-boundary";
+import { markStartup } from "../lib/diag";
 
 installChunkErrorRecovery();
 
@@ -55,12 +57,22 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "description", content: "Chat with Nella, your money assistant." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
+      // <meta> tags: listed under links they rendered as <link name=…> and did nothing.
+      { name: "theme-color", content: "#080D18" },
+      { name: "mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
+      { name: "apple-mobile-web-app-title", content: "Nella" },
     ],
+    // The font ships inside the app (styles.css @font-face): a Google Fonts
+    // stylesheet here blocked the first paint on the network at every cold start.
     links: [
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
       {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap",
+        rel: "preload",
+        href: jakartaLatin,
+        as: "font",
+        type: "font/woff2",
+        crossOrigin: "anonymous",
       },
       {
         rel: "stylesheet",
@@ -69,11 +81,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "icon", type: "image/png", href: "/favicon.png" },
       { rel: "apple-touch-icon", href: "/icons/icon-192.webp" },
       { rel: "manifest", href: "/manifest.webmanifest" },
-      { name: "theme-color", content: "#080D18" },
-      { name: "mobile-web-app-capable", content: "yes" },
-      { name: "apple-mobile-web-app-capable", content: "yes" },
-      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
-      { name: "apple-mobile-web-app-title", content: "Nella" },
     ],
   }),
   shellComponent: RootShell,
@@ -106,6 +113,7 @@ function useHideSplashWhenDrawn() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const id = requestAnimationFrame(() => {
+      markStartup("first_screen");
       void import("@capacitor/core")
         .then(({ Capacitor }) =>
           Capacitor.isNativePlatform()

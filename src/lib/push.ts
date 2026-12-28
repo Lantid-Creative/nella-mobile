@@ -380,6 +380,20 @@ export function takePendingPushOpen(): PushOpenDetail | null {
  * valid (before signOut()). The chat history stays on the phone; only the
  * pushes stop. Never throws.
  */
+/**
+ * Sign-out, phone half: forget this phone’s push token and clear what is
+ * showing. The server drops the token itself when the session is logged out.
+ */
+export function forgetPushLocally(): void {
+  currentToken = null;
+  writeFlag(TOKEN_KEY, null);
+  const p = platform();
+  if (!p) return;
+  void pushAvailable(p)
+    .then((ok) => (ok ? clearDelivered() : undefined))
+    .catch(() => undefined);
+}
+
 export async function unregisterPush(): Promise<void> {
   if (!isNativeShell()) return;
   const token = currentToken ?? readFlag(TOKEN_KEY);

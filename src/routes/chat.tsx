@@ -66,6 +66,7 @@ import {
   startPayment,
   type MoneyRequestPlan,
   type PaymentConversation,
+  type PaymentField,
 } from "@/lib/chat-payments";
 import {
   SERVICE_LABELS,
@@ -86,8 +87,9 @@ import {
   isYes,
   mergeBankChoices,
 } from "@/lib/chat-intents";
-import { bestEffort, logout } from "@/lib/logout";
-import { clearWhatsAppCursor, pollWhatsApp, type WhatsAppItem } from "@/lib/whatsapp-sync";
+import { logout } from "@/lib/logout";
+import { markAction, markStartup } from "@/lib/diag";
+import { pollWhatsApp, type WhatsAppItem } from "@/lib/whatsapp-sync";
 import { APP_RESUME_EVENT } from "@/lib/native";
 import { FEATURES } from "@/lib/features";
 import { pickBillItem, planChoiceLabel } from "@/lib/bill-items";
@@ -119,7 +121,6 @@ import { SettingsSheet, type SettingsSection } from "@/components/settings/setti
 import { BiometricEnroll } from "@/components/settings/biometric-enroll";
 import type { Approval, Card as LiveCard, CardContext, InboxItem } from "@/lib/cards";
 import {
-  clearInboxCursor,
   converse,
   isOfflineError,
   moneyIntent,
@@ -138,7 +139,6 @@ import {
   forgetIfRevoked,
   isPinRequired,
   markBiometricOffered,
-  revokeBiometric,
   shouldOfferBiometric,
   unlockBiometric,
   type BiometricSupport,
@@ -151,7 +151,6 @@ import {
   PUSH_OPEN_EVENT,
   PUSH_RECEIVED_EVENT,
   takePendingPushOpen,
-  unregisterPush,
   type PushOpenDetail,
   type PushReceivedDetail,
 } from "@/lib/push";
@@ -714,12 +713,16 @@ function ChatPage() {
   const showReceipt = async (reference: string) => {
     try {
       const r = await fetchReceipt(reference);
-      nellaSays([
-        {
-          text: "Here's your receipt.",
-          card: { kind: "receipt", title: r.title, amount: r.amount, rows: r.rows, reference },
-        },
-      ]);
+      // It already waited on the network: no extra typing pause.
+      nellaSays(
+        [
+          {
+            text: "Here's your receipt.",
+            card: { kind: "receipt", title: r.title, amount: r.amount, rows: r.rows, reference },
+          },
+        ],
+        200,
+      );
     } catch (error) {
       say(
         error instanceof ApiError ? error.message : "I couldn't find a receipt for that reference.",
@@ -1066,7 +1069,8 @@ function ChatPage() {
     if (outcome.state === "done") {
       setPayment(null);
       setChatChoices([]);
-      sayPrivately(outcome.message);
+      // The money moved: say so now, without the usual typing pause.
+      nellaSays([{ text: outcome.message, ephemeral: true }], 0);
       void showReceipt(reference);
       return;
     }
@@ -1514,6 +1518,7 @@ function ChatPage() {
   };
 
   const send = (raw: string) => {
+    markAction("send_tapped");
     const t = raw.trim();
     if (!t || busyNow() || !user) return;
     if (
@@ -1770,6 +1775,43 @@ function ChatPage() {
     [],
   );
 
+  // The thread is memoised: typing in the composer re-renders this page on
+  // every key, and redrawing every bubble and card each time made typing lag
+  // on slower phones. Its handlers are stable and read the latest state.
+  const threadRef = useRef({ retry, refetch, patch, send });
+  threadRef.current = { retry, refetch, patch, send };
+  const onThreadEarlier = useCallback(() => {
+    const element = scrollRef.current;
+    const height = element?.scrollHeight ?? 0;
+    const top = element?.scrollTop ?? 0;
+    followsBottom.current = false;
+    setVisibleCount((count) => count + 40);
+    requestAnimationFrame(() => {
+      if (element) element.scrollTop = top + element.scrollHeight - height;
+    });
+  }, []);
+  const onThreadEditPreview = useCallback((field: PaymentField) => {
+    setApproval(null);
+    threadRef.current.send(`Change ${field === "destination" ? "number" : field}`);
+  }, []);
+  const onThreadChoice = useCallback((choice: string) => threadRef.current.send(choice), []);
+  const onThreadReply = useCallback((m: ChatMsg) => {
+    setReplyingTo(m);
+    inputRef.current?.focus();
+  }, []);
+  const onThreadPatch = useCallback(
+    (id: string, fn: (m: ChatMsg) => ChatMsg) => threadRef.current.patch(id, fn),
+    [],
+  );
+  const onThreadRetry = useCallback((m: ChatMsg) => threadRef.current.retry(m), []);
+  const onThreadRefetch = useCallback((m: ChatMsg) => threadRef.current.refetch(m), []);
+
+  // Hang detector: app start to the chat being usable (once per launch).
+  const chatShown = !!user;
+  useEffect(() => {
+    if (chatShown) markStartup("chat_ready");
+  }, [chatShown]);
+
   if (!user) return <div className="min-h-screen bg-background" />;
   const previews = msgs.flatMap((message) =>
     message.card?.kind === "preview" ? [message.card.preview] : [],
@@ -2014,22 +2056,13 @@ function ChatPage() {
             reply.cancel();
             generation.current++;
             setLoggingOut(true);
-            const leaving = user.phone;
-            // While the session still works: stop pushes to this phone and
-            // take back its biometric key.
-            void Promise.all([
-              bestEffort(unregisterPush),
-              bestEffort(() => revokeBiometric(leaving)),
-            ])
-              .then(() => {
-                clearInboxCursor(leaving);
-                clearWhatsAppCursor(leaving);
-                return logout();
-              })
-              .finally(() => {
-                setLoggingOut(false);
-                navigate({ to: "/auth", replace: true });
-              });
+            markAction("logout_tapped");
+            // Instant: the phone side goes now, the server is told in the
+            // background (logout.ts). The chat stays on the phone.
+            void logout().finally(() => {
+              setLoggingOut(false);
+              navigate({ to: "/auth", replace: true });
+            });
           }}
         />
         <AccountSwitcherSheet
@@ -2116,37 +2149,21 @@ function ChatPage() {
             <ChatThread
               msgs={msgs}
               visibleCount={visibleCount}
-              onEarlier={() => {
-                const element = scrollRef.current;
-                const height = element?.scrollHeight ?? 0;
-                const top = element?.scrollTop ?? 0;
-                followsBottom.current = false;
-                setVisibleCount((count) => count + 40);
-                requestAnimationFrame(() => {
-                  if (element) element.scrollTop = top + element.scrollHeight - height;
-                });
-              }}
+              onEarlier={onThreadEarlier}
               account={user}
-              editPreviewFor={(m) =>
-                payment?.field === "review" && m.id === latestPreviewId && !typing
-                  ? (field) => {
-                      setApproval(null);
-                      send(`Change ${field === "destination" ? "number" : field}`);
-                    }
-                  : undefined
+              editablePreviewId={
+                payment?.field === "review" && !typing ? (latestPreviewId ?? null) : null
               }
+              onEditPreview={onThreadEditPreview}
               typing={typing}
               choices={chatChoices}
               choiceQuery={choiceQuery}
               onChoiceQuery={setChoiceQuery}
-              onChoice={(choice) => send(choice)}
-              onReply={(m) => {
-                setReplyingTo(m);
-                inputRef.current?.focus();
-              }}
-              onPatch={patch}
-              onRetry={retry}
-              onRefetch={refetch}
+              onChoice={onThreadChoice}
+              onReply={onThreadReply}
+              onPatch={onThreadPatch}
+              onRetry={onThreadRetry}
+              onRefetch={onThreadRefetch}
               refetching={refetching}
               ctx={ctx}
             />

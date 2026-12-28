@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from "react";
+import { memo, useState, type ComponentProps } from "react";
 import { AlertCircle, ChevronRight, RefreshCw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CardView } from "@/components/cards";
@@ -20,13 +20,18 @@ const time = (at: number) =>
  * The conversation: day separators, grouped bubbles, Nella's live cards at
  * full width, tap-for-time, failed sends with retry, the typing bubble and
  * the in-thread choices of a payment being prepared.
+ *
+ * Memoised: the chat page re-renders on every key typed in the composer, and
+ * the thread only needs to redraw when its own props change (the page passes
+ * stable handlers).
  */
-export function ChatThread({
+export const ChatThread = memo(function ChatThread({
   msgs,
   visibleCount,
   onEarlier,
   account,
-  editPreviewFor,
+  editablePreviewId,
+  onEditPreview,
   typing,
   choices,
   choiceQuery,
@@ -43,8 +48,9 @@ export function ChatThread({
   visibleCount: number;
   onEarlier: () => void;
   account: { accountNumber: string | null; bankName: string };
-  /** The edit handler for the preview under review, if this message is it. */
-  editPreviewFor: (m: ChatMsg) => ComponentProps<typeof MessageContent>["onEditPreview"];
+  /** The preview under review, which alone offers edits (null: none). */
+  editablePreviewId: string | null;
+  onEditPreview: NonNullable<ComponentProps<typeof MessageContent>["onEditPreview"]>;
   typing: boolean;
   choices: string[];
   choiceQuery: string;
@@ -113,7 +119,11 @@ export function ChatThread({
                     }
                   >
                     <ErrorBoundary name="chat_message" resetKey={m} variant="inline">
-                      <MessageContent m={m} account={account} onEditPreview={editPreviewFor(m)} />
+                      <MessageContent
+                        m={m}
+                        account={account}
+                        onEditPreview={m.id === editablePreviewId ? onEditPreview : undefined}
+                      />
                     </ErrorBoundary>
                   </MessageGestures>
                 </div>
@@ -252,4 +262,4 @@ export function ChatThread({
         ))}
     </div>
   );
-}
+});

@@ -11,6 +11,7 @@ import {
 import { BiometricIcon } from "./biometric-icon";
 import { biometricLabel, unlockBiometric, type BiometricKind } from "@/lib/biometric-approval";
 import type { Approval, CardContext } from "@/lib/cards";
+import { markAction } from "@/lib/diag";
 
 export type ApprovalRequest = Parameters<CardContext["approve"]>[0];
 
@@ -45,6 +46,7 @@ export function ApprovalSheet({
     if (done.current) return;
     done.current = true;
     setPin("");
+    if (approval) markAction("pin" in approval ? "card_pin_submitted" : "card_biometric_submitted");
     onResult(approval);
   };
 

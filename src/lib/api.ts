@@ -7,6 +7,8 @@
 // UNAUTHORIZED_EVENT fires), and every money call goes through the v1
 // surface the server actually implements.
 
+import { recordRequest, startDiag } from "./diag";
+
 const DEFAULT_BASE = "https://usenella.com";
 
 /** Store builds talk to production; dev builds can point at dev.usenella.com. */
@@ -330,29 +332,56 @@ interface ErrorEnvelope {
 
 type CallInit = RequestInit & { timeoutMs?: number };
 
+/**
+ * Every request has a time limit, so a bad connection ends in a clear
+ * message instead of a spinner that never stops. Money executes pass their
+ * own longer limit (and a lost answer is settled by payment-reconcile, never
+ * re-sent blind); uploads get longer too.
+ */
+export const DEFAULT_TIMEOUT_MS = 15_000;
+export const UPLOAD_TIMEOUT_MS = 60_000;
+
+const isUpload = (body: unknown) =>
+  (typeof FormData !== "undefined" && body instanceof FormData) ||
+  (typeof Blob !== "undefined" && body instanceof Blob);
+
 async function call<T>(path: string, init: CallInit = {}): Promise<T> {
-  const { timeoutMs, ...request } = init;
-  const controller = timeoutMs ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const { timeoutMs: asked, ...request } = init;
+  const timeoutMs = asked ?? (isUpload(request.body) ? UPLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // A caller's own signal (a cancelled reply) still cancels the request.
+  const outer = request.signal;
+  if (outer) {
+    if (outer.aborted) controller.abort();
+    else outer.addEventListener("abort", () => controller.abort(), { once: true });
+  }
+  const method = request.method ?? "GET";
+  const began = Date.now();
   let res: Response;
+  let text: string;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...request,
-      ...(controller ? { signal: controller.signal } : {}),
+      signal: controller.signal,
       headers: {
         accept: "application/json",
         ...(request.body ? { "content-type": "application/json" } : {}),
         ...(request.headers || {}),
       },
     });
+    // The limit covers the whole answer, not just its first byte.
+    text = await res.text();
   } catch {
-    if (controller?.signal.aborted)
+    if (controller.signal.aborted && !outer?.aborted) {
+      recordRequest(path, method, Date.now() - began, "timeout");
       throw new ApiError(0, "timeout", "Nella took too long to answer. Check your connection.");
+    }
     throw new ApiError(0, "offline", "You’re offline. Check your connection and try again.");
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
   }
-  const text = await res.text();
+  recordRequest(path, method, Date.now() - began, res.status);
   let body: unknown = null;
   try {
     body = text ? JSON.parse(text) : null;
@@ -375,6 +404,9 @@ async function call<T>(path: string, init: CallInit = {}): Promise<T> {
 function authHeaders(token: string): Record<string, string> {
   return { authorization: `Bearer ${token}`, "x-nella-device": deviceId() };
 }
+
+// The hang detector sends its batches with this session (see diag.ts).
+startDiag(API_BASE, () => (session ? authHeaders(session.accessToken) : {}));
 
 /** Refresh this long before the access token runs out. */
 const REFRESH_EARLY_MS = 60_000;
@@ -558,23 +590,39 @@ export async function signIn(phone: string, pin: string): Promise<SignInResult> 
   return { user };
 }
 
-/** End the session here and on the server. Resolves once the local copy is gone. */
-export async function signOut(): Promise<void> {
+/**
+ * Sign-out, phone half: the session leaves the phone now, with no network.
+ * Returns the access token the server half needs (null: nobody signed in).
+ */
+export async function endSessionLocally(): Promise<string | null> {
   await initSession();
   const had = session;
   clearSession();
   await writes;
-  if (!had) return;
-  // Best effort: the local session is gone either way.
+  return had?.accessToken ?? null;
+}
+
+/**
+ * Sign-out, server half: revokes the session, this device’s push tokens and
+ * its business proof (api.mobile.v1.auth.logout). Best effort with the token
+ * captured before the session left the phone; it never throws.
+ */
+export async function logoutOnServer(accessToken: string): Promise<void> {
   try {
     await call("/api/mobile/v1/auth/logout", {
       method: "POST",
-      headers: authHeaders(had.accessToken),
+      headers: authHeaders(accessToken),
       timeoutMs: 8_000,
     });
   } catch {
-    /* offline, or already expired */
+    /* offline, or already expired: the session runs out on the server */
   }
+}
+
+/** End the session here and on the server. Resolves once the local copy is gone. */
+export async function signOut(): Promise<void> {
+  const token = await endSessionLocally();
+  if (token) await logoutOnServer(token);
 }
 
 /**
@@ -931,18 +979,33 @@ export async function adoptSession(res: {
   return user;
 }
 
+/** Statement PDFs and receipt pictures can be large: a longer limit than JSON calls. */
+const BLOB_TIMEOUT_MS = 45_000;
+
 /** An authenticated binary download (statement PDF). One silent refresh on 401. */
 export async function apiBlob(path: string, init: RequestInit = {}): Promise<Blob> {
   await initSession();
   if (!session) throw unauthorized();
   const attempt = async (token: string) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), BLOB_TIMEOUT_MS);
+    const began = Date.now();
     try {
-      return await fetch(`${API_BASE}${path}`, {
+      const res = await fetch(`${API_BASE}${path}`, {
         ...init,
+        signal: controller.signal,
         headers: { ...authHeaders(token), ...(init.headers || {}) },
       });
+      recordRequest(path, init.method ?? "GET", Date.now() - began, res.status);
+      return res;
     } catch {
+      if (controller.signal.aborted) {
+        recordRequest(path, init.method ?? "GET", Date.now() - began, "timeout");
+        throw new ApiError(0, "timeout", "Nella took too long to answer. Check your connection.");
+      }
       throw new ApiError(0, "offline", "You’re offline. Check your connection and try again.");
+    } finally {
+      clearTimeout(timer);
     }
   };
   let res = await attempt(session.accessToken);

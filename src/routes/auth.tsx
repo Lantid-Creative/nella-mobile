@@ -1,6 +1,6 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, LockKeyhole, MessageCircle, Store } from "lucide-react";
+import { ArrowRight, Loader2, LockKeyhole, MessageCircle, Store } from "lucide-react";
 import {
   currentUser,
   hasPersonalAccount,
@@ -14,6 +14,8 @@ import { launchPath, rememberSide } from "@/lib/account-side";
 import { formatPhone, loginPinReady, normalizePhone, signInError } from "@/lib/mobile-ux";
 import { forgetAccount, rememberAccount, rememberedAccount } from "@/lib/remembered-account";
 import { DigitBoxes, PhoneField } from "@/components/auth-fields";
+import { markAction } from "@/lib/diag";
+import { useBusyFeedback } from "@/hooks/use-busy-feedback";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
 import { SignupFlow } from "@/components/signup-flow";
@@ -62,6 +64,17 @@ function AuthPage() {
   // Where a signed-in customer goes: business-only to the business side, the
   // rest to the side they used last.
   const enter = (user: PublicUser | null) => navigate({ to: launchPath(user), replace: true });
+  const slow = useBusyFeedback(busy, "signin");
+
+  // The chat is where a PIN leads: fetch its code while they type, so the
+  // fourth digit opens it without a wait.
+  const router = useRouter();
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void router.preloadRoute({ to: "/chat" }).catch(() => undefined);
+    }, 300);
+    return () => window.clearTimeout(id);
+  }, [router]);
 
   useEffect(() => {
     let cancelled = false;
@@ -90,6 +103,7 @@ function AuthPage() {
       return;
     }
     setBusy(true);
+    markAction("signin_pin");
     try {
       const res = await signIn(normalized, value);
       rememberAccount(normalized, res.user.fullName, !hasPersonalAccount(res.user));
@@ -289,6 +303,15 @@ function AuthPage() {
                   if (!busy && loginPinReady(phone, value)) void login(value);
                 }}
               />
+              {busy && (
+                <p
+                  role="status"
+                  className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground"
+                >
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                  {slow ? "Still working — your connection is slow." : "Checking your PIN…"}
+                </p>
+              )}
               {error && (
                 <p
                   id="auth-error"
@@ -340,6 +363,7 @@ function AuthPage() {
               disabled={busy}
               className="h-14 w-full rounded-2xl text-base font-bold shadow-glow"
             >
+              {busy && <Loader2 className="animate-spin" aria-hidden />}
               {busy ? "Logging in…" : "Log in"}
               {!busy && <ArrowRight />}
             </Button>

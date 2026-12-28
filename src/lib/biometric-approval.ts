@@ -20,7 +20,7 @@
 //   proof = base64url(HMAC-SHA256(secret, `${challenge}|${purpose}|${reference}`))
 //
 // The HMAC key is the secret's 32 raw bytes (the base64url string decoded).
-import { ApiError, apiRequest } from "./api";
+import { ApiError, apiPublic, apiRequest } from "./api";
 import type { Approval, ApprovalPurpose } from "./cards";
 import { isNativeShell } from "./native";
 import { secureGet, secureRemove, secureSet } from "./secure-store";
@@ -266,6 +266,30 @@ export async function enrollBiometric(
 }
 
 /** Turn biometric approvals off on this phone, here and on the server. */
+/** Sign-out, phone half: the key leaves this phone. Returns its id for the server half. */
+export async function forgetBiometricLocally(phone: string): Promise<string | null> {
+  const key = await readKey(phone);
+  await forgetKey(phone);
+  return key?.keyId ?? null;
+}
+
+/**
+ * Sign-out, server half: revoke the key with the token captured before the
+ * session left the phone. Best effort, never throws.
+ */
+export async function revokeBiometricOnServer(keyId: string, accessToken: string): Promise<void> {
+  try {
+    await apiPublic(`${BASE}/revoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ keyId }),
+      timeoutMs: 6_000,
+    });
+  } catch {
+    /* the server also revokes on PIN change, reset and freeze */
+  }
+}
+
 export async function revokeBiometric(phone: string): Promise<void> {
   const key = await readKey(phone);
   await forgetKey(phone);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { DigitBoxes } from "@/components/auth-fields";
-import { LockKeyhole, ShieldCheck } from "lucide-react";
+import { Loader2, LockKeyhole, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,6 +15,8 @@ import { countdownLabel } from "@/lib/chat-ux";
 import type { ReceiptPreview } from "@/lib/app-provisions";
 import { biometricLabel, type BiometricKind } from "@/lib/biometric-approval";
 import { UNKNOWN_MESSAGE, type PaymentOutcome } from "@/lib/payment-reconcile";
+import { markAction, markScreen } from "@/lib/diag";
+import { useBusyFeedback } from "@/hooks/use-busy-feedback";
 
 const DETAIL_ROWS = [
   "Recipient account",
@@ -84,6 +86,13 @@ export function PaymentApproval({
   const pinRef = useRef<HTMLInputElement>(null);
   const expired = typeof expiresAt === "number" && now >= expiresAt;
   const label = biometric ? biometricLabel(biometric.kind) : "biometrics";
+  // The bank's own send takes a few seconds: after 2.5 s say it is still working.
+  const slow = useBusyFeedback(busy && !checking, "approval");
+
+  useEffect(() => {
+    markScreen("approval");
+    return () => markScreen(null);
+  }, []);
 
   useEffect(() => {
     if (typeof expiresAt !== "number") return;
@@ -142,7 +151,8 @@ export function PaymentApproval({
   const submitPin = async (value: string) => {
     if (busyRef.current || finished || expired) return;
     busyRef.current = true;
-    setPin("");
+    markAction("pin_submitted");
+    // The four dots stay filled while it sends: the PIN visibly landed.
     setBusy(true);
     setError("");
     try {
@@ -159,6 +169,7 @@ export function PaymentApproval({
       onSettled({ state: "unknown", message: UNKNOWN_MESSAGE });
     } finally {
       busyRef.current = false;
+      setPin("");
       setBusy(false);
       setChecking(false);
     }
@@ -167,6 +178,7 @@ export function PaymentApproval({
   const submitBiometric = async () => {
     if (!onApproveBiometric || busyRef.current || finished || expired) return;
     busyRef.current = true;
+    markAction("biometric_submitted");
     setBusy(true);
     setError("");
     setNote("");
@@ -219,15 +231,17 @@ export function PaymentApproval({
         .join(" · ");
   const status = checking
     ? "We couldn’t confirm your payment yet — checking with Nella. Don’t close the app or send it again."
-    : busy
-      ? mode === "biometric"
-        ? `Waiting for your ${label}…`
-        : "Sending your payment…"
-      : expired
-        ? "This quote expired after 3 minutes, so nothing was sent. Go back and approve again for a fresh quote."
-        : mode === "biometric"
-          ? `Your ${label} approves this payment on this phone. Nella never asks for your PIN in chat.`
-          : "Your PIN approves this payment. Nella never asks for it in chat.";
+    : slow
+      ? "Still working — the bank is confirming your payment. Don’t close the app or send it again."
+      : busy
+        ? mode === "biometric"
+          ? `Waiting for your ${label}…`
+          : "Sending your payment…"
+        : expired
+          ? "This quote expired after 3 minutes, so nothing was sent. Go back and approve again for a fresh quote."
+          : mode === "biometric"
+            ? `Your ${label} approves this payment on this phone. Nella never asks for your PIN in chat.`
+            : "Your PIN approves this payment. Nella never asks for it in chat.";
 
   return (
     <Dialog
@@ -280,7 +294,8 @@ export function PaymentApproval({
               <BiometricIcon kind={biometric.kind} className="!size-6" />
               {busy ? `Waiting for your ${label}…` : `Approve with ${label}`}
             </Button>
-            <p role="status" className="text-xs text-muted-foreground">
+            <p role="status" className="flex items-start gap-1.5 text-xs text-muted-foreground">
+              {busy && <Loader2 className="mt-px h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />}
               {status}
             </p>
             {note && <p className="text-sm text-foreground">{note}</p>}
@@ -335,7 +350,8 @@ export function PaymentApproval({
                 />
               </div>
             </div>
-            <p role="status" className="text-xs text-muted-foreground">
+            <p role="status" className="flex items-start gap-1.5 text-xs text-muted-foreground">
+              {busy && <Loader2 className="mt-px h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />}
               {status}
             </p>
             {error && (
@@ -344,8 +360,8 @@ export function PaymentApproval({
               </p>
             )}
             <Button type="submit" disabled={locked || pin.length !== 4} className="h-12 w-full">
-              <ShieldCheck />
-              {busy ? "Processing…" : "Confirm payment"}
+              {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ShieldCheck />}
+              {busy ? "Sending…" : "Confirm payment"}
             </Button>
             <Button
               type="button"

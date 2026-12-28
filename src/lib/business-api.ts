@@ -333,6 +333,8 @@ export async function forgetBusiness(): Promise<void> {
 /** The dashboard said the business session is gone. */
 export class BusinessSignedOut extends Error {}
 
+const BIZ_CALL_TIMEOUT_MS = 30_000;
+
 /**
  * One dashboard function, as the web dashboard calls it. A run-out session is
  * opened again once (the device already proved its number); a refusal comes
@@ -344,8 +346,12 @@ export async function bizCall<T>(fn: string, args: Record<string, unknown> = {})
   if (current.expiresAt - Date.now() < 60_000) current = await openBusiness(current.business.id);
   const attempt = async (token: string) => {
     let res: Response;
+    // A time limit, so a bad connection ends in a message, not an endless spinner.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), BIZ_CALL_TIMEOUT_MS);
     try {
       res = await fetch(`${apiBase()}/api/merchant/call`, {
+        signal: controller.signal,
         method: "POST",
         headers: {
           accept: "application/json",
@@ -356,7 +362,15 @@ export async function bizCall<T>(fn: string, args: Record<string, unknown> = {})
         body: JSON.stringify({ fn, args }),
       });
     } catch {
+      if (controller.signal.aborted)
+        throw new ApiError(
+          0,
+          "timeout",
+          "Nella took too long to answer. Check your connection, then look before you try again.",
+        );
       throw new ApiError(0, "offline", "You’re offline. Check your connection and try again.");
+    } finally {
+      clearTimeout(timer);
     }
     const body = (await res.json().catch(() => ({}))) as { data?: T; error?: string };
     return { res, body };
