@@ -2,7 +2,16 @@
 // secret details on demand (approval → /card/reveal, 60 s, screenshots
 // blocked, kept only in this component's state), and every card action.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import nellaLogo from "@/assets/nella-footer-logo.png";
+import "./nella-card.css";
 import { StatementDownload } from "@/components/statement-download";
 import {
   ArrowDownToLine,
@@ -44,6 +53,7 @@ import type {
   VirtualCardCard as VirtualCardData,
   VirtualCardInfo,
 } from "@/lib/cards";
+import { CARD_STYLES, resolveDesign, type CardEdition } from "@/lib/card-designs";
 import { setSecureScreen } from "@/lib/secure-screen";
 import { cn } from "@/lib/utils";
 import {
@@ -70,25 +80,12 @@ import {
 } from "./parts";
 
 // ---------------------------------------------------------------------------
-// Card face
+// Card face — the SAME card the WhatsApp card page draws
+// (nella/src/components/card-face.tsx): Premium Curve / Minimal Signature,
+// the real Nella logo and mark, the holder's name, Verve, CVV and PIN on the
+// back, and the Christmas / New Year editions. Styles: ./nella-card.css.
 
-const STYLES: Record<string, string> = {
-  midnight: "linear-gradient(135deg, #1b2140 0%, #2c3470 45%, #0c1024 100%)",
-  nella: "linear-gradient(135deg, #3b5bff 0%, #5b3df5 55%, #23125f 100%)",
-  ocean: "linear-gradient(135deg, #0ea5b7 0%, #1d6fd6 55%, #0b2d63 100%)",
-  sunset: "linear-gradient(135deg, #ff8a4c 0%, #e8455d 50%, #6b1d5c 100%)",
-  forest: "linear-gradient(135deg, #2bb673 0%, #13795b 55%, #0a3a2f 100%)",
-  gold: "linear-gradient(135deg, #f3d28a 0%, #c99a3b 50%, #6b4a12 100%)",
-  rose: "linear-gradient(135deg, #f7a8c4 0%, #d9467f 55%, #5c1438 100%)",
-  graphite: "linear-gradient(135deg, #60656f 0%, #2b2f36 55%, #0f1114 100%)",
-};
-
-export function cardBackground(design: string, colors?: string[]): string {
-  if (colors && colors.length >= 2) return `linear-gradient(135deg, ${colors.join(", ")})`;
-  // The server names a design "style:variant" (e.g. "curve:sunset"); the variant picks the colours.
-  const key = (design || "").toLowerCase();
-  return STYLES[key] ?? STYLES[key.split(":").pop() ?? ""] ?? STYLES["nella"]!;
-}
+const DOTS = "••••";
 
 const groupPan = (pan: string) =>
   pan
@@ -96,40 +93,99 @@ const groupPan = (pan: string) =>
     .replace(/(.{4})/g, "$1 ")
     .trim();
 
-function Chip() {
+/** "1229" or "12/29" → "12/29"; anything else as given. */
+const shortExpiry = (raw: string) => {
+  const d = raw.replace(/\D/g, "");
+  return d.length === 4 ? `${d.slice(0, 2)}/${d.slice(2)}` : raw;
+};
+
+const LOGO_MASK = `url("${nellaLogo}")`;
+
+function ContactlessIcon() {
   return (
-    <svg aria-hidden viewBox="0 0 40 30" className="h-7 w-9">
-      <defs>
-        <linearGradient id="nella-chip" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#f6e3a1" />
-          <stop offset="0.5" stopColor="#d4b25a" />
-          <stop offset="1" stopColor="#a98330" />
-        </linearGradient>
-      </defs>
-      <rect x="0.5" y="0.5" width="39" height="29" rx="5" fill="url(#nella-chip)" />
-      <path
-        d="M0 10h12M0 20h12M28 10h12M28 20h12M12 0v30M28 0v30M12 15h16"
-        stroke="#7a5a18"
-        strokeOpacity="0.45"
-        strokeWidth="1"
-        fill="none"
-      />
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M6 9.5a5 5 0 0 1 0 5M10 7a9 9 0 0 1 0 10M14 4.5a13 13 0 0 1 0 15M18 2.5a17 17 0 0 1 0 19" />
     </svg>
   );
 }
 
-function Contactless() {
-  return (
-    <svg aria-hidden viewBox="0 0 24 24" className="h-6 w-6 rotate-90 opacity-90" fill="none">
-      {[4, 8, 12].map((r) => (
+const flake = (x: number, y: number, r: number, key: string): ReactNode => (
+  <g
+    key={key}
+    transform={`translate(${x} ${y})`}
+    stroke="oklch(0.98 0 0 / 0.85)"
+    strokeWidth={r / 5}
+    strokeLinecap="round"
+  >
+    {[0, 60, 120].map((a) => (
+      <g key={a} transform={`rotate(${a})`}>
         <path
-          key={r}
-          d={`M${12 - r * 0.7} ${18 - r * 0.2}a${r} ${r} 0 0 1 ${r * 1.4} 0`}
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
+          d={`M0 ${-r}V${r}M${-r / 3} ${-r * 0.7}L0 ${-r * 0.45}L${r / 3} ${-r * 0.7}M${-r / 3} ${r * 0.7}L0 ${r * 0.45}L${r / 3} ${r * 0.7}`}
+          fill="none"
         />
-      ))}
+      </g>
+    ))}
+  </g>
+);
+
+const burst = (x: number, y: number, r: number, key: string): ReactNode => (
+  <g
+    key={key}
+    transform={`translate(${x} ${y})`}
+    stroke="oklch(0.84 0.14 85)"
+    strokeLinecap="round"
+  >
+    {Array.from({ length: 16 }, (_, i) => (
+      <path
+        key={i}
+        transform={`rotate(${i * 22.5})`}
+        d={`M0 ${-r * 0.25}V${-r * (i % 2 ? 0.75 : 1)}`}
+        strokeWidth={r / 22}
+        opacity={i % 2 ? 0.6 : 0.95}
+      />
+    ))}
+    <circle r={r / 14} fill="oklch(0.95 0.08 90)" stroke="none" />
+  </g>
+);
+
+function Decoration({ edition, minimal }: { edition: CardEdition; minimal: boolean }) {
+  if (edition === "newyear") {
+    return (
+      <>
+        <svg className="nc-deco" viewBox="0 0 400 252" aria-hidden="true">
+          {burst(205, 28, 30, "a")}
+          {burst(40, 78, 26, "b")}
+          {burst(378, 150, 20, "c")}
+        </svg>
+        <span className="nc-year" aria-hidden="true">
+          {new Date().getFullYear() + (new Date().getMonth() >= 9 ? 1 : 0)}
+        </span>
+      </>
+    );
+  }
+  return (
+    <svg className="nc-deco" viewBox="0 0 400 252" aria-hidden="true">
+      {flake(48, 92, 12, "a")}
+      {flake(112, 84, 9, "b")}
+      {flake(196, 82, 10, "c")}
+      {minimal ? (
+        flake(352, 96, 11, "d")
+      ) : (
+        <g fill="oklch(0.82 0.15 85)" stroke="oklch(0.62 0.13 75)" strokeWidth="1.2">
+          <path d="M400 96L262 170l8 12L400 120z" opacity="0.9" />
+          <path d="M318 122c-30-30-58-22-52-2s34 14 52 2z" />
+          <path d="M318 122c14-40 44-44 50-24s-26 28-50 24z" />
+          <path d="M318 122l-22 44 14-4 6 14 10-48z" />
+          <circle cx="318" cy="122" r="9" />
+        </g>
+      )}
     </svg>
   );
 }
@@ -140,18 +196,42 @@ function BrandMark({ brand }: { brand: string }) {
     return (
       <span role="img" aria-label="Mastercard" className="relative flex h-7 w-11 items-center">
         <span className="absolute left-0 h-7 w-7 rounded-full bg-[#eb001b]" />
-        <span className="absolute right-0 h-7 w-7 rounded-full bg-[#f79e1b] mix-blend-screen opacity-90" />
+        <span className="absolute right-0 h-7 w-7 rounded-full bg-[#f79e1b] opacity-90 mix-blend-screen" />
       </span>
     );
   if (b.includes("visa"))
     return <span className="text-xl font-black italic tracking-tight">VISA</span>;
-  return <span className="text-sm font-extrabold tracking-wide">{brand.toUpperCase()}</span>;
+  // Nella cards are Verve — the same badge as the WhatsApp card page.
+  return (
+    <span className="nc-verve" role="img" aria-label="Verve">
+      <i>V</i>erve
+    </span>
+  );
+}
+
+/** One hundredth of the card's width in px, so the card keeps its proportions at any size. */
+function useCardUnit() {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [unit, setUnit] = useState(3.4);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setUnit(w / 100);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return { ref, unit };
 }
 
 export function CardFace({
   card,
   design,
-  colors,
   flipped = false,
   secrets,
   onCopy,
@@ -167,88 +247,99 @@ export function CardFace({
   copied?: string;
   compact?: boolean;
 }) {
+  const { ref, unit } = useCardUnit();
+  const { style, variant } = resolveDesign(design);
   const frozen = card.status === "frozen";
-  const face =
-    "absolute inset-0 overflow-hidden rounded-2xl text-white shadow-[0_18px_40px_-18px_rgb(15_20_60/0.7)] [backface-visibility:hidden]";
-  const sheen = (
-    <>
-      <span
-        aria-hidden
-        className="absolute -right-10 -top-16 h-44 w-44 rounded-full bg-white/10 blur-[1px]"
-      />
-      <span
-        aria-hidden
-        className="absolute -bottom-20 -left-8 h-48 w-48 rounded-full bg-black/10"
-      />
-    </>
-  );
-  const secret = (key: string, label: string, value: string, className?: string) => (
-    <button
-      type="button"
-      onClick={() => onCopy?.(key, value, `${label} copied`)}
-      aria-label={`Copy ${label.toLowerCase()}`}
-      className={cn(
-        "rounded-md px-1 text-left font-mono tabular-nums tracking-wider transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70",
-        copied === key && "bg-white/20",
-        className,
-      )}
-    >
-      {value}
-    </button>
-  );
-  return (
-    <div className={cn("[perspective:1200px]", compact ? "w-full" : "w-full")}>
-      <div
-        className="relative aspect-[1.586] w-full transition-transform duration-700 ease-[cubic-bezier(.2,.8,.2,1)] [transform-style:preserve-3d] motion-reduce:transition-none"
-        style={{ transform: flipped ? "rotateY(180deg)" : "none" }}
+  const side = flipped ? "back" : "front";
+  const holder = (secrets?.holder || card.holder || "").trim();
+  const expiry = secrets?.expiry
+    ? shortExpiry(secrets.expiry)
+    : card.expiry
+      ? shortExpiry(card.expiry)
+      : "";
+  const copyable = (key: string, label: string, value: string | undefined, back: boolean) =>
+    Boolean(onCopy && value && back === flipped);
+  const tap = (key: string, label: string, value: string | undefined) => () => {
+    if (onCopy && value) onCopy(key, value, `${label} copied`);
+  };
+  const field = (
+    key: string,
+    label: string,
+    shown: string,
+    value: string | undefined,
+    opts: { back?: boolean; holder?: boolean } = {},
+  ) => {
+    const can = copyable(key, label, value, Boolean(opts.back));
+    return (
+      <button
+        type="button"
+        className={cn("nc-field", opts.holder && "nc-holder", copied === key && "bg-white/20")}
+        onClick={tap(key, label, value)}
+        disabled={!can}
+        tabIndex={can ? 0 : -1}
+        aria-label={can ? `Copy ${label.toLowerCase()}` : label}
       >
+        {!opts.holder && <span>{label}</span>}
+        <strong>{shown}</strong>
+      </button>
+    );
+  };
+  const panCan = copyable("pan", "Card number", secrets?.pan, false);
+
+  return (
+    <div
+      ref={ref}
+      className="nc"
+      data-nc-tone={variant.tone}
+      data-nc-style={style}
+      data-side={side}
+      style={{ "--nc-u": `${unit}px`, "--nc-logo": LOGO_MASK } as CSSProperties}
+      aria-label={`Nella virtual debit card, ${variant.name}`}
+    >
+      <div className="nc-flip">
         {/* Front */}
-        <div className={face} style={{ background: cardBackground(design, colors) }}>
-          {sheen}
-          <div
-            className={cn(
-              "relative flex h-full flex-col justify-between",
-              compact ? "p-2.5" : "p-4",
-            )}
-          >
-            <div className="flex items-start justify-between">
-              <span
-                className={cn(
-                  "font-extrabold tracking-tight",
-                  compact ? "text-[10px]" : "text-base",
-                )}
+        <div className="nc-side nc-front" aria-hidden={flipped}>
+          <span className="nc-arc" />
+          <span className="nc-mark" aria-hidden="true" />
+          {variant.edition && (
+            <Decoration edition={variant.edition} minimal={style === "minimal"} />
+          )}
+          {!compact && (
+            <>
+              <div className="nc-top">
+                <img className="nc-logo" src={nellaLogo} alt="Nella" width={697} height={178} />
+                <span className="nc-kind">
+                  VIRTUAL DEBIT <ContactlessIcon />
+                </span>
+              </div>
+              {holder
+                ? field("holder", "Name", holder.toUpperCase(), holder, { holder: true })
+                : null}
+              <button
+                type="button"
+                className={cn("nc-number", copied === "pan" && "bg-white/20")}
+                onClick={tap("pan", "Card number", secrets?.pan)}
+                disabled={!panCan}
+                tabIndex={panCan ? 0 : -1}
+                aria-label={panCan ? "Copy card number" : "Card number"}
               >
-                nella
-              </span>
-              {!compact && <Contactless />}
-            </div>
-            {!compact && <Chip />}
-            <div>
-              <p
-                className={cn(
-                  "font-mono tabular-nums tracking-[0.18em] opacity-95",
-                  compact ? "text-[9px]" : "text-[15px]",
-                )}
-              >
-                •••• •••• •••• {card.last4}
-              </p>
-              {!compact && (
-                <div className="mt-2 flex items-end justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[9px] uppercase tracking-widest opacity-70">Card holder</p>
-                    <p className="truncate text-xs font-semibold uppercase tracking-wide">
-                      {card.holder}
-                    </p>
-                  </div>
-                  <div className="shrink-0">
-                    <p className="text-[9px] uppercase tracking-widest opacity-70">Expires</p>
-                    <p className="font-mono text-xs font-semibold">{card.expiry}</p>
-                  </div>
-                  <BrandMark brand={card.brand} />
+                {secrets?.pan
+                  ? groupPan(secrets.pan)
+                  : `${DOTS} ${DOTS} ${DOTS} ${card.last4 || DOTS}`}
+              </button>
+              <div className="nc-row">
+                <div className="nc-fields">
+                  {field(
+                    "expiry",
+                    "Exp. date",
+                    expiry || "••/••",
+                    secrets?.expiry ? expiry : undefined,
+                  )}
                 </div>
-              )}
-            </div>
-          </div>
+                <BrandMark brand={card.brand} />
+              </div>
+            </>
+          )}
           {frozen && (
             <div className="absolute inset-0 grid place-items-center bg-sky-100/35 backdrop-blur-[3px]">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-sky-800 shadow">
@@ -264,41 +355,33 @@ export function CardFace({
             </div>
           )}
         </div>
+
         {/* Back */}
-        <div
-          className={face}
-          style={{ background: cardBackground(design, colors), transform: "rotateY(180deg)" }}
-          aria-hidden={!flipped}
-        >
-          {sheen}
-          <div aria-hidden className="relative mt-5 h-9 w-full bg-black/70" />
-          {secrets ? (
-            <div className="relative space-y-2 px-4 pt-3">
-              <div>
-                <p className="text-[9px] uppercase tracking-widest opacity-70">Card number</p>
-                {secret("pan", "Card number", groupPan(secrets.pan), "text-[15px] -ml-1")}
+        <div className="nc-side nc-back" aria-hidden={!flipped}>
+          <span className="nc-arc" />
+          <span className="nc-mark" aria-hidden="true" />
+          {!compact && (
+            <>
+              <div className="nc-back-top">
+                <span>Virtual debit card</span>
+                <span>usenella.com</span>
               </div>
-              <div className="flex gap-6">
-                <div>
-                  <p className="text-[9px] uppercase tracking-widest opacity-70">Expiry</p>
-                  {secret("expiry", "Expiry", secrets.expiry, "text-sm -ml-1")}
-                </div>
-                <div>
-                  <p className="text-[9px] uppercase tracking-widest opacity-70">CVV</p>
-                  {secret("cvv", "CVV", secrets.cvv, "text-sm -ml-1")}
-                </div>
+              <div className="nc-stripe" />
+              <div className="nc-back-details">
+                {field("cvv", "CVV", secrets?.cvv || "•••", secrets?.cvv, { back: true })}
+                {field("pin", "PIN", secrets?.pin || DOTS, secrets?.pin, { back: true })}
               </div>
-              <p className="truncate text-[11px] font-semibold uppercase tracking-wide opacity-90">
-                {secrets.holder}
-              </p>
-            </div>
-          ) : (
-            <div className="relative px-4 pt-3 text-xs opacity-85">
-              <div className="flex h-8 items-center justify-end rounded bg-white/85 pr-3 font-mono text-slate-700">
-                •••
+              <div className="nc-back-foot">
+                <img className="nc-logo" src={nellaLogo} alt="" width={697} height={178} />
+                <p>
+                  <b>Help, any time</b>
+                  <br />
+                  Say “support” in your Nella chat
+                  <br />
+                  support@usenella.com
+                </p>
               </div>
-              <p className="mt-3">Tap “Show details” to see the full number and CVV.</p>
-            </div>
+            </>
           )}
         </div>
       </div>
@@ -546,7 +629,8 @@ export function VirtualCardCard({
       setSecrets(res);
       setTotal(seconds);
       setLeft(seconds);
-      setFlipped(true);
+      // The number is on the front (as on the WhatsApp card); one tap turns it to CVV and PIN.
+      setFlipped(false);
     } catch (e: unknown) {
       hide();
       setError(
@@ -869,7 +953,7 @@ function NoCard({
           card={{
             last4: "0000",
             expiry: "MM/YY",
-            brand: "Mastercard",
+            brand: "Verve",
             holder: "Your name",
             status: "active",
           }}
@@ -932,7 +1016,11 @@ function DesignSheet({
       .then((list) => {
         if (active)
           setDesigns(
-            list.length ? list : Object.keys(STYLES).map((style) => ({ style, name: style })),
+            list.length
+              ? list
+              : CARD_STYLES.flatMap((st) =>
+                  st.variants.map((v) => ({ style: `${st.id}:${v.id}`, name: v.name })),
+                ),
           );
       })
       .catch((e: unknown) => {
@@ -942,10 +1030,9 @@ function DesignSheet({
       active = false;
     };
   }, [open, current]);
-  const pickedDesign = designs?.find((d) => d.style === picked);
   return (
     <Sheet open={open} onClose={onClose} title="Choose a design" locked={saving}>
-      <CardFace card={card} design={picked} colors={pickedDesign?.colors} />
+      <CardFace card={card} design={picked} />
       {designs === null && !error && (
         <div className="mt-4">
           <SkeletonLines />
@@ -968,11 +1055,12 @@ function DesignSheet({
               <span
                 aria-hidden
                 className={cn(
-                  "aspect-[1.586] w-full rounded-md ring-offset-2 ring-offset-background",
+                  "block w-full rounded-md ring-offset-2 ring-offset-background",
                   picked === d.style && "ring-2 ring-primary",
                 )}
-                style={{ background: cardBackground(d.style, d.colors) }}
-              />
+              >
+                <CardFace card={{ ...card, status: "active" }} design={d.style} compact />
+              </span>
               <span className="truncate">{d.name}</span>
             </button>
           ))}

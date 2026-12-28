@@ -1,0 +1,398 @@
+/* The Nella virtual card — the SAME look as the WhatsApp card page
+   (nella/src/styles/card.css). Sizes are in --nc-u, one hundredth of the
+   card width, measured by CardFace (container units need iOS 16; the app
+   supports iOS 15). Keep the colours in step with the server file. */
+
+[data-nc-tone] {
+  --nc-ink: oklch(0.99 0 0);
+  --nc-ink-soft: oklch(0.99 0 0 / 0.72);
+}
+[data-nc-tone="blue"] {
+  --nc-deep: oklch(0.19 0.11 266);
+  --nc-mid: oklch(0.38 0.2 264);
+  --nc-glow: oklch(0.72 0.17 245);
+  --nc-mark: oklch(0.52 0.24 262);
+  --nc-dot: oklch(0.55 0.235 262);
+}
+[data-nc-tone="emerald"] {
+  --nc-deep: oklch(0.2 0.06 165);
+  --nc-mid: oklch(0.45 0.13 160);
+  --nc-glow: oklch(0.82 0.19 152);
+  --nc-mark: oklch(0.66 0.15 172);
+  --nc-dot: oklch(0.6 0.14 162);
+}
+[data-nc-tone="purple"] {
+  --nc-deep: oklch(0.2 0.11 300);
+  --nc-mid: oklch(0.4 0.2 300);
+  --nc-glow: oklch(0.72 0.22 312);
+  --nc-mark: oklch(0.55 0.25 300);
+  --nc-dot: oklch(0.55 0.25 300);
+}
+[data-nc-tone="orange"] {
+  --nc-deep: oklch(0.27 0.09 38);
+  --nc-mid: oklch(0.55 0.18 45);
+  --nc-glow: oklch(0.84 0.16 75);
+  --nc-mark: oklch(0.7 0.19 55);
+  --nc-dot: oklch(0.7 0.19 50);
+}
+[data-nc-tone="red"] {
+  --nc-deep: oklch(0.26 0.11 25);
+  --nc-mid: oklch(0.47 0.2 26);
+  --nc-glow: oklch(0.75 0.2 30);
+  --nc-mark: oklch(0.56 0.22 27);
+  --nc-dot: oklch(0.5 0.2 26);
+}
+[data-nc-tone="midnight"] {
+  --nc-deep: oklch(0.15 0.07 268);
+  --nc-mid: oklch(0.27 0.12 266);
+  --nc-glow: oklch(0.82 0.14 85);
+  --nc-mark: oklch(0.36 0.16 264);
+  --nc-dot: oklch(0.75 0.14 80);
+}
+[data-nc-tone="charcoal"] {
+  --nc-deep: oklch(0.15 0 0);
+  --nc-mid: oklch(0.27 0 0);
+  --nc-glow: oklch(0.7 0 0);
+  --nc-mark: oklch(0.4 0 0);
+  --nc-dot: oklch(0.2 0 0);
+}
+[data-nc-tone="teal"] {
+  --nc-deep: oklch(0.22 0.05 200);
+  --nc-mid: oklch(0.44 0.08 198);
+  --nc-glow: oklch(0.8 0.12 195);
+  --nc-mark: oklch(0.66 0.11 196);
+  --nc-dot: oklch(0.65 0.11 200);
+}
+[data-nc-tone="burgundy"] {
+  --nc-deep: oklch(0.2 0.08 12);
+  --nc-mid: oklch(0.38 0.14 12);
+  --nc-glow: oklch(0.7 0.16 12);
+  --nc-mark: oklch(0.5 0.17 12);
+  --nc-dot: oklch(0.42 0.15 12);
+}
+[data-nc-tone="pine"] {
+  --nc-deep: oklch(0.19 0.05 158);
+  --nc-mid: oklch(0.33 0.08 158);
+  --nc-glow: oklch(0.74 0.14 155);
+  --nc-mark: oklch(0.5 0.11 160);
+  --nc-dot: oklch(0.32 0.08 158);
+}
+
+.nc {
+  --nc-u: 3.4px;
+  width: 100%;
+  perspective: 1400px;
+}
+.nc-flip {
+  position: relative;
+  aspect-ratio: 1.586 / 1;
+  transform-style: preserve-3d;
+  transition: transform 600ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.nc[data-side="back"] .nc-flip {
+  transform: rotateY(180deg);
+}
+.nc-side {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: calc(4.4 * var(--nc-u));
+  color: var(--nc-ink);
+  backface-visibility: hidden;
+  box-shadow:
+    0 calc(5 * var(--nc-u)) calc(9 * var(--nc-u)) calc(-4 * var(--nc-u))
+      color-mix(in oklch, var(--nc-deep) 70%, transparent),
+    0 0 0 1px oklch(1 0 0 / 0.08) inset;
+  font-family: var(--font-sans, inherit);
+}
+.nc-back {
+  transform: rotateY(180deg);
+}
+
+/* Backgrounds */
+.nc[data-nc-style="minimal"] .nc-side {
+  background: radial-gradient(130% 130% at 68% 28%, var(--nc-mid), var(--nc-deep) 68%);
+}
+.nc[data-nc-style="curve"] .nc-side {
+  background: linear-gradient(
+    135deg,
+    var(--nc-mid) 0%,
+    color-mix(in oklch, var(--nc-mid) 55%, var(--nc-glow)) 60%,
+    var(--nc-mid) 100%
+  );
+}
+.nc-arc {
+  position: absolute;
+  width: calc(150 * var(--nc-u));
+  aspect-ratio: 1;
+  left: calc(19 * var(--nc-u));
+  top: calc(5 * var(--nc-u));
+  border-radius: 50%;
+  background: linear-gradient(
+    140deg,
+    var(--nc-deep) 25%,
+    color-mix(in oklch, var(--nc-deep) 60%, var(--nc-mid)) 75%
+  );
+  box-shadow:
+    0 0 0 calc(0.35 * var(--nc-u)) color-mix(in oklch, var(--nc-glow) 80%, white),
+    0 0 calc(5 * var(--nc-u)) calc(1.2 * var(--nc-u)) var(--nc-glow),
+    calc(-6 * var(--nc-u)) calc(-6 * var(--nc-u)) calc(22 * var(--nc-u))
+      color-mix(in oklch, var(--nc-glow) 45%, transparent);
+}
+.nc[data-nc-style="minimal"] .nc-arc {
+  display: none;
+}
+.nc-back .nc-arc {
+  left: auto;
+  right: calc(-112 * var(--nc-u));
+  top: calc(26 * var(--nc-u));
+}
+
+/* Use the original transparent logo's icon, not a redrawn approximation.
+   Its first 207px contain the mark; the full artwork is 697 × 178px.
+   The mask retains the favicon's open centre and rounded outside corners. */
+.nc-mark {
+  mask-image: var(--nc-logo);
+  -webkit-mask-image: var(--nc-logo);
+  -webkit-mask-size: 336.7149758454% 100%;
+  -webkit-mask-position: left center;
+  -webkit-mask-repeat: no-repeat;
+  mask-size: 336.7149758454% 100%;
+  mask-position: left center;
+  mask-repeat: no-repeat;
+}
+.nc-mark {
+  position: absolute;
+  right: calc(7 * var(--nc-u));
+  top: calc(17 * var(--nc-u));
+  width: calc(41 * var(--nc-u));
+  aspect-ratio: 207 / 178;
+  opacity: 0.95;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklch, var(--nc-mark) 78%, white) 0%,
+    var(--nc-mark) 35%,
+    transparent 96%
+  );
+}
+.nc-back .nc-mark {
+  width: calc(30 * var(--nc-u));
+  top: auto;
+  bottom: calc(6 * var(--nc-u));
+  right: calc(6 * var(--nc-u));
+}
+
+/* Front layout */
+.nc-top {
+  position: absolute;
+  inset: calc(6.4 * var(--nc-u)) calc(6 * var(--nc-u)) auto calc(6.6 * var(--nc-u));
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.nc-logo {
+  height: calc(7 * var(--nc-u));
+  width: auto;
+  display: block;
+}
+.nc-kind {
+  display: flex;
+  align-items: center;
+  gap: calc(2 * var(--nc-u));
+  font-size: calc(2.7 * var(--nc-u));
+  letter-spacing: calc(0.32 * var(--nc-u));
+  font-weight: 600;
+}
+.nc-kind svg {
+  width: calc(5 * var(--nc-u));
+  height: calc(5 * var(--nc-u));
+}
+.nc-number {
+  position: absolute;
+  left: calc(6.6 * var(--nc-u));
+  top: 55%;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-size: calc(6.3 * var(--nc-u));
+  font-weight: 600;
+  letter-spacing: calc(0.25 * var(--nc-u));
+  word-spacing: calc(1.4 * var(--nc-u));
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 calc(0.3 * var(--nc-u)) calc(1 * var(--nc-u)) oklch(0 0 0 / 0.35);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.nc-number:disabled {
+  cursor: default;
+}
+.nc-row {
+  position: absolute;
+  left: calc(6.6 * var(--nc-u));
+  right: calc(6 * var(--nc-u));
+  bottom: calc(6.6 * var(--nc-u));
+  display: flex;
+  align-items: flex-end;
+  gap: calc(3 * var(--nc-u));
+}
+.nc-fields {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  flex: 1;
+}
+.nc-field {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0 calc(2.8 * var(--nc-u));
+  border-left: 1px solid oklch(1 0 0 / 0.38);
+  display: grid;
+  gap: calc(0.8 * var(--nc-u));
+  cursor: pointer;
+  flex: none;
+}
+.nc-field:disabled {
+  cursor: default;
+}
+.nc-field:first-child {
+  border-left: 0;
+  padding-left: 0;
+}
+.nc-field.nc-holder {
+  position: absolute;
+  left: calc(6.6 * var(--nc-u));
+  right: calc(6 * var(--nc-u));
+  top: calc(25 * var(--nc-u));
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.nc-field span {
+  font-size: calc(2.15 * var(--nc-u));
+  letter-spacing: calc(0.12 * var(--nc-u));
+  font-weight: 600;
+  color: var(--nc-ink-soft);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.nc-field strong {
+  font-size: calc(3.7 * var(--nc-u));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+}
+.nc-holder strong {
+  font-size: calc(3.3 * var(--nc-u));
+  line-height: 1.2;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.nc-number:focus-visible,
+.nc-field:focus-visible {
+  outline: calc(0.5 * var(--nc-u)) solid var(--nc-ink);
+  outline-offset: calc(0.8 * var(--nc-u));
+  border-radius: calc(1 * var(--nc-u));
+}
+.nc-verve {
+  flex: none;
+  display: flex;
+  align-items: center;
+  font-size: calc(6 * var(--nc-u));
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: calc(-0.2 * var(--nc-u));
+  line-height: 1;
+}
+.nc-verve i {
+  display: grid;
+  place-items: center;
+  width: calc(7.4 * var(--nc-u));
+  height: calc(7.4 * var(--nc-u));
+  border-radius: 50%;
+  background: oklch(0.58 0.24 27);
+  font-style: italic;
+  margin-right: calc(-0.4 * var(--nc-u));
+}
+
+/* Back layout */
+.nc-back-top {
+  position: absolute;
+  inset: calc(4.6 * var(--nc-u)) calc(6 * var(--nc-u)) auto calc(6.6 * var(--nc-u));
+  display: flex;
+  justify-content: space-between;
+  font-size: calc(2.6 * var(--nc-u));
+  font-weight: 600;
+}
+.nc-stripe {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(15 * var(--nc-u));
+  height: calc(11 * var(--nc-u));
+  background: oklch(0.12 0 0);
+}
+.nc-back-details {
+  position: absolute;
+  left: calc(6.6 * var(--nc-u));
+  top: calc(31 * var(--nc-u));
+  display: flex;
+  gap: calc(4 * var(--nc-u));
+}
+.nc-back-foot {
+  position: absolute;
+  left: calc(6.6 * var(--nc-u));
+  bottom: calc(7 * var(--nc-u));
+  display: flex;
+  align-items: center;
+  gap: calc(4.4 * var(--nc-u));
+}
+.nc-back-foot .nc-logo {
+  height: calc(6 * var(--nc-u));
+}
+.nc-back-foot p {
+  margin: 0;
+  padding-left: calc(4.4 * var(--nc-u));
+  border-left: 1px solid oklch(1 0 0 / 0.4);
+  font-size: calc(2.4 * var(--nc-u));
+  line-height: 1.6;
+}
+.nc-back-foot b {
+  font-weight: 700;
+}
+
+/* Editions */
+.nc-deco {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.nc-year {
+  position: absolute;
+  right: calc(8 * var(--nc-u));
+  top: calc(15 * var(--nc-u));
+  font-size: calc(8 * var(--nc-u));
+  font-weight: 500;
+  letter-spacing: calc(0.1 * var(--nc-u));
+  color: oklch(0.84 0.14 85);
+  text-shadow: 0 0 calc(3 * var(--nc-u)) oklch(0.8 0.16 80 / 0.7);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nc-flip {
+    transition: none;
+  }
+}

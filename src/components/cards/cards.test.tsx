@@ -147,6 +147,8 @@ describe("VirtualCardCard", () => {
     expect(screen.getByRole("button", { name: "Copy card number" })).toHaveTextContent(
       "5399 1234 1234 4242",
     );
+    // CVV and PIN are on the back, as on the WhatsApp card: one tap turns it.
+    fireEvent.click(screen.getByRole("button", { name: "Flip the card" }));
     expect(screen.getByRole("button", { name: "Copy cvv" })).toHaveTextContent("321");
     // The secret never goes into the thread.
     expect(ctx.post).not.toHaveBeenCalled();
