@@ -320,6 +320,7 @@ export function BusinessGate({
     const forBank = openingPersonal === "bank";
     return (
       <OpenPersonalFlow
+        thenBank={forBank}
         onCancel={() => {
           setOpeningPersonal(false);
           if (forBank) setResumePage("bank");

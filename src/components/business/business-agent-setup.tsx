@@ -103,6 +103,16 @@ export function AgentSetupScreen({
     void qc.invalidateQueries({ queryKey: ["biz", businessId, "agentStatus"] });
   }, [qc, businessId]);
   const s = q.data;
+  // The step to do now sits under the finished ones: bring it into view when
+  // the screen opens part-way through, and after each step is done.
+  const currentRef = useRef<HTMLLIElement>(null);
+  // (Not for a number problem: its headline says what happened.)
+  const currentId =
+    s && !agentSetupFinished(s) && s.state !== "number_problem" ? currentAgentStep(s) : null;
+  useEffect(() => {
+    if (!currentId || currentId === "add_agent") return;
+    currentRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [currentId]);
   return (
     <BizScreen title="Sales agent" subtitle={businessName} onBack={onBack}>
       {q.isLoading ? <BizLoading /> : null}
@@ -118,12 +128,17 @@ export function AgentSetupScreen({
           {agentSetupFinished(s) ? (
             <LivePanel businessId={businessId} setup={s} onChanged={changed} />
           ) : null}
-          <ol className="space-y-2" aria-label="Sales agent setup">
+          {/* Once live, five ticked steps say nothing: the checklist goes. */}
+          <ol
+            className={cn("space-y-2", agentSetupFinished(s) && "hidden")}
+            aria-label="Sales agent setup"
+          >
             {agentChecklist(s).map((row, i) => (
               <li
                 key={row.id}
+                ref={row.status === "current" ? currentRef : undefined}
                 className={cn(
-                  "rounded-2xl border bg-card",
+                  "scroll-mt-20 rounded-2xl border bg-card",
                   row.status === "current" ? "border-primary/50" : "border-border",
                 )}
               >
@@ -235,8 +250,9 @@ function Headline({ setup: s }: { setup: AgentSetup }) {
     <BizCard className="space-y-2">
       <p className="font-semibold">Set up your sales agent</p>
       <p className="text-sm text-muted-foreground">
-        Nella answers customers on your own WhatsApp Business number, takes orders and bookings, and
-        hands a chat to you when it needs you.
+        {done
+          ? `${done} of ${s.steps.length} done. Pick up where you left off below.`
+          : "Nella answers customers on your own WhatsApp Business number, takes orders and bookings, and hands a chat to you when it needs you."}
       </p>
       <div className="flex gap-1" aria-label={`${done} of ${s.steps.length} done`}>
         {s.steps.map((x) => (
@@ -703,7 +719,7 @@ function ConnectNumber({
         onClick={() => void connect(!!outcome?.again && outcome.tone === "error")}
       >
         <ExternalLink />
-        {link && outcome?.again ? "Connect again" : "Connect my WhatsApp Business number"}
+        {link && outcome?.again ? "Connect again" : "Connect my number"}
       </BizButton>
       {link ? (
         <BizButton

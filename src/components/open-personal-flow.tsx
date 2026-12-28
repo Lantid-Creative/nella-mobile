@@ -84,8 +84,11 @@ const COPY: Record<OpenPersonalStep, { say: string; ask: string; why?: string; c
 export function OpenPersonalFlow({
   onCancel,
   onDone,
+  thenBank = false,
 }: {
   onCancel: () => void;
+  /** Opened for the business bank account: done goes back to it, and says so. */
+  thenBank?: boolean;
   /** The account is open and the session is personal: go to the chat. */
   onDone: (user: PublicUser) => void;
 }) {
@@ -101,6 +104,10 @@ export function OpenPersonalFlow({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [opened, setOpened] = useState<PublicUser | null>(null);
+  // The server sent us back to fix one answer (a wrong PIN, a NIN it could
+  // not match): once fixed, open the account at once instead of walking
+  // every later step again.
+  const [fixing, setFixing] = useState(false);
 
   const go = (next: OpenPersonalStep) => {
     setError("");
@@ -123,13 +130,13 @@ export function OpenPersonalFlow({
   };
   useBackHandler(true, back);
 
-  const finish = async (withReferral: string, chosenPin = newPin) => {
+  const finish = async (withReferral: string, chosenPin = newPin, currentPin = pin) => {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
       const user = await openPersonalAccount({
-        pin,
+        pin: currentPin,
         nin,
         dob,
         bvn,
@@ -167,11 +174,20 @@ export function OpenPersonalFlow({
           setNewPinConfirm("");
         }
         setStep(p.step);
+        setFixing(p.step !== "newPin");
       }
       setError(p.message);
     } finally {
       setBusy(false);
     }
+  };
+
+  /** On to `next`, or, when fixing an answer the server refused, open the account now. */
+  const advance = (next: OpenPersonalStep, currentPin = pin) => {
+    if (!fixing) return go(next);
+    setFixing(false);
+    if (!newPin && weakPinReason(currentPin, dob)) go("newPin");
+    else void finish(cleanReferral(referral) ?? "", newPin, currentPin);
   };
 
   const submit = (e: FormEvent) => {
@@ -180,25 +196,25 @@ export function OpenPersonalFlow({
     setError("");
     switch (step) {
       case "pin":
-        if (/^\d{4}$/.test(pin)) go("nin");
+        if (/^\d{4}$/.test(pin)) advance("nin");
         else setError("Enter your 4-digit PIN.");
         return;
       case "nin":
-        if (elevenDigits(nin)) go("dob");
+        if (elevenDigits(nin)) advance("dob");
         else setError("Your NIN is 11 digits. You'll find it on your NIN slip or in the NIMC app.");
         return;
       case "dob": {
         const problem = dobProblem(dob);
         if (problem) setError(problem);
-        else go("bvn");
+        else advance("bvn");
         return;
       }
       case "bvn":
-        if (elevenDigits(bvn)) go("address");
+        if (elevenDigits(bvn)) advance("address");
         else setError("Your BVN is 11 digits. Dial *565*0# on the line you registered it with.");
         return;
       case "address":
-        if (cleanAddress(address)) go("referral");
+        if (cleanAddress(address)) advance("referral");
         else setError("Add a little more — house number, street and town.");
         return;
       case "referral": {
@@ -240,9 +256,11 @@ export function OpenPersonalFlow({
           Your personal account is open
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          {opened.accountNumber
-            ? "Share these details to receive money. Your business is one tap away in the switcher."
-            : "Your account number is being set up — I'll tell you in the chat the moment it's ready. Your business is one tap away in the switcher."}
+          {thenBank
+            ? "Next, the business bank account — it picks up where you left off."
+            : opened.accountNumber
+              ? "Share these details to receive money. Your business is always one tap away under “Switch account” in your profile."
+              : "Your account number is being set up — I'll tell you in the chat the moment it's ready. Your business is always one tap away under “Switch account” in your profile."}
         </p>
         {opened.accountNumber ? (
           <div className="mx-auto mt-5 w-full max-w-xs rounded-2xl border border-border bg-card p-4">
@@ -257,7 +275,8 @@ export function OpenPersonalFlow({
           onClick={() => onDone(opened)}
           className="mt-8 h-14 w-full rounded-2xl text-base font-bold shadow-glow"
         >
-          Go to my personal account <ArrowRight />
+          {thenBank ? "Continue to the business account" : "Go to my personal account"}{" "}
+          <ArrowRight />
         </Button>
       </div>
     );
@@ -359,12 +378,13 @@ export function OpenPersonalFlow({
               length={4}
               secret
               autoComplete="current-password"
+              disabled={busy}
               value={pin}
               invalid={Boolean(error) && !pin}
               onChange={(v) => {
                 setPin(v);
                 setError("");
-                if (v.length === 4) go("nin");
+                if (v.length === 4) advance("nin", v);
               }}
             />
           )}

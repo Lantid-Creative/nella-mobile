@@ -99,12 +99,12 @@ export function AttachSheet({
               onClose();
               onShortcut(prompt);
             }}
-            className="flex min-h-11 items-center justify-start gap-2.5 rounded-2xl px-2.5 py-2 text-left text-sm font-medium text-foreground hover:bg-accent active:bg-accent"
+            className="flex min-h-11 items-center justify-start gap-2.5 whitespace-normal rounded-2xl px-2.5 py-2 text-left text-sm font-medium text-foreground hover:bg-accent active:bg-accent"
           >
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
               <Icon className="h-4 w-4" />
             </span>
-            <span className="min-w-0 truncate">{label}</span>
+            <span className="min-w-0 break-words leading-tight">{label}</span>
           </Button>
         ))}
       </div>

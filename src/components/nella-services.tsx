@@ -207,7 +207,7 @@ export function NellaServices({
                       variant="plain"
                       size="none"
                       onClick={() => onAsk(t)}
-                      className="h-9 rounded-full border border-primary/30 bg-background px-3 text-xs font-semibold text-primary hover:bg-primary/10"
+                      className="tap-44 h-9 rounded-full border border-primary/30 bg-background px-3 text-xs font-semibold text-primary hover:bg-primary/10"
                     >
                       “{t}”
                     </Button>

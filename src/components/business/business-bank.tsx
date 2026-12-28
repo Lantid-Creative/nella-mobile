@@ -251,7 +251,7 @@ export function BusinessBankScreen({
   return (
     <BizScreen
       title="Business bank account"
-      subtitle={step && STEP_TITLE[step] ? `${name} · ${STEP_TITLE[step]}` : name}
+      subtitle={step && STEP_TITLE[step] ? `${STEP_TITLE[step]} · ${name}` : name}
       onBack={onBack}
     >
       {!current ? (

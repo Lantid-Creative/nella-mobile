@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Pause, Play, ScanLine, Send, Ticket } from "lucide-react";
 import { biz, type BizAppointment, type BizRole, type BizTicketCheck } from "@/lib/business-api";
 import { hasNativeCamera, takeNativePhoto } from "@/lib/native-camera";
+import { agentSetupFinished } from "@/lib/business-setup";
 import { AgentSetupNudge } from "./business-agent-setup";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
@@ -356,8 +357,16 @@ function AgentPauseCard({ businessId }: { businessId: string }) {
     },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["biz", businessId, "agentStatus"] }),
   });
+  // Same query as the setup nudge: while the setup is unfinished (a number
+  // problem, say) the nudge speaks, not "Nella is answering your customers".
+  const setup = useQuery({
+    queryKey: ["biz", businessId, "agentSetup"],
+    queryFn: biz.agentSetup,
+    retry: false,
+  });
   const s = status.data?.settings;
   if (!s || !s.enabled) return null;
+  if (setup.data && !agentSetupFinished(setup.data)) return null;
   const paused = !!s.pausedAt;
   return (
     <BizCard className={cn("space-y-2", paused && "border-amber-500/50 bg-amber-500/5")}>

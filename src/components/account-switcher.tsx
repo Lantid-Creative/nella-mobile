@@ -691,7 +691,7 @@ export function LinkPersonalForm({ onDone }: { onDone: (user: PublicUser) => voi
       }}
     >
       <div className="space-y-2">
-        <span className="block text-sm font-semibold">Personal account number</span>
+        <span className="block text-sm font-semibold">Phone number of your personal account</span>
         <PhoneField
           value={phone}
           autoFocus
@@ -713,9 +713,10 @@ export function LinkPersonalForm({ onDone }: { onDone: (user: PublicUser) => voi
           invalid={Boolean(error) && !pin}
           value={pin}
           onChange={(v) => {
+            // No auto-submit: linking changes how this person signs in, so it
+            // waits for the button under the note that says so.
             setPin(v);
             setError("");
-            if (v.length === 4 && number) void submit(v);
           }}
         />
       </div>

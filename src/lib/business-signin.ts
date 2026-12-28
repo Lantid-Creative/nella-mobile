@@ -44,13 +44,13 @@ const WORDS: Record<string, Omit<BizSignInProblem, "code"> & { useServer?: boole
   },
   has_personal: {
     message:
-      "You already have a personal Nella account on this number. Log in with your phone number and PIN — your business opens from the switcher at the top of your profile.",
+      "You already have a personal Nella account on this number. Log in with your phone number and PIN — your business is under “Switch account” in your profile.",
     step: "phone",
     action: "login",
   },
   has_pin: {
     message:
-      "This number already has a Nella PIN. Log in with your phone number and that PIN — your business opens from the switcher at the top of your profile.",
+      "This number already has a Nella PIN. Log in with your phone number and that PIN — your business is under “Switch account” in your profile.",
     step: "phone",
     action: "login",
   },
@@ -63,7 +63,7 @@ const WORDS: Record<string, Omit<BizSignInProblem, "code"> & { useServer?: boole
   },
   no_business: {
     message:
-      "This number isn't the owner or a team member of a business on Nella. To apply for a business, open a personal Nella account first — or ask the business owner to add this number to their team.",
+      "We couldn't find a business on Nella with this number as its owner or on its team. To apply for a business, open a personal Nella account first — or ask the business owner to add this number to their team.",
     step: "phone",
     action: "signup",
   },
@@ -395,7 +395,9 @@ export function linkNumberProblem(err: unknown): {
     case "no_business":
       return {
         code: err.code,
-        message: server || "That number isn't the owner or a team member of a business on Nella.",
+        message:
+          server ||
+          "We couldn't find a business on Nella with that number as its owner or on its team.",
         step: "phone",
       };
     case "business_not_ready":

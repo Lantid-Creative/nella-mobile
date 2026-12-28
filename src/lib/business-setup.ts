@@ -401,7 +401,8 @@ export function connectOutcome(s: ConnectLinkStatus): {
     case "CANCELLED":
       return {
         tone: "error",
-        message: "You closed the connect page before it finished.",
+        message:
+          "You closed the connect page before it finished. Nothing changed — tap Connect again when you’re ready.",
         again: true,
       };
     case "EXPIRED":
