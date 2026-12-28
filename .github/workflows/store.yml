@@ -135,6 +135,9 @@ jobs:
           APP_STORE_CONNECT_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_KEY_CONTENT }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           BUILD_NUMBER: ${{ github.run_number }}
+          # Intel Macs are slow: the default 3 s made build 15 fail before compiling (29 Dec 2026).
+          FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: "120"
+          FASTLANE_XCODEBUILD_SETTINGS_RETRIES: "4"
 
       - name: Build and upload to TestFlight
         if: inputs.mode == 'testflight'
@@ -145,6 +148,9 @@ jobs:
           APP_STORE_CONNECT_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_KEY_CONTENT }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           BUILD_NUMBER: ${{ github.run_number }}
+          # Intel Macs are slow: the default 3 s made build 15 fail before compiling (29 Dec 2026).
+          FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: "120"
+          FASTLANE_XCODEBUILD_SETTINGS_RETRIES: "4"
 
       - name: Keep the IPA
         if: inputs.mode == 'release' || inputs.mode == 'testflight' || github.event_name == 'push'
