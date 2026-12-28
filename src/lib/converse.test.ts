@@ -121,16 +121,15 @@ describe("inbox", () => {
   });
 
   it("polls from the stored cursor and never shows an item twice", async () => {
+    // Recent on purpose: the cursor never looks back more than FIRST_LOOK_BACK_MS.
+    const at = new Date(Date.now() - 60_000).toISOString();
     apiRequest.mockResolvedValue({
-      items: [
-        { id: "x1", at: "2026-12-21T10:00:00.000Z", text: "You received money", cards: [] },
-        { bad: 1 },
-      ],
+      items: [{ id: "x1", at, text: "You received money", cards: [] }, { bad: 1 }],
     });
     expect((await pollInbox("8012345678")).map((i) => i.id)).toEqual(["x1"]);
     expect(String(apiRequest.mock.calls[0]![0])).toMatch(/^\/api\/mobile\/v1\/inbox\?since=/);
     expect(await pollInbox("8012345678")).toEqual([]);
-    expect(readCursor("8012345678").since).toBe("2026-12-21T10:00:00.000Z");
+    expect(readCursor("8012345678").since).toBe(at);
   });
 
   it("greets a fresh sign-up once", () => {
