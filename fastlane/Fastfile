@@ -96,6 +96,24 @@ def withdraw_from_review
   UI.user_error!("Apple has not finished withdrawing the submission after 10 minutes; run again later.")
 end
 
+# Apple locks a version's screenshots while it waits for review or is in
+# review: an upload then fails with "the state of another resource" and
+# deliver retries until the job times out (build 20, 29 Dec 2026). So the
+# build lanes never send screenshots; the submit lane sends them, and only
+# when the version can be edited (after a withdrawal, or before a first
+# submission).
+def screenshots_editable?
+  app = Spaceship::ConnectAPI::App.find(CredentialsManager::AppfileConfig.try_fetch_value(:app_identifier))
+  version = app&.get_edit_app_store_version(platform: Spaceship::ConnectAPI::Platform::IOS)
+  state = version&.app_store_state.to_s
+  editable = %w[PREPARE_FOR_SUBMISSION DEVELOPER_REJECTED REJECTED METADATA_REJECTED INVALID_BINARY].include?(state)
+  UI.message("Version state: #{state.empty? ? 'none' : state}; screenshots #{editable ? 'can' : 'cannot'} be changed now.")
+  editable
+rescue StandardError => e
+  UI.important("Could not read the version state (#{e.message}); leaving screenshots alone.")
+  false
+end
+
 # xcodebuild can provision automatically, but only once it knows which team to
 # ask and can authenticate as the App Store Connect key. `gym` takes no api_key
 # option, so the key is handed to xcodebuild the way Apple documents it. The
@@ -218,6 +236,8 @@ platform :ios do
       # text and screenshots and Apple never gets the build (27 Dec 2026).
       skip_binary_upload: false,
       skip_app_version_update: false,
+      # Screenshots go up in the submit lane (see screenshots_editable?).
+      skip_screenshots: true,
       # Waiting for Apple to process the build happens in the submit lane, on a
       # Linux runner: a macOS runner bills ~10x per minute and this wait can
       # take an hour.
@@ -259,7 +279,9 @@ platform :ios do
       app_version: CONFIG.fetch("appVersion"),
       skip_binary_upload: true,
       skip_metadata: true,
-      skip_screenshots: true,
+      # Unchanged pictures are skipped by checksum, so this costs nothing
+      # when the listing has not changed.
+      skip_screenshots: !screenshots_editable?,
       skip_app_version_update: true,
       submit_for_review: true,
       automatic_release: false,
