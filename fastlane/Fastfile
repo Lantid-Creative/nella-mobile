@@ -138,6 +138,34 @@ def export_signing_xcargs
   signing_args(with_team: false).join(" ")
 end
 
+# Automatic signing makes a new "Apple Development" certificate on every build
+# machine, and the machine is thrown away with its private key. Apple caps how
+# many an account may hold; once full, no build can sign ("Your account has
+# reached the maximum number of certificates", build 18, 29 Dec 2026). So the
+# leftovers are removed before each build. Only development certificates named
+# "Created via API" are touched: those are the build-made ones. Distribution
+# certificates and anything a person made by hand are left alone.
+def remove_build_made_certificates
+  types = [
+    Spaceship::ConnectAPI::Certificate::CertificateType::DEVELOPMENT,
+    Spaceship::ConnectAPI::Certificate::CertificateType::IOS_DEVELOPMENT,
+  ]
+  removed = 0
+  Spaceship::ConnectAPI::Certificate.all.each do |cert|
+    label = "#{cert.certificate_type} | #{cert.name} | #{cert.display_name} | expires #{cert.expiration_date}"
+    build_made = types.include?(cert.certificate_type) &&
+      [cert.name, cert.display_name].any? { |n| n.to_s.include?("Created via API") }
+    unless build_made
+      UI.message("Keeping certificate: #{label}")
+      next
+    end
+    UI.important("Removing build-made certificate: #{label}")
+    cert.delete!
+    removed += 1
+  end
+  UI.success("Removed #{removed} build-made development certificate(s).")
+end
+
 default_platform(:ios)
 
 platform :ios do
@@ -165,6 +193,8 @@ platform :ios do
         build_number: ENV.fetch("BUILD_NUMBER"),
       )
     end
+
+    remove_build_made_certificates
 
     gym(
       project: "ios/App/App.xcodeproj",
@@ -271,6 +301,8 @@ platform :ios do
         build_number: ENV.fetch("BUILD_NUMBER"),
       )
     end
+    remove_build_made_certificates
+
     gym(
       project: "ios/App/App.xcodeproj",
       scheme: "App",
@@ -302,6 +334,8 @@ platform :ios do
         build_number: ENV.fetch("BUILD_NUMBER"),
       )
     end
+    remove_build_made_certificates
+
     gym(
       project: "ios/App/App.xcodeproj",
       scheme: "App",
