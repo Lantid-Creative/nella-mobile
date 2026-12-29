@@ -79,6 +79,18 @@ export interface VirtualCardCard {
   price?: { feeKobo: number; bankFeeKobo: number; totalKobo: number };
   eligible: boolean;
   reason?: string; // why not eligible, in plain words
+  /** What a new card needs and where the customer stands, shown before the approval step. */
+  checks?: CardCheck[];
+}
+
+export interface CardCheck {
+  key: "identity" | "balance" | "one_card";
+  label: string;
+  ok: boolean;
+  /** What to do about it when it is not met. */
+  hint?: string;
+  /** A screen that fixes it. */
+  open?: AppScreen;
 }
 
 export interface CardTxn {
@@ -205,11 +217,32 @@ export interface SupportMessage {
   text: string;
 }
 
+/** When the support team answers, as the server has it. */
+export interface SupportHoursInfo {
+  /** "Mon–Sat, 8am–8pm" (Nigerian time). */
+  window: string;
+  replyHours: number;
+  /** The team is at work right now. */
+  staffed: boolean;
+  /** "We reply within 2 hours (Mon–Sat, 8am–8pm)." */
+  promise: string;
+}
+
 export interface SupportThread {
   id: string;
   status: "open" | "pending" | "resolved";
   category?: string;
   reference?: string;
+  /** The support case number the customer can quote ("NS-10042"). */
+  caseRef?: string;
+  /** Where that case stands. */
+  caseStatus?: "open" | "waiting_on_you" | "resolved";
+  hours?: SupportHoursInfo;
+  /** "team" = the customer's last message is received and waits for a person; "you" = the team answered last. */
+  awaiting?: "team" | "you";
+  /** By when the team should have answered (ISO), and the same in words ("10am tomorrow"). */
+  replyBy?: string;
+  replyByLabel?: string;
   messages: SupportMessage[];
 }
 
@@ -261,6 +294,59 @@ export interface LimitsCard {
   upgradePending?: boolean;
 }
 
+/** A screen of the app a card or a chip can open (docs/app-v2-contract.md). */
+export type AppScreen =
+  | "savings"
+  | "card"
+  | "email"
+  | "limits"
+  | "upgrade"
+  | "app_lock"
+  | "security"
+  | "alerts"
+  | "language"
+  | "support"
+  | "account"
+  | "activity";
+
+/** One tappable action: `say` is sent as if typed; `open` goes straight to a screen. */
+export interface ActionItem {
+  label: string;
+  say: string;
+  open?: AppScreen;
+  hint?: string;
+  icon?: string;
+}
+
+/**
+ * Tappable next steps instead of a bare text reply: Nella did not understand,
+ * the assistant is down, or the answer to "how do I …" is a screen.
+ */
+export interface ActionsCard {
+  kind: "actions";
+  title: string;
+  reason: "not_understood" | "unavailable" | "guide";
+  items: ActionItem[];
+}
+
+export type FailureAction =
+  | { kind: "retry"; label: string; say: string }
+  | { kind: "fixing"; label: string }
+  | { kind: "open"; label: string; open: AppScreen; say: string }
+  | { kind: "none" };
+
+/** What went wrong, whether money moved, and one thing to do. */
+export interface FailureCard {
+  kind: "failure";
+  title: string;
+  what: string;
+  money: "not_moved" | "moved" | "checking" | "refunded";
+  action: FailureAction;
+  /** The support case opened for it ("NS-10042"), when there is one. */
+  caseRef?: string;
+  reference?: string;
+}
+
 export type Card =
   | BalanceCard
   | ReceiptCard
@@ -278,7 +364,9 @@ export type Card =
   | SupportCard
   | CryptoCard
   | InsightCard
-  | LimitsCard;
+  | LimitsCard
+  | ActionsCard
+  | FailureCard;
 
 export type CardKind = Card["kind"];
 
@@ -315,6 +403,9 @@ export interface ConverseResult {
   intent?: ConverseIntent;
 }
 
+/** How a message was entered: sent to /converse so a tap is never read as a rephrase. */
+export type SendVia = "typed" | "chip" | "card" | "voice";
+
 export interface InboxItem {
   id: string;
   at: string;
@@ -339,10 +430,15 @@ export function knownCards(value: unknown): Card[] {
 
 /** What a card can ask of the chat it sits in (implemented in routes/chat.tsx). */
 export interface CardContext {
-  /** Send text as if the customer typed it. */
-  say: (text: string) => void;
+  /** Send text as if the customer typed it. A card's button passes "card" so it is known as a tap. */
+  say: (text: string, via?: SendVia) => void;
   /** Post a Nella message (with optional cards) into the thread. */
   post: (text: string, cards?: Card[]) => void;
+  /**
+   * Go straight to a screen (Savings, Email settings, Support…). False when
+   * this chat cannot open it — the caller then sends the action's text instead.
+   */
+  open?: (screen: AppScreen) => boolean;
   /**
    * Ask for approval in the approval sheet: biometric when allowed and
    * enrolled, else the 4-digit PIN. Resolves null if the customer cancels.

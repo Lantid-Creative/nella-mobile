@@ -16,6 +16,8 @@ import { StatementDownload } from "@/components/statement-download";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  CircleAlert,
+  CircleCheck,
   CreditCard,
   Eye,
   EyeOff,
@@ -47,6 +49,7 @@ import {
   type CardSecrets,
 } from "@/lib/api-v2";
 import type {
+  AppScreen,
   CardContext,
   CardTransactionsCard as CardTransactionsData,
   CardTxn,
@@ -601,6 +604,13 @@ export function VirtualCardCard({
       else await refresh();
       return;
     }
+    if (outcome.state === "failed" && outcome.failure) {
+      // What happened, that nothing was charged, and the one thing to do —
+      // as its own card, with the case number when the team already has it.
+      ctx.post("", [outcome.failure]);
+      await refresh();
+      return;
+    }
     setError(outcome.message);
   };
 
@@ -685,7 +695,26 @@ export function VirtualCardCard({
     }
   };
 
-  if (!card) return <NoCard data={data} busy={busy === "issue"} error={error} onIssue={issue} />;
+  if (!card)
+    return (
+      <NoCard
+        data={data}
+        busy={busy === "issue"}
+        error={error}
+        onIssue={issue}
+        onOpen={(screen) => {
+          if (ctx.open?.(screen)) return;
+          ctx.say(
+            screen === "account"
+              ? "Account details"
+              : screen === "upgrade"
+                ? "Upgrade my account"
+                : "Talk to a person",
+            "card",
+          );
+        }}
+      />
+    );
 
   const frozen = card.status === "frozen";
   const pending = card.status === "pending";
@@ -934,18 +963,31 @@ export function VirtualCardCard({
   );
 }
 
+/** What the button beside an unmet card requirement says. */
+const CHECK_ACTION: Partial<Record<AppScreen, string>> = {
+  account: "Add money",
+  support: "Get help",
+  upgrade: "Upgrade my account",
+};
+
 function NoCard({
   data,
   busy,
   error,
   onIssue,
+  onOpen,
 }: {
   data: VirtualCardData;
   busy: boolean;
   error: string;
   onIssue: () => void;
+  onOpen: (screen: AppScreen) => void;
 }) {
   const price = data.price;
+  const checks = data.checks ?? [];
+  const unmet = checks.some((c) => !c.ok);
+  // The server's reason is one of the checklist hints when the list is shown.
+  const reasonShown = checks.some((c) => !c.ok && c.hint === data.reason);
   return (
     <CardShell icon={CreditCard} title="Get a Nella virtual card" subtitle="Pay online in Naira">
       <div className="opacity-90">
@@ -972,7 +1014,55 @@ function NoCard({
           <Row label="Total">{money(price.totalKobo)}</Row>
         </dl>
       )}
-      {!data.eligible && data.reason && <Notice className="mt-3">{data.reason}</Notice>}
+      {checks.length > 0 && (
+        <div className="mt-3">
+          <p className="text-xs font-semibold text-muted-foreground">Before you approve</p>
+          <ul className="mt-1.5 space-y-2" aria-label="What a card needs">
+            {checks.map((check) => {
+              const open = check.open;
+              return (
+                <li key={check.key} className="flex items-start gap-2 text-sm">
+                  {check.ok ? (
+                    <CircleCheck
+                      aria-hidden
+                      className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                    />
+                  ) : (
+                    <CircleAlert
+                      aria-hidden
+                      className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold">
+                      {check.label}
+                      <span className="sr-only">{check.ok ? " — done" : " — still needed"}</span>
+                    </p>
+                    {!check.ok && check.hint && (
+                      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                        {check.hint}
+                      </p>
+                    )}
+                    {!check.ok && open && CHECK_ACTION[open] && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="mt-2 h-11 rounded-xl px-4 text-xs font-semibold"
+                        onClick={() => onOpen(open)}
+                      >
+                        {CHECK_ACTION[open]}
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {!data.eligible && data.reason && !reasonShown && (
+        <Notice className="mt-3">{data.reason}</Notice>
+      )}
       {error && (
         <Notice tone="error" className="mt-3">
           {error}
@@ -980,7 +1070,7 @@ function NoCard({
       )}
       <Button
         className="mt-3 h-11 w-full rounded-xl font-bold"
-        disabled={!data.eligible || busy}
+        disabled={!data.eligible || unmet || busy}
         onClick={onIssue}
       >
         {busy ? <RotateCw className="animate-spin" /> : <CreditCard />}

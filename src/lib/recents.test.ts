@@ -29,12 +29,12 @@ describe("tapping a saved recipient starts a transfer", () => {
     const turn = startPayment("transfer", "", "Ada", draft);
     expect(turn.state?.field).toBe("amount");
     expect(turn.state?.draft).toMatchObject({ destination: "0123456789", provider: "GTBank" });
-    // Nothing is paid by the tap: amount, reason, then the review.
+    // Nothing is paid by the tap: amount, then the review (a note is optional).
     if (!turn.state) throw new Error("expected a question");
     const amount = answerPayment(turn.state, "5000", "Ada");
-    expect(amount.state?.field).toBe("narration");
+    expect(amount.state?.field).toBe("review");
     if (!amount.state) throw new Error("expected a question");
-    const review = answerPayment(amount.state, "Upkeep", "Ada");
+    const review = answerPayment(amount.state, "Change narration to Upkeep", "Ada");
     expect(review.state?.field).toBe("review");
     expect(review.state?.draft).toMatchObject({
       destination: "0123456789",

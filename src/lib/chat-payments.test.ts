@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { answerPayment, paymentFromIntent, startPayment } from "./chat-payments";
+import { answerPayment, narrationAsk, paymentFromIntent, startPayment } from "./chat-payments";
 
 describe("Chat-only payments", () => {
   it("breakdown amount editing preserves the recipient, provider and narration", () => {
     let turn = startPayment("transfer", "Send 1000 to 1212121212 GTB", "Ada");
     if (!turn.state) throw new Error("Expected state");
-    turn = answerPayment(turn.state, "Rent", "Ada");
+    turn = answerPayment(turn.state, "Change narration to Rent", "Ada");
     if (!turn.state) throw new Error("Expected review");
     turn = answerPayment(turn.state, "Change amount", "Ada");
     expect(turn.state?.field).toBe("amount");
@@ -39,7 +39,8 @@ describe("Chat-only payments", () => {
       destination: "1212121212",
       provider: "GTBank",
     });
-    expect(turn.state?.field).toBe("narration");
+    // The purpose question is no longer asked: straight to the review.
+    expect(turn.state?.field).toBe("review");
   });
   it("retains the requested airtime phone and asks for the missing network", () => {
     const turn = startPayment("airtime", "buy airtime for 08034648447", "Ada");
@@ -79,7 +80,7 @@ describe("Chat-only payments", () => {
       provider: "GTBank",
       amount: "1000",
     });
-    expect(turn.state?.field).toBe("narration");
+    expect(turn.state?.field).toBe("review");
   });
   it("does not interpret a phone or data-plan size as an amount", () => {
     const turn = startPayment("data", "buy 2GB data for 08034648447 MTN", "Ada");
@@ -87,12 +88,13 @@ describe("Chat-only payments", () => {
     expect(turn.state?.draft.plan).toBe("2GB");
     expect(turn.state?.field).toBe("amount");
   });
-  it("collects bank, account number, amount and narration through chat", () => {
+  it("collects bank, account number and amount through chat, then reviews", () => {
     let turn = startPayment("transfer", "Send money", "Ada");
-    for (const answer of ["GTBank", "0123456789", "5000", "Rent"]) {
+    for (const answer of ["GTBank", "0123456789", "5000"]) {
       if (!turn.state) throw new Error("Expected an active conversation");
       turn = answerPayment(turn.state, answer, "Ada");
     }
+    expect(turn.state?.field).toBe("review");
     expect(turn.preview?.amount).toBe(5000);
     expect(turn.preview?.rows).toContainEqual(["Recipient account", "0123456789"]);
     expect(turn.preview?.rows).toContainEqual(["Status", "Not sent — awaiting your approval"]);
@@ -175,9 +177,22 @@ describe("Cancelling a payment in words", () => {
     expect(turn.text).toMatch(/No payment was submitted/);
   });
   it("a narration that only starts with a cancel word is still a narration", () => {
-    const atNarration = startPayment("transfer", "send 5000 to 0123456789 gtbank", "Ada").state!;
+    const review = startPayment("transfer", "send 5000 to 0123456789 gtbank", "Ada").state!;
+    const atNarration = answerPayment(review, "Change narration", "Ada").state!;
     expect(atNarration.field).toBe("narration");
-    expect(answerPayment(atNarration, "stop by the market", "Ada").state).not.toBeNull();
+    const noted = answerPayment(atNarration, "stop by the market", "Ada");
+    expect(noted.state?.field).toBe("review");
+    expect(noted.state?.draft.narration).toBe("stop by the market");
+  });
+  it("still asks what a transfer is for when the question is switched back on", () => {
+    narrationAsk.on = true;
+    try {
+      const turn = startPayment("transfer", "send 5000 to 0123456789 gtbank", "Ada");
+      expect(turn.state?.field).toBe("narration");
+      expect(answerPayment(turn.state!, "Skip", "Ada").state?.field).toBe("review");
+    } finally {
+      narrationAsk.on = false;
+    }
   });
 });
 
@@ -199,7 +214,7 @@ describe("Money intents from Nella's server", () => {
       destination: "0123456789",
       provider: "GTBank",
     });
-    expect(plan.turn.state?.field).toBe("narration");
+    expect(plan.turn.state?.field).toBe("review");
   });
 
   it("fills a saved payee's account and bank from their name", () => {
@@ -251,8 +266,7 @@ describe("Money intents from Nella's server", () => {
     );
     if (plan?.kind !== "payment") throw new Error("expected payment");
     expect(plan.turn.state?.draft).toMatchObject({ provider: "Nella", destination: "08034648447" });
-    const review = answerPayment(plan.turn.state!, "Skip", "Ada");
-    expect(review.preview?.rows).toContainEqual(["Fee", "Free — Nella to Nella"]);
+    expect(plan.turn.preview?.rows).toContainEqual(["Fee", "Free — Nella to Nella"]);
   });
 
   it("schedules and repeats a transfer, and drops an impossible date", () => {

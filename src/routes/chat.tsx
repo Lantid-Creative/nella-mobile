@@ -98,7 +98,6 @@ import {
   type PaymentDraft,
 } from "@/lib/app-provisions";
 import {
-  NEXT_STEPS,
   PROBLEM_REPLY,
   accountFollowUp,
   PROBLEM_STEPS,
@@ -140,7 +139,25 @@ import { Composer, type Shortcut } from "@/components/composer/composer";
 import { prepareSnap } from "@/components/composer/image-prep";
 import type { SettingsSection } from "@/components/settings/settings-sheet";
 import { settingsShortcut } from "@/lib/settings-shortcuts";
-import type { Approval, Card as LiveCard, CardContext, InboxItem, LimitsCard } from "@/lib/cards";
+import type {
+  Approval,
+  AppScreen,
+  Card as LiveCard,
+  CardContext,
+  InboxItem,
+  LimitsCard,
+  SendVia,
+} from "@/lib/cards";
+import { mostUsedBanks, notOnNella, orderBankChoices } from "@/lib/bank-suggest";
+import {
+  RETRY_SAY,
+  fallbackActions,
+  isRetryAsk,
+  isSupportAsk,
+  outcomeFailure,
+  quoteFailure,
+  screenTarget,
+} from "@/lib/quick-actions";
 import {
   converse,
   isOfflineError,
@@ -314,7 +331,7 @@ function ChatPage() {
   const thinkingRef = useRef(false);
   const typing = thinking;
   // Messages sent while Nella was still answering, oldest first.
-  const waitingSends = useRef<{ text: string; id: string }[]>([]);
+  const waitingSends = useRef<{ text: string; id: string; via: SendVia }[]>([]);
   const [drainTick, setDrainTick] = useState(0);
   const {
     panel,
@@ -344,6 +361,12 @@ function ChatPage() {
   const payeesLoading = useRef<Promise<Beneficiary[]> | null>(null);
   // The customer's level and per-transfer limit, as the server has them.
   const limitsRef = useRef<LimitsCard | null>(null);
+  // The bank a name check just failed at, for this account number: the bank
+  // list then leads with its look-alikes (bank-suggest.ts).
+  const failedBank = useRef<{ account: string; bank: string } | null>(null);
+  // The details of a payment that just failed, kept in memory for a one-tap
+  // retry. Only what the customer typed — never a reference, PIN or approval.
+  const lastFailed = useRef<{ draft: PaymentDraft; at: number } | null>(null);
   // The empty-wallet prompt can be put away until the next launch.
   const [fundDismissed, setFundDismissed] = useState(false);
   const [accountCopied, setAccountCopied] = useState(false);
@@ -974,20 +997,7 @@ function ChatPage() {
           sayPrivately(`✓ That account belongs to ${who.name} (${bank}).`);
           return;
         }
-        checkedRecipient.current = "";
-        setPayment({
-          draft: {
-            ...current.draft,
-            destination: "",
-            recipientName: undefined,
-            recipientKey: undefined,
-          },
-          field: "destination",
-        });
-        setChatChoices([]);
-        say(
-          `${who.message || "The bank couldn’t find that account."} Check the number and bank, then send the 10-digit account number again. Nothing has been sent.`,
-        );
+        nameCheckFailed(current, who.message);
       })
       .catch(() => {
         // Offline or a slow bank: the approval checks the name before any PIN.
@@ -998,14 +1008,69 @@ function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payment]);
 
-  /** Bank chips: the customer's own most-used banks first; Nella only before a number is in. */
+  /**
+   * Bank chips: the customer's own most-used banks first; Nella only before a
+   * number is in. After a failed name check the look-alikes of that bank lead
+   * (FCMB → FCMB MFB), and a phone-shaped number leads with the wallet banks.
+   */
   const bankChoices = (names: string[], draft: PaymentDraft): string[] => {
+    const canonical = (bank: string) => findBank(bank)?.name ?? bank;
     const ordered = banksMostUsedFirst(
       names.filter((n) => n !== NELLA_CHOICE),
       payeesRef.current ?? [],
-      (bank) => findBank(bank)?.name ?? bank,
+      canonical,
     );
-    return /^\d{10}$/.test(draft.destination) ? ordered : [NELLA_CHOICE, ...ordered];
+    if (!/^\d{10}$/.test(draft.destination)) return [NELLA_CHOICE, ...ordered];
+    const failed = failedBank.current?.account === draft.destination ? failedBank.current.bank : "";
+    return orderBankChoices({
+      names: ordered,
+      account: draft.destination,
+      failedBank: failed || undefined,
+      mostUsed: mostUsedBanks(payeesRef.current ?? [], canonical),
+    });
+  };
+
+  /**
+   * The bank could not confirm the account. The number is kept and the bank is
+   * asked again with the likely ones on top — retyping everything was the old way.
+   */
+  const nameCheckFailed = (current: PaymentConversation, message: string) => {
+    checkedRecipient.current = "";
+    failedBank.current = { account: current.draft.destination, bank: current.draft.provider };
+    const draft: PaymentDraft = {
+      ...current.draft,
+      provider: "",
+      recipientName: undefined,
+      recipientKey: undefined,
+    };
+    setPayment({ draft, field: "provider" });
+    setChatChoices(bankChoices(TRANSFER_BANKS, draft));
+    say(
+      `${message || "The bank couldn’t find that account."} Nothing has been sent. If it’s at a different bank, pick it below — or tap Change number.`,
+    );
+  };
+
+  /** "That number isn’t on Nella": it may still be their wallet-bank account (the phone without its 0). */
+  const offerWalletBanks = (current: PaymentConversation, reason: string) => {
+    failedBank.current = null;
+    const draft: PaymentDraft = {
+      ...current.draft,
+      provider: "",
+      destination: current.draft.destination.replace(/^0/, ""),
+      recipientName: undefined,
+      recipientKey: undefined,
+    };
+    setPayment({ draft, field: "provider" });
+    setChatChoices(bankChoices(TRANSFER_BANKS, draft));
+    say(
+      `${reason} Nothing has been sent. If that number is their OPay, PalmPay, Moniepoint or Kuda account, pick the bank and I’ll check the name.`,
+    );
+  };
+
+  /** A payment the server would not price, as a card: what it said, nothing moved, one thing to do. */
+  const failPayment = (reason: string, draft: PaymentDraft, short = false) => {
+    lastFailed.current = { draft, at: Date.now() };
+    post({ cards: [quoteFailure(reason, { short })], ephemeral: true });
   };
 
   // Every bank VFD can pay, popular ones first — not just sixteen.
@@ -1053,8 +1118,9 @@ function ChatPage() {
     return { title: "Send money", amount: q.amountMinor / 100, amountMinor: q.amountMinor, rows };
   };
 
-  const prepareApproval = async (conversation: PaymentConversation) => {
-    if (!user || preparing.current || approval) return;
+  const prepareApproval = async (conversation: PaymentConversation, fresh = false) => {
+    // `fresh`: "Quote again" from a sheet whose quote ran out — the old one is being replaced.
+    if (!user || preparing.current || (approval && !fresh)) return;
     const draft = { ...conversation.draft };
     if (user.status === "FROZEN") {
       say(
@@ -1084,7 +1150,7 @@ function ChatPage() {
         if (!nella && !verifiedRecipient(draft)) {
           const who = await nameEnquiry(draft.destination, draft.provider);
           if (!who.ok) {
-            say(who.message || "The bank could not verify that account. Check the number.");
+            nameCheckFailed(conversation, who.message || "The bank could not verify that account.");
             return;
           }
         }
@@ -1113,7 +1179,8 @@ function ChatPage() {
                 ...(draft.narration ? { narration: draft.narration } : {}),
               });
         if (!q.ok) {
-          say(q.reason);
+          if (nella && notOnNella(q.reason)) offerWalletBanks(conversation, q.reason);
+          else failPayment(q.reason, draft, (q.shortByMinor ?? 0) > 0);
           return;
         }
         if (q.duplicateWarn) say(q.duplicateWarn);
@@ -1186,7 +1253,7 @@ function ChatPage() {
         ...(open ? { amountMinor } : {}),
       });
       if (!q.ok) {
-        say(q.message);
+        failPayment(q.message, draft);
         return;
       }
       const unit =
@@ -1227,10 +1294,11 @@ function ChatPage() {
         totalMinor: q.totalMinor,
       });
     } catch (error) {
-      say(
+      failPayment(
         error instanceof ApiError
           ? error.message
-          : "I couldn't price that payment. Nothing was sent — please try again.",
+          : "I couldn’t price that payment. Please try again.",
+        draft,
       );
     } finally {
       preparing.current = false;
@@ -1243,15 +1311,22 @@ function ChatPage() {
     if (outcome.state === "done") {
       setPayment(null);
       setChatChoices([]);
+      lastFailed.current = null;
+      failedBank.current = null;
       nellaSays([{ text: outcome.message, ephemeral: true }]);
       void showReceipt(reference);
       return;
     }
+    const live = paymentRef.current;
     if (outcome.state === "processing" || outcome.state === "unknown") {
       setPayment(null);
       setChatChoices([]);
-    }
-    sayPrivately(outcome.message);
+    } else if (live) lastFailed.current = { draft: live.draft, at: Date.now() };
+    // What happened, whether money moved, and one thing to do — never a bare line.
+    post({
+      cards: [outcomeFailure(outcome, reference, outcome.state === "failed" && !!live)],
+      ephemeral: true,
+    });
   };
   reportOutcomeRef.current = reportOutcome;
 
@@ -1592,19 +1667,23 @@ function ChatPage() {
       setNotice("You’re offline. Your message wasn’t sent — tap Retry when you reconnect.");
       return;
     }
-    nellaSays(offlineReply(t).filter((part) => !part.card));
-    // Never a dead end: offer the things Nella can do.
-    setChatChoices(NEXT_STEPS);
+    // Never a dead end, and never bare text: the things Nella can do, as buttons.
+    nellaSays([
+      ...offlineReply(t).filter((part) => !part.card),
+      { cards: [fallbackActions()], ephemeral: true },
+    ]);
+    setChatChoices([]);
   };
 
   /** Ask Nella's server. Money intents come back to the app's own payment flow. */
-  const askNella = async (t: string, msgId: string) => {
+  const askNella = async (t: string, msgId: string, via: SendVia = "typed") => {
     if (!user) return;
     const token = ++generation.current;
     think(true);
     try {
       const result = await converse(t, {
         lang,
+        via,
         ...(lastIntent.current ? { lastIntent: lastIntent.current } : {}),
       });
       if (token !== generation.current) return;
@@ -1669,14 +1748,18 @@ function ChatPage() {
         }
       }
       if (!result.reply && !result.cards.length) {
-        nellaSays(offlineReply(t).filter((part) => !part.card));
-        setChatChoices(NEXT_STEPS);
+        post({ cards: [fallbackActions()], ephemeral: true });
         return;
       }
+      // The "what would you like to do?" card says it itself: its words are
+      // not repeated above it (older builds show the words instead).
+      const prompts = result.cards.some((c) => c.kind === "actions" && c.reason !== "guide");
+      const drawn = result.cards.some((c) => c.kind !== "actions" && c.kind !== "failure");
       post({
-        ...(result.reply ? { text: result.reply } : {}),
+        ...(result.reply && !prompts ? { text: result.reply } : {}),
         ...(result.cards.length ? { cards: result.cards } : {}),
-        ...(result.cards.length && refetchable(t) ? { refetch: t } : {}),
+        ...(drawn && refetchable(t) ? { refetch: t } : {}),
+        ...(prompts ? { ephemeral: true } : {}),
       });
     } catch (error) {
       if (token !== generation.current) return;
@@ -1685,14 +1768,36 @@ function ChatPage() {
         answerLocally(t, msgId, true);
         return;
       }
-      say(error instanceof ApiError ? error.message : "Something went wrong. Please try again.");
+      // Nella refused or broke on this one: say so, and offer what still works.
+      post({
+        ...(error instanceof ApiError && error.message ? { text: error.message } : {}),
+        cards: [fallbackActions("unavailable")],
+        ephemeral: true,
+      });
     }
   };
 
   /** Where a customer message goes, once it is in the thread. */
-  const route = (t: string, msgId: string) => {
+  const route = (t: string, msgId: string, via: SendVia = "typed") => {
     if (!user) return;
     const current = paymentRef.current;
+    // "Retry" / "Try again" after a payment failed: the same details, a fresh
+    // review and a fresh quote. Nothing of the old approval is reused.
+    const failed = lastFailed.current;
+    if (
+      !current &&
+      failed &&
+      Date.now() - failed.at < 10 * 60_000 &&
+      (isRetryAsk(t) || t === RETRY_SAY)
+    ) {
+      lastFailed.current = null;
+      showTurn(
+        startPayment(failed.draft.service, "", user.fullName ?? "", failed.draft, undefined, lang),
+        "Here are the same details again.",
+        LOCAL_REPLY_MS,
+      );
+      return;
+    }
     // A plan tapped from the server's list: its exact name, and its own price
     // when it is a fixed-price plan.
     const chosenPlan = current?.field === "plan" ? planOptions.current.get(t) : undefined;
@@ -1814,7 +1919,7 @@ function ChatPage() {
       answerLocally(t, msgId, true);
       return;
     }
-    void askNella(t, msgId);
+    void askNella(t, msgId, via);
   };
 
   /**
@@ -1823,7 +1928,7 @@ function ChatPage() {
    * the server goes into the thread now and is answered next, in order
    * (`queuedId` is that message coming back for its answer).
    */
-  const send = (raw: string, queuedId?: string) => {
+  const send = (raw: string, queuedId?: string, via: SendVia = "typed") => {
     markAction("send_tapped");
     const t = raw.trim();
     if (!t || !user) return;
@@ -1838,7 +1943,7 @@ function ChatPage() {
       const id = uid();
       followsBottom.current = true;
       commit([...msgsRef.current, { id, role: "user", text: t, at: Date.now() }]);
-      waitingSends.current.push({ text: t, id });
+      waitingSends.current.push({ text: t, id, via });
       setReplyingTo(null);
       setChoiceQuery("");
       setText("");
@@ -1846,7 +1951,9 @@ function ChatPage() {
     }
     if (
       payment?.field === "review" &&
-      /^(?:approve(?: payment)?|confirm(?: payment)?|pay now)$/i.test(t)
+      (/^(?:approve(?: payment)?|confirm(?: payment)?|pay now)$/i.test(t) ||
+        // "Retry" / "Quote again" after this payment failed: price the same details again.
+        (lastFailed.current !== null && isRetryAsk(t)))
     ) {
       setText("");
       inputRef.current?.blur();
@@ -1862,6 +1969,15 @@ function ChatPage() {
       setText("");
       inputRef.current?.blur();
       setUpgrading(true);
+      return;
+    }
+    // "Talk to a person", "Support": the support thread itself, where they say
+    // what happened. A case is never opened with just these words in it.
+    if (!payment && !queuedId && isSupportAsk(t)) {
+      setText("");
+      setChatChoices([]);
+      inputRef.current?.blur();
+      setPanel("support");
       return;
     }
     if (!payment && t.toLowerCase() === SCAN_PROMPT.toLowerCase()) {
@@ -1931,7 +2047,7 @@ function ChatPage() {
     if (about === "airtime" || about === "data" || about === "cable" || about === "electricity")
       prefetchBillers(about);
     else if (about === "transfer") void loadPayees().catch(() => undefined);
-    route(t, id);
+    route(t, id, via);
   };
 
   deepLinkRef.current = (action) => {
@@ -2125,16 +2241,30 @@ function ChatPage() {
 
   const sendRef = useRef(send);
   sendRef.current = send;
+  /** A card's button that names a screen: go there (quick-actions.ts screenTarget). */
+  const openScreen = (screen: AppScreen): boolean => {
+    const target = screenTarget(screen);
+    inputRef.current?.blur();
+    if (target.type === "say") send(target.text, undefined, "card");
+    else if (target.type === "settings") setSettings(target.section);
+    else if (target.type === "upgrade") setUpgrading(true);
+    else setPanel(target.panel);
+    return true;
+  };
+  const openScreenRef = useRef(openScreen);
+  openScreenRef.current = openScreen;
   // Messages sent while Nella was answering get their answers now, in order.
   useEffect(() => {
     if (thinking || !waitingSends.current.length) return;
     const next = waitingSends.current.shift();
-    if (next) sendRef.current(next.text, next.id);
+    if (next) sendRef.current(next.text, next.id, next.via);
     if (waitingSends.current.length) setDrainTick((n) => n + 1);
   }, [thinking, drainTick]);
   const ctx: CardContext = useMemo(
     () => ({
-      say: (value: string) => sendRef.current(value),
+      // Everything a card sends is a tap on one of its buttons.
+      say: (value: string, via: SendVia = "card") => sendRef.current(value, undefined, via),
+      open: (screen: AppScreen) => openScreenRef.current(screen),
       post: (value: string, cards?: LiveCard[]) =>
         postRef.current({ text: value, ...(cards?.length ? { cards } : {}) }),
       approve: (request) =>
@@ -2229,7 +2359,10 @@ function ChatPage() {
     setApproval(null);
     threadRef.current.send(`Change ${field === "destination" ? "number" : field}`);
   }, []);
-  const onThreadChoice = useCallback((choice: string) => threadRef.current.send(choice), []);
+  const onThreadChoice = useCallback(
+    (choice: string) => threadRef.current.send(choice, undefined, "chip"),
+    [],
+  );
   const onThreadReply = useCallback((m: ChatMsg) => {
     setReplyingTo(m);
     inputRef.current?.focus();
@@ -2329,6 +2462,22 @@ function ChatPage() {
           biometric={paymentBiometric}
           onApproveBiometric={(onChecking) => approveWithBiometrics(approval, onChecking)}
           onSettled={settled}
+          onRequote={() => {
+            // The quote ran out: price the same details again. The old
+            // reference dies with its sheet; nothing of the approval is reused.
+            if (approvalBusy.current) return;
+            const live = paymentRef.current;
+            setApproval(null);
+            if (live) void prepareApproval(live, true);
+          }}
+          onFailed={(outcome) => {
+            const live = paymentRef.current;
+            if (live) lastFailed.current = { draft: live.draft, at: Date.now() };
+            post({
+              cards: [outcomeFailure(outcome, approval.reference, !!live)],
+              ephemeral: true,
+            });
+          }}
         />
       )}
       {cardApproval && (
@@ -2622,7 +2771,7 @@ function ChatPage() {
                           ? openCamera()
                           : action.addMoney
                             ? openAccount()
-                            : send(action.prompt)
+                            : send(action.prompt, undefined, "chip")
                       }
                     />
                   ))}
@@ -2932,14 +3081,14 @@ function ChatPage() {
         <Composer
           value={text}
           onChange={setText}
-          onSend={send}
+          onSend={(typed) => send(typed)}
           // Never held back: a message sent while Nella is answering is
           // shown at once and answered next (see `send`).
           busy={false}
           inputRef={inputRef}
           chips={suggestions}
           showChips={!payment && chatChoices.length === 0}
-          onChip={(chip) => send(chip)}
+          onChip={(chip) => send(chip, undefined, "chip")}
           voice={FEATURES.voiceNotes}
           photos={FEATURES.photoPayments}
           onCamera={openCamera}
@@ -2949,7 +3098,7 @@ function ChatPage() {
               ? [...SHORTCUTS, { label: SCAN_PROMPT, prompt: SCAN_PROMPT, icon: ScanLine }]
               : SHORTCUTS
           }
-          onShortcut={(prompt) => send(prompt)}
+          onShortcut={(prompt) => send(prompt, undefined, "chip")}
           transcribe={transcribe}
           onFocus={() => {
             if (followsBottom.current) requestAnimationFrame(() => scrollToLatest());

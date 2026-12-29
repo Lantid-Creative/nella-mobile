@@ -2,6 +2,7 @@
 // card the server sends; unknown kinds draw nothing.
 
 import type { Card, CardContext } from "@/lib/cards";
+import { ActionsCard, FailureCard } from "./actions";
 import { BalanceCard } from "./balance";
 import { CryptoHomeCard } from "./crypto";
 import { CryptoCard, InsightCard, LimitsCard, ReferralCard, SupportCard } from "./help";
@@ -52,6 +53,10 @@ export function CardView({ card, ctx }: { card: Card; ctx: CardContext }) {
       return <InsightCard card={card} ctx={ctx} />;
     case "limits":
       return <LimitsCard card={card} ctx={ctx} />;
+    case "actions":
+      return <ActionsCard card={card} ctx={ctx} />;
+    case "failure":
+      return <FailureCard card={card} ctx={ctx} />;
     default:
       return null;
   }

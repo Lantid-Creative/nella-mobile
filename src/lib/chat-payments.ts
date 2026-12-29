@@ -1,5 +1,6 @@
 import { offlineReply } from "./replies";
 import { findBank, parsePaymentRequest } from "./payment-request";
+import { WALLET_BANKS } from "./bank-suggest";
 import { normalisePhone } from "./chat-store";
 import type { ConverseIntent } from "./cards";
 import { PAYMENT_PHRASES, type Lang } from "./phrases";
@@ -135,6 +136,14 @@ function choices(state: PaymentConversation): string[] {
 export function paymentFieldOrder(draft: Pick<PaymentDraft, "service">): PaymentField[] {
   return draft.service === "transfer" ? ["destination", "provider"] : ["provider", "destination"];
 }
+/**
+ * "What is it for?" was a whole extra turn before every transfer review, and
+ * most answers were a Skip tap. It is no longer asked (the server dropped it
+ * on WhatsApp the same day — TRANSFER_NARRATION_ASK): a transfer goes straight
+ * to the review, and "Edit details → Change narration" still adds a note. Set
+ * `on` to bring the question back.
+ */
+export const narrationAsk = { on: false };
 function next(draft: PaymentDraft, sender: string, narrationDone = false, lang: Lang = "en"): Turn {
   const fields: PaymentField[] = [
     ...paymentFieldOrder(draft),
@@ -144,7 +153,9 @@ function next(draft: PaymentDraft, sender: string, narrationDone = false, lang: 
   ];
   const field =
     fields.find((key) => !draft[key]) ??
-    (draft.service === "transfer" && !narrationDone && !draft.narration ? "narration" : "review");
+    (narrationAsk.on && draft.service === "transfer" && !narrationDone && !draft.narration
+      ? "narration"
+      : "review");
   const state: PaymentConversation = { draft, field };
   if (field !== "review")
     return { state, text: questions(draft, lang)[field], choices: choices(state) };
@@ -192,7 +203,22 @@ export function startPayment(
     // is read, so it can never be mistaken for money.
     const phone = service === "transfer" ? phoneIn(raw) : null;
     if (phone && !/\b\d{10}\b/.test(raw.replace(phone.text, " "))) {
-      const details = parsePaymentRequest(service, raw.replace(phone.text, " "), customerPhone);
+      const rest = raw.replace(phone.text, " ");
+      const details = parsePaymentRequest(service, rest, customerPhone);
+      // "send 9300 to 0816… opay": a wallet bank is named, and those banks
+      // number accounts by the phone without its 0 — so this is a bank
+      // transfer to that account, never a Nella-to-Nella one. The bank still
+      // confirms the name before anything is approved.
+      const named = /\bnella\b/i.test(rest) ? null : findBank(rest)?.name;
+      if (named && WALLET_BANKS.includes(named)) {
+        Object.assign(draft, {
+          provider: named,
+          destination: phone.phone.slice(1),
+          amount: details.amount ?? "",
+          narration: "",
+        });
+        return next(draft, sender, false, lang);
+      }
       Object.assign(draft, {
         provider: NELLA_PROVIDER,
         destination: phone.phone,

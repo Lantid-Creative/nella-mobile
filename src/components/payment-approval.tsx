@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { DigitBoxes } from "@/components/auth-fields";
-import { Loader2, LockKeyhole, ShieldCheck } from "lucide-react";
+import { Loader2, LockKeyhole, RotateCcw, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -54,7 +54,17 @@ export function PaymentApproval({
   onSettled,
   biometric,
   onApproveBiometric,
+  onRequote,
+  onFailed,
 }: {
+  /**
+   * The quote ran out (its three minutes, or the server said so): one tap
+   * prices the SAME details again. Only what the customer typed is reused —
+   * never the old reference, PIN or approval.
+   */
+  onRequote?: (() => void) | undefined;
+  /** The sheet was closed after a payment that failed for good: the chat says what happened. */
+  onFailed?: ((outcome: Extract<PaymentOutcome, { state: "failed" }>) => void) | undefined;
   receipt: ReceiptPreview;
   /** When the server's quote stops accepting a PIN (epoch ms), if known. */
   expiresAt?: number | null | undefined;
@@ -79,6 +89,9 @@ export function PaymentApproval({
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const [finished, setFinished] = useState(false);
+  // The server ended the quote (code "expired" / "no_pending"): offer a fresh one.
+  const [ranOut, setRanOut] = useState(false);
+  const finalFailure = useRef<Extract<PaymentOutcome, { state: "failed" }> | null>(null);
   const [shake, setShake] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   // Read by the lifecycle listeners, which must not close the sheet mid-payment.
@@ -104,7 +117,17 @@ export function PaymentApproval({
     if (busyRef.current) return;
     setPin("");
     setError("");
+    const failure = finalFailure.current;
+    finalFailure.current = null;
     onClose();
+    if (failure) onFailed?.(failure);
+  };
+  const requote = () => {
+    if (busyRef.current || !onRequote) return;
+    setPin("");
+    setError("");
+    finalFailure.current = null;
+    onRequote();
   };
   useEffect(() => {
     // Leaving the app clears the PIN; a payment already in flight keeps its
@@ -132,7 +155,16 @@ export function PaymentApproval({
 
   const failed = (outcome: Extract<PaymentOutcome, { state: "failed" }>) => {
     setError(outcome.message);
-    if (!outcome.retryable) setFinished(true);
+    if (!outcome.retryable) {
+      setFinished(true);
+      finalFailure.current = outcome;
+      if (
+        outcome.code === "expired" ||
+        outcome.code === "no_pending" ||
+        outcome.code === "quote_expired"
+      )
+        setRanOut(true);
+    }
     setShake((n) => n + 1);
     try {
       navigator.vibrate?.([30, 40, 30]);
@@ -238,7 +270,9 @@ export function PaymentApproval({
           ? `Waiting for your ${label}…`
           : "Sending your payment…"
         : expired
-          ? "This quote expired after 3 minutes, so nothing was sent. Go back and approve again for a fresh quote."
+          ? onRequote
+            ? "This quote expired after 3 minutes, so nothing was sent. Tap Quote again — your details are kept."
+            : "This quote expired after 3 minutes, so nothing was sent. Go back and approve again for a fresh quote."
           : mode === "biometric"
             ? `Your ${label} approves this payment on this phone. Nella never asks for your PIN in chat.`
             : "Your PIN approves this payment. Nella never asks for it in chat.";
@@ -283,6 +317,17 @@ export function PaymentApproval({
             </p>
           )}
         </div>
+        {(expired || ranOut) && onRequote && !busy && (
+          <div className="space-y-2">
+            <p role="status" className="text-sm font-semibold">
+              This quote ran out, so nothing was sent.
+            </p>
+            <Button type="button" className="h-12 w-full font-bold" onClick={requote}>
+              <RotateCcw aria-hidden />
+              Quote again
+            </Button>
+          </div>
+        )}
         {mode === "biometric" && biometric ? (
           <div className="space-y-3">
             <Button

@@ -177,11 +177,11 @@ const CARD = {
   id: "card_1",
   last4: "4821",
   expiry: "09/29",
-  brand: "Mastercard",
+  brand: "Verve",
   holder: "ADA OBI",
   status: "active",
   balanceKobo: 1250000,
-  design: "midnight",
+  design: "curve:classic-blue",
   currency: "NGN",
 };
 
@@ -396,8 +396,9 @@ async function stubApi(context, scene) {
         toAccount: "0123456789",
         toBank: "GTBank",
         amountMinor: 2500000,
-        feeMinor: 1000,
-        totalMinor: 2501000,
+        // The listing is public: the store pictures never show a transfer fee.
+        feeMinor: 0,
+        totalMinor: 2500000,
         nellaFree: false,
         duplicateWarn: null,
         expiresIn: 180,
@@ -459,12 +460,10 @@ async function stubApi(context, scene) {
 /** Waits until the composer is ready for a thumb. */
 const ready = (page) => page.getByLabel("Message Nella").waitFor();
 
-/** Starts a payment by chat and answers the narration, ending at the review card. */
+/** Starts a payment by chat (the purpose rides in the message), ending at the review card. */
 async function payByChat(page) {
   await ready(page);
-  await send(page, "Send ₦25,000 to Chidi 0123456789 GTBank");
-  await page.getByText(/this transfer for/i).waitFor();
-  await page.getByRole("button", { name: "Rent", exact: true }).click();
+  await send(page, "Send ₦25,000 to Chidi 0123456789 GTBank for rent");
   await page.getByRole("button", { name: "Approve payment", exact: true }).waitFor();
   await page
     .getByText(/Not sent/i)

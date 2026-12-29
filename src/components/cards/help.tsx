@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowUpRight,
   Bitcoin,
+  CheckCheck,
+  Clock3,
   Gauge,
   Gift,
   Headset,
@@ -33,6 +35,7 @@ import type {
   SupportThread,
 } from "@/lib/cards";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { UpgradeSheet } from "@/components/upgrade-sheet";
 import {
   ActionButton,
@@ -155,6 +158,40 @@ export function ReferralCard({ card, ctx }: { card: ReferralData; ctx: CardConte
 // ---------------------------------------------------------------------------
 // Support
 
+/**
+ * Where a support thread stands, in one line the customer can act on: their
+ * message is with the team (and by when a person answers), the team has
+ * answered, or it is closed. Null before anything has been sent.
+ */
+export function supportStanding(
+  thread: SupportThread | null,
+): { tone: "received" | "replied" | "resolved"; text: string } | null {
+  if (!thread || !thread.messages.length) return null;
+  if (thread.status === "resolved" || thread.caseStatus === "resolved")
+    return { tone: "resolved", text: "Resolved. Reply below to reopen it." };
+  if (thread.awaiting === "you" || thread.caseStatus === "waiting_on_you")
+    return { tone: "replied", text: "Our team replied. Answer below and they’ll pick it up." };
+  if (thread.awaiting === "team")
+    return {
+      tone: "received",
+      text: thread.replyByLabel
+        ? `Received. A person will reply by ${thread.replyByLabel}.`
+        : "Received. A person will reply here.",
+    };
+  return null;
+}
+
+/** The heading under "Nella support": the case number first, when there is one. */
+export function supportSubtitle(thread: SupportThread | null): string {
+  if (!thread) return "A person on the Nella team answers here";
+  const about = [thread.category, thread.reference].filter(Boolean).join(" · ");
+  if (thread.caseRef) return about ? `Case ${thread.caseRef} · ${about}` : `Case ${thread.caseRef}`;
+  return about || "Your conversation";
+}
+
+/** How often an open thread asks the server for a staff reply while it is on screen. */
+const SUPPORT_POLL_MS = 60_000;
+
 export function SupportCard({ card }: { card: SupportData; ctx: CardContext }) {
   const [thread, setThread] = useState<SupportThread | null>(card.thread);
   const [text, setText] = useState("");
@@ -200,18 +237,43 @@ export function SupportCard({ card }: { card: SupportData; ctx: CardContext }) {
     }
   };
 
+  // A staff reply shows up without a tap while the open thread is on screen.
+  const waitingOnTeam = !!thread && thread.status !== "resolved" && thread.awaiting !== "you";
+  useEffect(() => {
+    if (!waitingOnTeam) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      void supportThread()
+        .then((next) => {
+          if (next) setThread(next);
+        })
+        .catch(() => {
+          /* the refresh button says so when asked; a quiet poll stays quiet */
+        });
+    }, SUPPORT_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [waitingOnTeam]);
+
+  const standing = supportStanding(thread);
+  // The newest customer message is the one the "received" tick belongs to.
+  const lastMine = thread
+    ? thread.messages.reduce((at, m, i) => (m.from === "customer" ? i : at), -1)
+    : -1;
+  const waitingOnYou = thread?.caseStatus === "waiting_on_you" && thread.status !== "resolved";
+
   return (
     <CardShell
       icon={Headset}
       title="Nella support"
-      subtitle={
-        thread
-          ? [thread.category, thread.reference].filter(Boolean).join(" · ") || "Your conversation"
-          : "Real people, usually within minutes"
-      }
+      subtitle={supportSubtitle(thread)}
       right={
         <div className="flex items-center gap-1">
-          {thread && <StatusChip status={thread.status} />}
+          {thread && (
+            <StatusChip
+              status={waitingOnYou ? "pending" : thread.status}
+              {...(waitingOnYou ? { label: "Your reply" } : {})}
+            />
+          )}
           <button
             type="button"
             aria-label="Refresh conversation"
@@ -223,14 +285,34 @@ export function SupportCard({ card }: { card: SupportData; ctx: CardContext }) {
         </div>
       }
     >
+      {standing && (
+        <p
+          role="status"
+          className={cn(
+            "mb-2 flex items-start gap-2 rounded-xl px-3 py-2 text-xs font-semibold leading-relaxed",
+            standing.tone === "received" && "bg-primary/10 text-primary",
+            standing.tone === "replied" && "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+            standing.tone === "resolved" &&
+              "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+          )}
+        >
+          {standing.tone === "received" ? (
+            <Clock3 aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <CheckCheck aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
+          )}
+          <span className="min-w-0">{standing.text}</span>
+        </p>
+      )}
       {thread && thread.messages.length > 0 ? (
         <div
           ref={listRef}
           className="max-h-72 space-y-2 overflow-y-auto overscroll-contain rounded-xl bg-muted/50 p-2"
           aria-live="polite"
         >
-          {thread.messages.map((m) => {
+          {thread.messages.map((m, index) => {
             const mine = m.from === "customer";
+            const received = mine && index === lastMine && thread.awaiting === "team";
             return (
               <div key={m.id} className={cn("flex", mine ? "justify-end" : "justify-start")}>
                 <div
@@ -254,6 +336,7 @@ export function SupportCard({ card }: { card: SupportData; ctx: CardContext }) {
                     )}
                   >
                     {dateTime(m.at)}
+                    {received && " · Received"}
                   </p>
                 </div>
               </div>
@@ -265,11 +348,11 @@ export function SupportCard({ card }: { card: SupportData; ctx: CardContext }) {
           Tell us what happened. Include a reference if you have one — never your PIN or OTP.
         </Notice>
       )}
-      {thread?.status === "resolved" && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          This was marked resolved. Reply to reopen it.
-        </p>
-      )}
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+        {thread?.hours?.promise ||
+          "A person on the Nella team replies here, and you’ll get a notification."}{" "}
+        Only our team answers in this conversation.
+      </p>
       {error && (
         <Notice tone="error" className="mt-2">
           {error}
@@ -293,18 +376,19 @@ export function SupportCard({ card }: { card: SupportData; ctx: CardContext }) {
             className="max-h-28 min-h-10 w-full resize-none rounded-2xl border border-input bg-background px-3 py-2 text-base outline-none focus:border-primary focus:ring-2 focus:ring-ring/25"
           />
         </label>
-        <button
+        <Button
           type="submit"
+          size="none"
           aria-label="Send message"
           disabled={!text.trim() || sending}
-          className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition-transform active:scale-95 disabled:opacity-40"
+          className="h-11 w-11 shrink-0 rounded-full"
         >
           {sending ? (
-            <Loader2 aria-hidden className="h-4 w-4 animate-spin" />
+            <Loader2 aria-hidden className="animate-spin" />
           ) : (
-            <SendHorizontal aria-hidden className="h-4 w-4" />
+            <SendHorizontal aria-hidden />
           )}
-        </button>
+        </Button>
       </form>
     </CardShell>
   );

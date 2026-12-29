@@ -13,6 +13,7 @@ import {
   type ConverseResult,
   type InboxItem,
   type IntentName,
+  type SendVia,
 } from "./cards";
 import { isLang, type Lang } from "./phrases";
 
@@ -104,10 +105,12 @@ export function isOfflineError(error: unknown): boolean {
 
 export async function converse(
   text: string,
-  options: { lang?: Lang; lastIntent?: string } = {},
+  options: { lang?: Lang; lastIntent?: string; via?: SendVia | undefined } = {},
 ): Promise<ConverseResult> {
   const body: Record<string, unknown> = { text: text.slice(0, 1000) };
   if (options.lang) body["lang"] = options.lang;
+  // A tapped chip or card button, so the server never logs it as a rephrase.
+  if (options.via && options.via !== "typed") body["via"] = options.via;
   if (options.lastIntent) body["context"] = { lastIntent: options.lastIntent };
   const res = await apiRequest<unknown>(`${BASE}/converse`, {
     method: "POST",

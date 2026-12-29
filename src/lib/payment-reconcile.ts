@@ -35,8 +35,11 @@ export type PendingPayment = {
 export type PaymentOutcome =
   /** The money moved. */
   | { state: "done"; message: string }
-  /** The money did not move. `retryable`: the same quote can take another PIN. */
-  | { state: "failed"; message: string; retryable: boolean }
+  /**
+   * The money did not move. `retryable`: the same quote can take another PIN.
+   * `code` is the server's reason when it gave one ("expired", "no_pending").
+   */
+  | { state: "failed"; message: string; retryable: boolean; code?: string }
   /** The server has it and is still confirming: never send it again. */
   | { state: "processing"; message: string }
   /** We could not reach the server to find out. Never send it again yet. */
@@ -132,6 +135,7 @@ export function interpretExecute(result: ExecuteResult): PaymentOutcome {
     state: "failed",
     message: result.message || "That payment was not approved. Nothing was sent.",
     retryable: result.retryable === true,
+    ...(result.code ? { code: result.code } : {}),
   };
 }
 

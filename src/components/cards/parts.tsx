@@ -28,7 +28,8 @@ import {
 } from "@/components/ui/dialog";
 import { ApiError, type ExecuteResult } from "@/lib/api";
 import { isRefusal, type Quote, type QuoteResult } from "@/lib/api-v2";
-import type { ApprovalPurpose, Approval, CardContext } from "@/lib/cards";
+import type { ApprovalPurpose, Approval, CardContext, FailureCard } from "@/lib/cards";
+import { normalizeCard } from "@/lib/card-normalize";
 import { naira } from "@/lib/chat-store";
 import { cn } from "@/lib/utils";
 import { shareFileNative, shareTextNative } from "@/lib/native-share";
@@ -768,8 +769,16 @@ export function QrCode({
 export type FlowOutcome =
   | { state: "done"; message: string }
   | { state: "cancelled" }
-  | { state: "failed"; message: string }
+  /** `failure`: the server's own failure card (what happened, did money move, what to do). */
+  | { state: "failed"; message: string; failure?: FailureCard }
   | { state: "unknown"; message: string };
+
+/** The failure card a refusal carries, when the server sent one this build can draw. */
+function failureOf(res: unknown): { failure?: FailureCard } {
+  const raw = res && typeof res === "object" ? (res as { failure?: unknown }).failure : null;
+  const card = raw ? normalizeCard(raw, "failure") : null;
+  return card?.kind === "failure" ? { failure: card } : {};
+}
 
 export const UNCONFIRMED =
   "We couldn’t confirm this yet. Check your balance in a minute before trying again — don’t repeat it.";
@@ -843,7 +852,11 @@ export async function approveAndExecute(opts: {
       if (status === "FAILED") return { state: "failed", message: res.message };
       return { state: "unknown", message: res.message || UNCONFIRMED };
     }
-    return { state: "failed", message: res.message || "That didn’t go through." };
+    return {
+      state: "failed",
+      message: res.message || "That didn’t go through.",
+      ...failureOf(res),
+    };
   }
   return { state: "failed", message: "That didn’t go through." };
 }

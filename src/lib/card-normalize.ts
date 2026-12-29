@@ -9,10 +9,16 @@
 // objects. A card that cannot be drawn at all returns null and is skipped.
 
 import type {
+  ActionItem,
+  ActionsCard,
+  AppScreen,
   BalanceCard,
   BudgetsCard,
   Card,
+  CardCheck,
   CardKind,
+  FailureAction,
+  FailureCard,
   CardTransactionsCard,
   CardTxn,
   CryptoCard,
@@ -199,7 +205,91 @@ export function readSupportThread(v: unknown): SupportThread | null {
     status: oneOf(v["status"], ["open", "pending", "resolved"] as const, "open"),
     ...opt("category", optStr(v["category"])),
     ...opt("reference", optStr(v["reference"])),
+    ...opt("caseRef", /^NS-\d{1,12}$/.test(str(v["caseRef"])) ? str(v["caseRef"]) : undefined),
+    ...opt(
+      "caseStatus",
+      CASE_STATUS.find((s) => s === v["caseStatus"]),
+    ),
+    ...opt("hours", readSupportHours(v["hours"])),
+    ...opt(
+      "awaiting",
+      (["team", "you"] as const).find((s) => s === v["awaiting"]),
+    ),
+    ...opt("replyBy", Number.isNaN(Date.parse(str(v["replyBy"]))) ? undefined : str(v["replyBy"])),
+    ...opt("replyByLabel", optStr(v["replyByLabel"])?.slice(0, 40)),
     messages: list(v["messages"], readSupportMessage),
+  };
+}
+
+const CASE_STATUS = ["open", "waiting_on_you", "resolved"] as const;
+
+function readSupportHours(v: unknown): SupportThread["hours"] {
+  if (!isObj(v)) return undefined;
+  const window = str(v["window"]).slice(0, 60);
+  const promise = str(v["promise"]).slice(0, 200);
+  if (!window && !promise) return undefined;
+  return { window, replyHours: num(v["replyHours"]), staffed: v["staffed"] === true, promise };
+}
+
+// ---------------------------------------------------------------------------
+// Tappable actions and failures (docs/app-v2-contract.md, 29 Dec 2026)
+
+const SCREENS: readonly AppScreen[] = [
+  "savings",
+  "card",
+  "email",
+  "limits",
+  "upgrade",
+  "app_lock",
+  "security",
+  "alerts",
+  "language",
+  "support",
+  "account",
+  "activity",
+];
+
+/** A screen this build knows, or undefined (the action then falls back to its text). */
+export function readScreen(v: unknown): AppScreen | undefined {
+  return SCREENS.includes(v as AppScreen) ? (v as AppScreen) : undefined;
+}
+
+function readActionItem(v: Obj): ActionItem | null {
+  const label = str(v["label"]).trim().slice(0, 40);
+  const say = str(v["say"]).trim().slice(0, 120);
+  // Nothing to tap, or nothing it would do: dropped.
+  if (!label || !say) return null;
+  return {
+    label,
+    say,
+    ...opt("open", readScreen(v["open"])),
+    ...opt("hint", optStr(v["hint"])?.slice(0, 80)),
+    ...opt("icon", optStr(v["icon"])?.slice(0, 20)),
+  };
+}
+
+function readFailureAction(v: unknown): FailureAction {
+  if (!isObj(v)) return { kind: "none" };
+  const label = str(v["label"]).trim().slice(0, 60);
+  const say = str(v["say"]).trim().slice(0, 120);
+  const open = readScreen(v["open"]);
+  if (v["kind"] === "retry" && label && say) return { kind: "retry", label, say };
+  if (v["kind"] === "fixing" && label) return { kind: "fixing", label };
+  if (v["kind"] === "open" && label && say)
+    // A screen this build does not know: the same button sends the text instead.
+    return open ? { kind: "open", label, open, say } : { kind: "retry", label, say };
+  return { kind: "none" };
+}
+
+function readCardCheck(v: Obj): CardCheck | null {
+  const label = str(v["label"]).trim().slice(0, 80);
+  if (!label) return null;
+  return {
+    key: oneOf(v["key"], ["identity", "balance", "one_card"] as const, "identity"),
+    label,
+    ok: v["ok"] === true,
+    ...opt("hint", optStr(v["hint"])?.slice(0, 240)),
+    ...opt("open", readScreen(v["open"])),
   };
 }
 
@@ -283,6 +373,9 @@ const READERS: { [K in CardKind]: Reader<K> } = {
       ...opt("price", price),
       eligible: v["eligible"] === true,
       ...opt("reason", optStr(v["reason"])),
+      ...(Array.isArray(v["checks"]) && v["checks"].length
+        ? { checks: list(v["checks"], readCardCheck) }
+        : {}),
     };
   },
   card_transactions: (v): CardTransactionsCard => ({
@@ -429,6 +522,31 @@ const READERS: { [K in CardKind]: Reader<K> } = {
           }
         : {}),
       ...(v["upgradePending"] === true ? { upgradePending: true } : {}),
+    };
+  },
+  actions: (v): ActionsCard | null => {
+    const items = list(v["items"], readActionItem).slice(0, 8);
+    if (!items.length) return null;
+    return {
+      kind: "actions",
+      title: str(v["title"]).slice(0, 120),
+      reason: oneOf(v["reason"], ["not_understood", "unavailable", "guide"] as const, "guide"),
+      items,
+    };
+  },
+  failure: (v): FailureCard | null => {
+    const what = str(v["what"]).trim().slice(0, 600);
+    if (!what) return null;
+    const caseRef = str(v["caseRef"]);
+    return {
+      kind: "failure",
+      title: str(v["title"]).trim().slice(0, 80) || "That did not go through",
+      what,
+      // Unknown wording from a newer server: never claim money did or did not move.
+      money: oneOf(v["money"], ["not_moved", "moved", "checking", "refunded"] as const, "checking"),
+      action: readFailureAction(v["action"]),
+      ...opt("caseRef", /^NS-\d{1,12}$/.test(caseRef) ? caseRef : undefined),
+      ...opt("reference", optStr(v["reference"])?.slice(0, 60)),
     };
   },
 };
