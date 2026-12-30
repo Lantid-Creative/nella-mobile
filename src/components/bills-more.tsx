@@ -25,6 +25,7 @@ import {
   type ExtraBillCategory,
 } from "@/lib/bills-extra";
 import { naira } from "@/lib/chat-store";
+import { blockingPending, pendingBlockText } from "@/lib/payment-reconcile";
 
 const FIELD =
   "mt-2 h-12 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base outline-none focus:border-primary focus:ring-2 focus:ring-ring/20";
@@ -260,6 +261,14 @@ function CategoryFlow({
       : item.amountMinor;
     if (open && (!Number.isFinite(amountMinor) || amountMinor < 10_000)) {
       setError("Enter an amount of at least ₦100.");
+      return;
+    }
+    // The chat's own guard (prepareApproval): a payment still being confirmed
+    // blocks a new one, so the same top-up is never approved twice (audit 2,
+    // app-bills-R1).
+    const waiting = blockingPending(phone);
+    if (waiting) {
+      setError(pendingBlockText(waiting.reference));
       return;
     }
     setError("");

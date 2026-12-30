@@ -258,7 +258,7 @@ describe("server contract (signup S3)", () => {
   it("log-in screen: a reused code is said to still work, resend only from the button", () => {
     const auth = src("src/routes/auth.tsx");
     expect(auth).toContain("void login(heldPin.current, true)");
-    expect(auth).toContain("signInWithPin(normalized, value, { resend })");
+    expect(auth).toContain("signInWithPin(normalized, value, { resend: fresh })");
     expect(auth).toContain("t.login.codeStillWorks");
     for (const t of Object.values(AUTH_PHRASES))
       expect(t.login.codeStillWorks && t.forgot.wasReset).toBeTruthy();
@@ -301,13 +301,22 @@ describe("forgot PIN", () => {
 
   it("treats already_reset as success: straight to log in, saying the PIN was reset", async () => {
     pinResetComplete.mockRejectedValue(new ApiError(409, "already_reset", "Already used."));
-    const onUseSignIn = await toLastStep();
-    await waitFor(() =>
-      expect(onUseSignIn).toHaveBeenCalledWith(
-        "08011110007",
-        "Your PIN was reset. Log in with your new PIN.",
-      ),
+    // Same PIN as the first try (audit 2, app-auth-9): the app tries the sign-in
+    // first; here it gets no answer, so it falls back to the log-in screen.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("offline"))),
     );
+    const onUseSignIn = await toLastStep();
+    await waitFor(
+      () =>
+        expect(onUseSignIn).toHaveBeenCalledWith(
+          "08011110007",
+          "Your PIN was reset. Log in with your new PIN.",
+        ),
+      { timeout: 5000 },
+    );
+    vi.unstubAllGlobals();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -345,10 +354,10 @@ describe("new-phone code step", () => {
     await saveSignInHold({ ...hold, pin: "1357", code: "123456" } as typeof hold);
     const raw = sessionStorage.getItem("nella.signin.hold.v1") ?? "";
     expect(Object.keys(JSON.parse(raw) as object).sort()).toEqual(
-      ["channel", "expiresAt", "loginToken", "phone"].sort(),
+      ["channel", "expiresAt", "loginToken", "phone", "resendAt"].sort(),
     );
     expect(raw).not.toContain("1357");
-    expect(await loadSignInHold()).toEqual(hold);
+    expect(await loadSignInHold()).toEqual({ ...hold, resendAt: 0 });
   });
 
   it("is dropped once the code has run out, or was cleared", async () => {

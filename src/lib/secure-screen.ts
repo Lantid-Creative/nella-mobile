@@ -15,10 +15,12 @@
 // mount to be sure it is on. Browser: no-op.
 import { isNativeShell } from "./native";
 
-// MASTER SWITCH (owner, 28 Dec 2026): screenshots are allowed for now so the
-// team can capture screens. Set this back to true to block them again, and
-// set SCREENSHOTS_BLOCKED in android MainActivity.java to true as well.
-export const SCREENSHOTS_BLOCKED = false;
+// MASTER SWITCH. Owner decision (30 Dec 2026, audit 2 app-auth-4): block
+// screenshots everywhere in the app — the secure screen is on for the whole
+// app, which also covers the recent-apps view (balance and card details used
+// to show there behind the app lock). Keep SCREENSHOTS_BLOCKED in android
+// MainActivity.java the same.
+export const SCREENSHOTS_BLOCKED = true;
 
 let last: boolean | null = null;
 

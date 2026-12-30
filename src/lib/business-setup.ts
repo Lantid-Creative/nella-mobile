@@ -139,6 +139,9 @@ const BANK_FALLBACK: Record<string, string> = {
   bank_bank:
     "The bank could not open the account with those details. Check that the BVN and NIN belong to the same director, then try again.",
   unavailable: "We cannot open business accounts in the app right now. Please try again later.",
+  // A linked business whose owner number has no Nella PIN (audit 2, app-business-R1).
+  owner_pin_needed:
+    "This business’s number has no Nella PIN yet, so no payment could leave its account. Open it from the business’s own number, or add a personal account on that number first.",
 };
 
 const BANK_ACTION: Record<string, BankErrorAction> = {

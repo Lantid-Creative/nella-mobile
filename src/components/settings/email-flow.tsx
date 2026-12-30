@@ -32,6 +32,7 @@ import {
   verifyEmail,
 } from "@/lib/customer-email";
 import { RESEND_AFTER_SEC } from "@/lib/signup";
+import { useBackHandler } from "@/hooks/use-back-handler";
 import { cn } from "@/lib/utils";
 
 /** The one line on why an email is worth adding (owner, 28 Dec 2026). */
@@ -88,8 +89,16 @@ export function EmailFlow({
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [resendAt, setResendAt] = useState(0);
   const [tries, setTries] = useState(0);
+  // True only once the server said a code is on its way (or still live): a
+  // failed send must never read "Enter the code we sent" (app-profile-email-1).
+  const [sent, setSent] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const codeRef = useRef<HTMLInputElement>(null);
+
+  // Hardware back on the code or edit step goes back a step, not out of
+  // Settings with the progress lost (app-profile-email-6).
+  const home: Step = start ?? "view";
+  useBackHandler((step === "code" || step === "edit") && step !== home, () => go(home));
 
   useEffect(() => {
     if (step !== "code") return;
@@ -102,12 +111,22 @@ export function EmailFlow({
   const expired = expiresIn === 0;
   const lockedOut = tries >= EMAIL_CODE_TRIES;
 
-  const codeStarted = (seconds: number) => {
+  const codeStarted = (seconds: number, resendAfter = RESEND_AFTER_SEC) => {
     setExpiresAt(Date.now() + seconds * 1000);
-    setResendAt(Date.now() + RESEND_AFTER_SEC * 1000);
+    setResendAt(Date.now() + resendAfter * 1000);
     setTries(0);
     setCode("");
+    setSent(true);
     setNow(Date.now());
+  };
+
+  /** No live code: the boxes give way to "Try again" (app-profile-email-1). */
+  const notSent = () => {
+    setSent(false);
+    setExpiresAt(null);
+    setResendAt(0);
+    setTries(0);
+    setCode("");
   };
 
   const go = (next: Step) => {
@@ -144,9 +163,7 @@ export function EmailFlow({
         codeStarted(r.expiresIn);
         setNote(null);
       } else {
-        setExpiresAt(null);
-        setTries(0);
-        setCode("");
+        notSent();
         setNote({
           tone: "error",
           text: r.codeError?.message || "Your email is saved, but we couldn’t send the code yet.",
@@ -231,13 +248,30 @@ export function EmailFlow({
     }
   };
 
-  /** Ask the server for a code. `first`: nothing was sent in this sheet yet. */
+  /**
+   * Ask the server for a code. `first`: nothing was sent in this sheet yet, so
+   * a code still live on the server is reused rather than ended
+   * (app-profile-email-2): reopening the screen no longer kills the code in
+   * the customer's inbox, nor uses up the hour's three.
+   */
   const resend = async (first = false) => {
     setBusy(true);
     setNote(null);
     try {
-      const r = await resendEmailCode();
-      if (r.ok) {
+      const r = await resendEmailCode(first ? { reuse: true } : {});
+      if (r.ok && r.reused) {
+        codeStarted(r.expiresIn, r.resendIn ?? 0);
+        const at = r.sentAt ? new Date(r.sentAt) : null;
+        const when =
+          at && Number.isFinite(at.getTime())
+            ? ` at ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+            : "";
+        setNote({
+          tone: "ok",
+          text: `We already emailed you a code${when}. It still works: enter it below.`,
+        });
+        window.setTimeout(() => codeRef.current?.focus(), 0);
+      } else if (r.ok) {
         codeStarted(r.expiresIn);
         setNote({
           tone: "ok",
@@ -251,7 +285,11 @@ export function EmailFlow({
         if (state.email) onVerified?.(state.email);
       } else if (r.code === "no_email") {
         go("edit");
-      } else setNote({ tone: "error", text: r.message });
+      } else {
+        // The server ends the old code before it sends: nothing live now.
+        notSent();
+        setNote({ tone: "error", text: r.message });
+      }
     } catch (e: unknown) {
       setNote({ tone: "error", text: emailFailure(e, "Couldn’t send a new code. Try again.") });
     } finally {
@@ -404,7 +442,10 @@ export function EmailFlow({
       </form>
     );
 
-  if (step === "code")
+  if (step === "code") {
+    // Nothing on its way: no boxes to type into, "Try again" instead
+    // (app-profile-email-1). While the first send is out, the boxes wait.
+    const failed = !sent && !busy && note?.tone === "error";
     return (
       <div className="space-y-3 p-2">
         <div className="flex items-start gap-3">
@@ -412,39 +453,66 @@ export function EmailFlow({
             <MailCheck aria-hidden className="h-5 w-5" />
           </span>
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-foreground">Check your inbox</p>
+            <p className="text-sm font-semibold text-foreground">
+              {failed ? "We couldn’t send a code yet" : "Check your inbox"}
+            </p>
             <p className="text-xs leading-snug text-muted-foreground">
-              {busy && expiresAt === null
-                ? "Sending a 6-digit code to"
-                : "Enter the 6-digit code we sent to"}{" "}
-              <span className="break-all font-semibold text-foreground">{state.email}</span>. Not
-              there? Peek in spam or promotions.
+              {failed ? (
+                <>
+                  Your email{" "}
+                  <span className="break-all font-semibold text-foreground">{state.email}</span> is
+                  saved. Try again to get your 6-digit code.
+                </>
+              ) : (
+                <>
+                  {sent ? "Enter the 6-digit code we sent to" : "Sending a 6-digit code to"}{" "}
+                  <span className="break-all font-semibold text-foreground">{state.email}</span>.
+                  Not there? Peek in spam or promotions.
+                </>
+              )}
             </p>
           </div>
         </div>
-        <DigitBoxes
-          label="6-digit email code"
-          length={EMAIL_CODE_LENGTH}
-          value={code}
-          inputRef={codeRef}
-          autoComplete="one-time-code"
-          disabled={busy || lockedOut || expired}
-          invalid={note?.tone === "error" && !code}
-          onChange={(v) => {
-            setCode(v);
-            if (note?.tone === "error") setNote(null);
-            if (v.length === EMAIL_CODE_LENGTH) void check(v);
-          }}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          className="h-11 w-full gap-2"
-          disabled={busy || lockedOut || expired}
-          onClick={() => void pasteCode()}
-        >
-          <ClipboardPaste aria-hidden className="h-4 w-4" /> Paste code
-        </Button>
+        {!failed && (
+          <DigitBoxes
+            label="6-digit email code"
+            length={EMAIL_CODE_LENGTH}
+            value={code}
+            inputRef={codeRef}
+            autoComplete="one-time-code"
+            disabled={busy || lockedOut || expired || !sent}
+            // The keyboard stays up after "Code sent" and a wrong code (app-profile-email-5).
+            keepFocus
+            invalid={note?.tone === "error" && !code}
+            onNoCode={() =>
+              setNote({
+                tone: "info",
+                text: "No 6-digit code in what you copied. Copy just the code from the email and try again.",
+              })
+            }
+            onChange={(v) => {
+              setCode(v);
+              if (note?.tone === "error") setNote(null);
+              if (v.length === EMAIL_CODE_LENGTH) void check(v);
+            }}
+          />
+        )}
+        {!failed && (
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 w-full gap-2"
+            disabled={busy || lockedOut || expired || !sent}
+            onClick={() => void pasteCode()}
+          >
+            <ClipboardPaste aria-hidden className="h-4 w-4" /> Paste code
+          </Button>
+        )}
+        {failed && (
+          <Button type="button" className="h-11 w-full gap-2" onClick={() => void resend(true)}>
+            <RotateCw aria-hidden className="h-4 w-4" /> Try again
+          </Button>
+        )}
         {expiresIn !== null && expiresIn > 0 && !lockedOut && (
           <p className="text-xs tabular-nums text-muted-foreground" aria-live="off">
             This code works for {clock(expiresIn)} more.
@@ -469,7 +537,9 @@ export function EmailFlow({
           >
             Wrong email?
           </Button>
-          {resendIn > 0 ? (
+          {/* Only once a code is out: not during the first send, and a failed
+              send has its own "Try again" above (app-profile-email-13). */}
+          {!sent ? null : resendIn > 0 ? (
             <span className="tabular-nums text-muted-foreground" aria-live="polite">
               Send again in {clock(resendIn)}
             </span>
@@ -479,7 +549,7 @@ export function EmailFlow({
               size="none"
               className="h-11 gap-1.5 px-0 font-bold text-primary"
               disabled={busy}
-              onClick={() => void resend(expiresAt === null)}
+              onClick={() => void resend(false)}
             >
               <RotateCw className="h-4 w-4" /> Send a new code
             </Button>
@@ -487,6 +557,7 @@ export function EmailFlow({
         </div>
       </div>
     );
+  }
 
   // view
   if (!state.email)
@@ -530,13 +601,10 @@ export function EmailFlow({
           className="h-11 w-full"
           disabled={busy}
           onClick={() => {
-            // A fresh code every time: an older one may have expired, and
-            // "Enter my code" used to open the boxes without sending anything.
+            // Ask the server: a code still live is reused (opens on the boxes,
+            // nothing emailed), otherwise a new one goes out (app-profile-email-2).
             go("code");
-            setExpiresAt(null);
-            setResendAt(0);
-            setTries(0);
-            setCode("");
+            notSent();
             void resend(true);
           }}
         >

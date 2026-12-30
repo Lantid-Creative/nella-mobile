@@ -42,15 +42,20 @@ export function PhotoReview(props: PhotoReviewProps) {
 
 function PhotoReviewView({ url, busy, error, onSend, onRetake, onDiscard }: PhotoReviewProps) {
   const [caption, setCaption] = useState("");
-  // Android back discards the photo (not while Nella is reading it).
-  useBackHandler(true, () => {
-    if (!busy) onDiscard();
-  });
+  // Android back (and Escape) discards the photo — also while Nella is
+  // reading it: the read is dropped, and its late answer never opens a payment.
+  useBackHandler(true, onDiscard);
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Send photo to Nella"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onDiscard();
+        }
+      }}
       className="photo-review screen-up fixed left-0 right-0 z-50 flex flex-col bg-foreground text-background"
     >
       <div className="flex items-center justify-between px-2 pt-[max(0.5rem,env(safe-area-inset-top))]">

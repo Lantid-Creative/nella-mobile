@@ -21,6 +21,26 @@ export type PaymentConversation = {
   field: PaymentField | "review";
   editing?: boolean;
 };
+
+/**
+ * Still the same payment at the same step? The bank's name check replaces the
+ * payment object (it adds the name), so identity is the wrong test: a side
+ * question answered after the name landed would drop Approve and Edit.
+ */
+export function samePaymentStep(
+  a: PaymentConversation | null | undefined,
+  b: PaymentConversation | null | undefined,
+): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return (
+    a.field === b.field &&
+    a.draft.service === b.draft.service &&
+    a.draft.amount === b.draft.amount &&
+    a.draft.destination === b.draft.destination &&
+    a.draft.provider.trim().toLowerCase() === b.draft.provider.trim().toLowerCase()
+  );
+}
 type Turn = {
   state: PaymentConversation | null;
   text: string;
@@ -237,6 +257,21 @@ export function startPayment(
   }
   return next(draft, sender, false, lang);
 }
+/**
+ * A data plan or TV package belongs to its provider: "Change network" from
+ * MTN to Airtel drops "MTN 2GB Monthly" and its price, so the next question
+ * is the new network's plan list (audit 2, app-bills-4). Mutates `after`.
+ */
+export function dropTiedPlan(before: PaymentDraft, after: PaymentDraft): void {
+  if (after.service !== "data" && after.service !== "cable") return;
+  if (!before.provider.trim() || !before.plan) return;
+  if (after.provider.trim().toLowerCase() === before.provider.trim().toLowerCase()) return;
+  if (after.plan !== before.plan) return;
+  after.plan = "";
+  after.planFixed = false;
+  if (before.planFixed) after.amount = "";
+}
+
 export function answerPayment(
   state: PaymentConversation,
   raw: string,
@@ -323,6 +358,7 @@ export function answerPayment(
       delete details.destination;
     if (Object.keys(details).length) {
       Object.assign(draft, details);
+      dropTiedPlan(state.draft, draft);
       const amountError =
         draft.amount &&
         (!Number.isFinite(Number(draft.amount)) || Number(draft.amount) <= 0
@@ -397,6 +433,7 @@ export function answerPayment(
   } else if (state.field === "narration")
     draft.narration = /^skip$/i.test(text) ? "" : text.slice(0, 100);
   else draft[state.field] = text.slice(0, 80);
+  if (state.field === "provider") dropTiedPlan(state.draft, draft);
   if (error)
     return {
       state,

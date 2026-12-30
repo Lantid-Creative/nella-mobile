@@ -134,6 +134,8 @@ export interface MyRequest {
   /** Mine: who paid it. */
   paidByName?: string;
   splitId?: string;
+  /** Mine: the person asked turned it down (status "cancelled"). */
+  declined?: boolean;
 }
 
 function readMine(v: unknown): MyRequest | null {
@@ -153,6 +155,7 @@ function readMine(v: unknown): MyRequest | null {
     ...opt("payerPhone"),
     ...opt("paidByName"),
     ...opt("splitId"),
+    ...(v["declined"] === true ? { declined: true } : {}),
   } as MyRequest;
 }
 

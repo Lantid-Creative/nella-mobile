@@ -696,7 +696,7 @@ describe("card words and readers", () => {
       "This card is frozen. Unfreeze it first, then move the money.",
     );
     expect(appCardWords('Please try again in a moment — if it is urgent, reply "support".')).toBe(
-      "Please try again in a moment — if it is urgent, tap Get help in the menu.",
+      "Please try again in a moment — if it is urgent, open Help & support in your menu.",
     );
   });
 
@@ -760,7 +760,7 @@ describe("crypto", () => {
     ).toBe("The minimum purchase is 2 USDT (about ₦3,225).");
     expect(
       crypto.appCryptoWords('That address was refused. Reply "support" if you need help.'),
-    ).toBe("That address was refused. Tap Get help in the menu if you need help.");
+    ).toBe("That address was refused. Open Help & support in your menu if you need help.");
     expect(crypto.withToken("1 USDT", "USDT")).toBe("1 USDT");
     expect(crypto.withToken("1", "USDT")).toBe("1 USDT");
     // Never shown as more than is held.

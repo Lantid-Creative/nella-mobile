@@ -123,6 +123,33 @@ export function networkName(raw: string): string | null {
   return NETWORK_NAMES[raw.toLowerCase().replace(/[^a-z0-9]/g, "")] ?? null;
 }
 
+/** Words after "dstv"/"gotv" that are never a package name. */
+const NOT_A_PACKAGE = new Set(
+  "for to on at with my me please pls abeg now today again subscription sub package plan bouquet smartcard smart card iuc decoder number no account renew renewal pay and the of n naira ngn bill bills payment tv cable monthly month".split(
+    " ",
+  ),
+);
+
+/**
+ * "pay dstv compact plus for 7023…" → "compact plus"; "renew my gotv max" →
+ * "max". Up to three words right after the TV provider, stopping at the first
+ * filler word or number; resolveTypedPlan matches them on the live list.
+ */
+function tvPackageAfter(raw: string, provider: string): string | undefined {
+  const at = raw.indexOf(provider);
+  if (at < 0) return undefined;
+  const words: string[] = [];
+  for (const word of raw
+    .slice(at + provider.length)
+    .trim()
+    .split(/\s+/)) {
+    if (!/^[a-z]+$/i.test(word) || NOT_A_PACKAGE.has(word.toLowerCase())) break;
+    words.push(word);
+    if (words.length === 3) break;
+  }
+  return words.length ? words.join(" ") : undefined;
+}
+
 /** Extract only explicit editable details; never guess a network, plan or approval. */
 export function parsePaymentRequest(
   service: MoneyService,
@@ -147,7 +174,9 @@ export function parsePaymentRequest(
             ? /\b(MTN|Airtel|Glo|9\s?mobile|Etisalat)\b/i
             : service === "cable"
               ? /\b(DStv|GOtv|StarTimes)\b/i
-              : /\b(Ikeja|Eko|Abuja|Ibadan) Electric\b/i,
+              : // Every electricity company by its city or its short name
+                // (audit 2, app-bills-8): findBiller maps it to the live list.
+                /\b(?:(?:Ikeja|Eko|Abuja|Ibadan|Enugu|Kano|Jos|Kaduna|Benin|Yola|Port\s?Harcourt)(?:\s+Electric(?:ity)?)?|IKEDC|EKEDC|AEDC|IBEDC|PHED|EEDC|KEDCO|JED|KAEDCO|BEDC|YEDC)\b/i,
         )?.[0];
   // The network as the customer named it, spelled the one way the app shows it
   // ("mtn" → MTN, "etisalat" → 9mobile, its name since 2017). Never guessed.
@@ -171,7 +200,9 @@ export function parsePaymentRequest(
       ? raw.match(/\b(prepaid|postpaid)\b/i)?.[0]
       : service === "data"
         ? raw.match(/\b\d+(?:\.\d+)?\s*(?:GB|MB)\b/i)?.[0]
-        : undefined;
+        : service === "cable" && provider
+          ? tvPackageAfter(raw, provider)
+          : undefined;
   // "prepaid" is shown as "Prepaid", however it was typed.
   if (plan)
     details.plan =

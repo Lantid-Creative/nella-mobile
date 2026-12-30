@@ -123,10 +123,19 @@ const MONEY: Record<FailureData["money"], { text: string; tone: string }> = {
     text: "We are confirming whether money moved. Don’t send it again.",
     tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
   },
+  // A refund on its way: not "confirming whether money moved" (audit 2, app-bills-6).
+  returning: {
+    text: "Your money is on its way back to your Nella account. You don’t need to do anything.",
+    tone: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  },
 };
 
 export function FailureCard({ card, ctx }: { card: FailureData; ctx: CardContext }) {
-  const money = MONEY[card.money];
+  // "Don't send it again" is said once: not in the money line when the words already say it.
+  const money =
+    card.money === "checking" && /send it again/i.test(card.what)
+      ? { ...MONEY.checking, text: "We are confirming whether money moved." }
+      : MONEY[card.money];
   const action = card.action;
   const openCase = () => {
     if (!ctx.open?.("support")) ctx.say("My support case", "card");
@@ -135,7 +144,11 @@ export function FailureCard({ card, ctx }: { card: FailureData; ctx: CardContext
     <CardShell
       icon={TriangleAlert}
       title={card.title}
-      tone={card.money === "not_moved" || card.money === "refunded" ? "default" : "danger"}
+      tone={
+        card.money === "not_moved" || card.money === "refunded" || card.money === "returning"
+          ? "default"
+          : "danger"
+      }
     >
       <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{card.what}</p>
       <p

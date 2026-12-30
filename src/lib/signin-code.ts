@@ -124,7 +124,12 @@ export interface SignInHold {
   /** When the code stops working (ms since epoch). */
   expiresAt: number;
   channel: "whatsapp" | "sms";
+  /** When "Send the code again" may be tapped (ms since epoch; app-auth-6): the 60 s survive a reload. 0: now. */
+  resendAt?: number;
 }
+
+/** The longest the resend wait can be (RESEND_AFTER_SEC in signup.ts). */
+const RESEND_MAX_MS = 60_000;
 
 const holdStore = {
   async get(): Promise<string | null> {
@@ -151,12 +156,13 @@ const holdStore = {
 
 /** Keep the code step. Best effort: a phone that cannot store it just asks for the PIN again. */
 export async function saveSignInHold(hold: SignInHold): Promise<void> {
-  // Built field by field: only these four values are ever written (no PIN, no code).
+  // Built field by field: only these five values are ever written (no PIN, no code).
   const kept: SignInHold = {
     phone: hold.phone,
     loginToken: hold.loginToken,
     expiresAt: hold.expiresAt,
     channel: hold.channel === "sms" ? "sms" : "whatsapp",
+    resendAt: typeof hold.resendAt === "number" ? hold.resendAt : 0,
   };
   try {
     await holdStore.set(JSON.stringify(kept));
@@ -197,5 +203,16 @@ export async function loadSignInHold(now = Date.now()): Promise<SignInHold | nul
     void clearSignInHold();
     return null;
   }
-  return { phone, loginToken, expiresAt, channel: v?.channel === "sms" ? "sms" : "whatsapp" };
+  // A wait still running (never more than the 60 s, whatever was stored).
+  const resendAt =
+    typeof v?.resendAt === "number" && v.resendAt > now && v.resendAt - now <= RESEND_MAX_MS
+      ? v.resendAt
+      : 0;
+  return {
+    phone,
+    loginToken,
+    expiresAt,
+    channel: v?.channel === "sms" ? "sms" : "whatsapp",
+    resendAt,
+  };
 }

@@ -5,6 +5,7 @@
 //  - stall: the main thread did not run a 250 ms tick for over 1 s
 //  - startup: app start to first screen, and to chat ready
 //  - stuck: a spinner left on screen for over 10 s
+//  - push: how far push set-up got ("registered", "denied", "no_calm_moment"…)
 //
 // Never personal data: paths lose their query string and ids, and the only
 // labels are fixed names chosen in code ("pin_submitted", "chat"). Sending is
@@ -13,7 +14,8 @@
 import { Capacitor } from "@capacitor/core";
 import { APP_VERSION } from "./store-links";
 
-export type DiagKind = "slow_request" | "timeout" | "stall" | "startup" | "stuck";
+/** "push": where push set-up got to on this phone (push.ts), e.g. "registered", "denied". */
+export type DiagKind = "slow_request" | "timeout" | "stall" | "startup" | "stuck" | "push";
 
 export type DiagEvent = {
   kind: DiagKind;
@@ -118,10 +120,35 @@ export function recordRequest(
 }
 
 const startupSeen = new Set<string>();
+/**
+ * The sign-in screen was shown in this launch, and when the PIN (or code) was
+ * accepted (audit2 security-api-14): a launch through /auth counts the typing
+ * too, so its chat_ready says nothing about cold start. It is reported as
+ * `signin_to_chat` (sign-in accepted to chat usable) instead.
+ */
+let authShown = false;
+let signedInAt: number | null = null;
+export function markAuthShown(): void {
+  authShown = true;
+}
+export function markSignedIn(): void {
+  if (typeof performance !== "undefined") signedInAt = performance.now();
+}
+
 /** Time since the app started, once per stage ("first_screen", "chat_ready"). */
 export function markStartup(stage: string): void {
   if (startupSeen.has(stage) || typeof performance === "undefined") return;
   startupSeen.add(stage);
+  if (stage === "chat_ready" && authShown) {
+    // Only a launch that opened on a saved session is a cold-start figure.
+    if (signedInAt !== null)
+      recordDiag({
+        kind: "startup",
+        ms: Math.max(0, performance.now() - signedInAt),
+        action: "signin_to_chat",
+      });
+    return;
+  }
   recordDiag({ kind: "startup", ms: performance.now(), action: stage });
 }
 

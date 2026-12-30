@@ -6,6 +6,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, Copy, Loader2, RotateCw, Share2 } from "lucide-react";
 import { apiBlob } from "@/lib/api";
+import { groupToken } from "@/lib/bill-items";
 import { shareFile, Toast, useCopy } from "@/components/cards/parts";
 import { Button } from "@/components/ui/button";
 
@@ -132,11 +133,15 @@ export function ReceiptImage({
     );
   if (image === null) {
     return (
-      <div className="relative">
+      <div>
         {fallback}
-        <span className="absolute right-4 top-4 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+        {/* Its own line under the card: on top of it, it covered a long title at 360 px. */}
+        <p
+          role="status"
+          className="mt-1.5 flex items-center gap-1.5 px-1 text-xs font-semibold text-muted-foreground"
+        >
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> Getting your receipt…
-        </span>
+        </p>
       </div>
     );
   }
@@ -171,7 +176,7 @@ export function ReceiptImage({
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-muted-foreground">{tokenLabel}</p>
             <p className="selectable break-words font-mono text-sm font-bold tracking-wider">
-              {token}
+              {groupToken(token)}
             </p>
           </div>
           <Button

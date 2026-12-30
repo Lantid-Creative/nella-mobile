@@ -349,6 +349,62 @@ export function useToast(): [string, (message: string) => void] {
   return [message, show];
 }
 
+/** How often, and for how long, a money move whose answer was lost is re-read. */
+export const MOVE_POLL_MS = 5_000;
+export const MOVE_CHECK_MS = 2 * 60_000;
+
+/**
+ * After a lost answer on a card or savings move (audit 2, app-card-savings-2):
+ * the same action stays locked ("Checking…") while the server's figures are
+ * read again every 5 seconds, for up to 2 minutes. A second tap could move
+ * the customer's money a second time; the move itself is never sent again.
+ * `settled` says when the figures show the move; `onEnd` is told whether they did.
+ */
+export function useLostAnswerCheck<T>(opts: {
+  read: () => Promise<T | null>;
+  settled: (next: T) => boolean;
+  onEnd: (settled: boolean) => void;
+}): { checking: boolean; start: () => void } {
+  const [checking, setChecking] = useState(false);
+  const latest = useRef(opts);
+  useEffect(() => {
+    latest.current = opts;
+  });
+  useEffect(() => {
+    if (!checking) return;
+    const startedAt = Date.now();
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      let next: T | null = null;
+      try {
+        next = await latest.current.read();
+      } catch {
+        /* try again on the next round */
+      }
+      if (!active) return;
+      if (next !== null && latest.current.settled(next)) {
+        setChecking(false);
+        latest.current.onEnd(true);
+        return;
+      }
+      if (Date.now() - startedAt >= MOVE_CHECK_MS) {
+        setChecking(false);
+        latest.current.onEnd(false);
+        return;
+      }
+      timer = setTimeout(() => void tick(), MOVE_POLL_MS);
+    };
+    timer = setTimeout(() => void tick(), MOVE_POLL_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [checking]);
+  const start = useCallback(() => setChecking(true), []);
+  return { checking, start };
+}
+
 export async function copyText(value: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(value);

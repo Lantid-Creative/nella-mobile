@@ -2,7 +2,7 @@
 // refunds, reports and the invoice book — the website dashboard's own
 // functions (lib/business-tools.ts). Money only leaves on the owner's PIN
 // under "Waiting for your PIN"; the server checks every line and every role.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
@@ -32,6 +32,7 @@ import {
   batchCanSubmit,
   batchOutcome,
   batchOutcomeWords,
+  batchPaidMinor,
   batchRowWords,
   batchStarted,
   batchStatusWords,
@@ -82,7 +83,14 @@ import {
   useSingleFlight,
   whenLagos,
 } from "./business-ui";
-import { ApprovePinSheet, Approvals, koboFromTyped } from "./business-money";
+import {
+  ApproveNow,
+  ApprovePinSheet,
+  Approvals,
+  LinkedOwnerContext,
+  koboFromTyped,
+  linkedApprovalWords,
+} from "./business-money";
 import { photoDataUrl, pickPhoto } from "./business-products";
 
 const TOOL: Record<BizTool, { label: string; icon: typeof Users; hint: string }> = {
@@ -353,8 +361,11 @@ function PayrollPanel({ businessId, role }: { businessId: string; role: BizRole 
               </span>
             </span>
             <span className="shrink-0 text-right">
-              <span className="block font-semibold">{naira(b.totalMinor)}</span>
-              {b.feeMinor ? (
+              {/* A finished run shows what it paid, not what its last approval asked for. */}
+              <span className="block font-semibold">
+                {naira(b.status === "DONE" ? batchPaidMinor(b) : b.totalMinor)}
+              </span>
+              {b.feeMinor && b.status !== "DONE" ? (
                 <span className="block text-xs text-muted-foreground">
                   + {naira(b.feeMinor)} fees
                 </span>
@@ -599,15 +610,19 @@ function PayeeSheet({
     setBankCode(p?.bankCode ?? "");
     setAmount(p?.defaultAmountMinor ? String(p.defaultAmountMinor / 100) : "");
   }, [payee]);
+  // One save per tap sequence: a double tap must not send a second save (it
+  // used up a second name check and answered "already saved").
+  const saveOnce = useSingleFlight(() =>
+    bizTools.payeeSave({
+      ...(payee && payee !== "new" ? { id: payee.id } : {}),
+      name: name.trim(),
+      accountNo: account,
+      bankCode,
+      defaultAmountMinor: amount.trim() ? koboFromTyped(amount) : 0,
+    }),
+  );
   const save = useMutation({
-    mutationFn: () =>
-      bizTools.payeeSave({
-        ...(payee && payee !== "new" ? { id: payee.id } : {}),
-        name: name.trim(),
-        accountNo: account,
-        bankCode,
-        defaultAmountMinor: amount.trim() ? koboFromTyped(amount) : 0,
-      }),
+    mutationFn: saveOnce,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["biz", businessId, "payees"] });
       onClose();
@@ -620,9 +635,16 @@ function PayeeSheet({
   const kobo = amount.trim() ? koboFromTyped(amount) : 0;
   const ready = /^\d{10}$/.test(account) && !!bankCode && (kobo === 0 || kobo >= 10_000);
   const current = payee && payee !== "new" ? payee : null;
+  // A tap beside the sheet keeps what was typed (the X and Back still close it).
+  const dirty = current
+    ? name !== (current.name ?? "") ||
+      account !== (current.accountNo ?? "") ||
+      bankCode !== (current.bankCode ?? "") ||
+      amount !== (current.defaultAmountMinor ? String(current.defaultAmountMinor / 100) : "")
+    : Boolean(name.trim() || account || bankCode || amount.trim());
   return (
     <Dialog open={payee !== null} onOpenChange={(o) => !o && !save.isPending && onClose()}>
-      <DialogContent className={sheetClass}>
+      <FormSheet dirty={dirty || save.isPending}>
         <DialogTitle className="break-words pr-10 leading-snug">
           {current ? "Change saved person" : "Save a person"}
         </DialogTitle>
@@ -689,7 +711,7 @@ function PayeeSheet({
             Save
           </BizButton>
         </div>
-      </DialogContent>
+      </FormSheet>
     </Dialog>
   );
 }
@@ -1013,10 +1035,11 @@ function BatchSheet({
   // another approval for the same run). The owner approves it from here.
   const waiting = !!b && (batchAwaitingPin(b) || (!!submit.data && b.status !== "RUNNING"));
   const isOwner = role === "Owner";
+  const linked = useContext(LinkedOwnerContext);
   const approvals = useQuery({
     queryKey: ["biz", businessId, "approvals"],
     queryFn: businessApprovals,
-    enabled: isOwner && waiting && !pinFor,
+    enabled: isOwner && !linked && waiting && !pinFor,
   });
   const approval =
     b && waiting ? runApproval(approvals.data || [], b, submit.data?.approvalRef) : null;
@@ -1079,11 +1102,17 @@ function BatchSheet({
             {waiting ? (
               <div className="space-y-2 rounded-xl bg-primary/10 px-3 py-3">
                 <p role="status" className="text-sm text-primary">
-                  {isOwner
-                    ? "Waiting for your PIN. Nothing is paid until you approve."
-                    : submit.data?.message || "Sent. It is waiting for the owner’s PIN."}
+                  {isOwner && linked
+                    ? "Waiting for the owner’s PIN. Nothing is paid until it is approved."
+                    : isOwner && approvals.isSuccess && !approval
+                      ? "Not approved yet. Nothing has been paid."
+                      : isOwner
+                        ? "Waiting for your PIN. Nothing is paid until you approve."
+                        : submit.data?.message || "Sent. It is waiting for the owner’s PIN."}
                 </p>
-                {isOwner ? (
+                {isOwner && linked ? (
+                  <p className="text-sm text-muted-foreground">{linkedApprovalWords(linked)}</p>
+                ) : isOwner ? (
                   approval ? (
                     <BizButton onClick={() => setPinFor(approval)}>
                       <ShieldCheck />
@@ -1093,6 +1122,27 @@ function BatchSheet({
                     <BizButton busy disabled>
                       Approve now
                     </BizButton>
+                  ) : approvals.isSuccess ? (
+                    // Nothing waits for this owner's PIN: the approval was
+                    // turned down or ran out, or a second approver checks it
+                    // first. Sending again is safe: the server answers with
+                    // the same approval while one is still live (audit 2,
+                    // app-business-3).
+                    <>
+                      <p className="text-sm text-muted-foreground">
+                        {submit.data?.message ||
+                          "Nothing is waiting for your PIN for this run. It was turned down or ran out of time, or your second approver has to check it first."}
+                      </p>
+                      <BizButton
+                        variant="outline"
+                        busy={submit.isPending}
+                        disabled={busy}
+                        onClick={() => submit.mutate()}
+                      >
+                        <Send />
+                        Send for approval again
+                      </BizButton>
+                    </>
                   ) : (
                     <p className="text-sm text-muted-foreground">
                       Close this and approve it under “Waiting for your PIN” on the Payroll page.
@@ -1153,7 +1203,7 @@ function BatchSheet({
                 </div>
               </div>
             ) : null}
-            {b.status === "DONE" || b.status === "CANCELLED" ? (
+            {canRepeat(b) ? (
               <BizButton variant="outline" onClick={() => onRepeat(repeatLines(b))}>
                 <RotateCcw />
                 Pay the same people again
@@ -1204,6 +1254,19 @@ function BatchSheet({
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * "Pay the same people again" (audit 2, app-business-4): a cancelled run, or
+ * a finished one with every line settled. Not while lines failed, were held
+ * or are still being checked: the re-send button covers those, and a new run
+ * from all of them would pay the people already paid a second time.
+ */
+export function canRepeat(b: BizBatch): boolean {
+  if (b.status === "CANCELLED") return true;
+  if (b.status !== "DONE") return false;
+  const o = batchOutcome(b);
+  return !o.notPaid && !o.checking && !o.paying;
 }
 
 /**
@@ -1785,12 +1848,18 @@ export function RefundSheet({
             <p className="text-sm">
               {naira(start.data.amountMinor)} back to <b>{start.data.toName}</b>.
             </p>
-            <p className="text-sm text-muted-foreground">
-              {isOwner
-                ? "Nothing has left yet. Approve it with your PIN under “Waiting for your PIN”."
-                : start.data.message}
-            </p>
-            <BizButton onClick={close}>Done</BizButton>
+            {isOwner ? (
+              <ApproveNow
+                businessId={businessId}
+                reference={start.data.reference}
+                fallback="Nothing has left yet. Approve it with your PIN under “Waiting for your PIN”."
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">{start.data.message}</p>
+            )}
+            <BizButton variant={isOwner ? "outline" : "default"} onClick={close}>
+              Done
+            </BizButton>
           </div>
         ) : order ? (
           <div className="space-y-3">

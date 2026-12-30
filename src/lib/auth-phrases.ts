@@ -131,6 +131,12 @@ export interface AuthPhrases {
     changeNumberWhy: string;
     changeNumberYes: string;
     changeNumberNo: string;
+    /** Date-of-birth boxes (app-auth-11). */
+    day: string;
+    month: string;
+    year: string;
+    /** The screen-reader name of the 4 PIN boxes on the log-in screen. */
+    pinLabel: string;
   };
   login: {
     bubbleNew: string;
@@ -193,6 +199,8 @@ export interface AuthPhrases {
     openingSlow: string;
     resumed: string;
     logInInstead: string;
+    /** "Bank (for transfers in)": the only place the account-ready screen names the bank. */
+    bankForTransfersIn: string;
     welcome: (name: string | null) => string;
     accountOpen: string;
     accountPending: string;
@@ -218,6 +226,10 @@ export interface AuthPhrases {
     tryNewPin: string;
     /** The reset did go through (server: already_reset). */
     wasReset: string;
+    /** After no answer: send the SAME PIN again (app-auth-R1). */
+    tryAgain: string;
+    /** already_reset after a different PIN was typed: the first one is the PIN now. */
+    wasResetFirstPin: string;
   };
 }
 
@@ -258,6 +270,10 @@ const en: AuthPhrases = {
       "Your number is already confirmed. Going back means confirming a number again with a new code.",
     changeNumberYes: "Change number",
     changeNumberNo: "Stay here",
+    day: "Day",
+    month: "Month",
+    year: "Year",
+    pinLabel: "4-digit PIN",
   },
   login: {
     bubbleNew:
@@ -349,6 +365,7 @@ const en: AuthPhrases = {
     resumed:
       "Welcome back. Your number is still confirmed. For your safety your NIN, BVN and PIN were not saved, so please enter them again.",
     logInInstead: "Log in instead",
+    bankForTransfersIn: "Bank (for transfers in)",
     welcome: (name) => (name ? `Welcome to Nella, ${name}!` : "Welcome to Nella!"),
     accountOpen: "Your account is open. Share these details to receive money:",
     accountPending:
@@ -393,6 +410,8 @@ const en: AuthPhrases = {
     tryNewPin:
       "If your PIN was changed, your new PIN works now. If it does not, tap Forgot PIN and reset it again.",
     wasReset: "Your PIN was reset. Log in with your new PIN.",
+    tryAgain: "Try again with the same PIN",
+    wasResetFirstPin: "Your PIN was reset. Log in with the PIN you chose first.",
   },
 };
 
@@ -430,6 +449,10 @@ const pcm: AuthPhrases = {
       "Your number don confirm already. If you go back, you go confirm number again with new code.",
     changeNumberYes: "Change number",
     changeNumberNo: "Stay here",
+    day: "Day",
+    month: "Month",
+    year: "Year",
+    pinLabel: "4-digit PIN",
   },
   login: {
     bubbleNew:
@@ -517,6 +540,7 @@ const pcm: AuthPhrases = {
     resumed:
       "Welcome back. Your number still confirm. For your safety we no save your NIN, BVN and PIN, so abeg put them again.",
     logInInstead: "Log in instead",
+    bankForTransfersIn: "Bank (for money wey dey come in)",
     welcome: (name) => (name ? `Welcome to Nella, ${name}!` : "Welcome to Nella!"),
     accountOpen: "Your account don open. Share these details make people send you money:",
     accountPending:
@@ -557,6 +581,8 @@ const pcm: AuthPhrases = {
     tryNewPin:
       "If your PIN don change, your new PIN go work now. If e no work, tap Forgot PIN and reset am again.",
     wasReset: "Your PIN don reset. Log in with your new PIN.",
+    tryAgain: "Try again with the same PIN",
+    wasResetFirstPin: "Your PIN don reset. Log in with the PIN wey you first choose.",
   },
 };
 
@@ -594,6 +620,10 @@ const ha: AuthPhrases = {
       "An riga an tabbatar da lambarku. Idan kuka koma baya, sai kun sake tabbatar da lamba da sabuwar lamba ta sirri.",
     changeNumberYes: "Canza lamba",
     changeNumberNo: "Ku tsaya a nan",
+    day: "Rana",
+    month: "Wata",
+    year: "Shekara",
+    pinLabel: "PIN mai lambobi 4",
   },
   login: {
     bubbleNew:
@@ -683,6 +713,7 @@ const ha: AuthPhrases = {
     resumed:
       "Barka da dawowa. Har yanzu lambarku a tabbace take. Don tsaronku ba a ajiye NIN, BVN da PIN dinku ba, don haka ku sake shigar da su.",
     logInInstead: "Ku shiga maimakon haka",
+    bankForTransfersIn: "Banki (don karbar kudi)",
     welcome: (name) => (name ? `Barka da zuwa Nella, ${name}!` : "Barka da zuwa Nella!"),
     accountOpen: "An bude asusunku. Ku raba wadannan bayanai don karbar kudi:",
     accountPending: "Ana shirya asusunku. Zan gaya muku a hira da zarar lambar asusunku ta shirya.",
@@ -726,6 +757,8 @@ const ha: AuthPhrases = {
     tryNewPin:
       "Idan an canza PIN dinku, sabon PIN dinku zai yi aiki yanzu. Idan bai yi ba, ku danna Kun manta PIN ku sake saita shi.",
     wasReset: "An sake saita PIN dinku. Ku shiga da sabon PIN dinku.",
+    tryAgain: "Ku sake gwadawa da PIN din",
+    wasResetFirstPin: "An sake saita PIN dinku. Ku shiga da PIN din da kuka fara zaba.",
   },
 };
 
@@ -762,6 +795,10 @@ const yo: AuthPhrases = {
       "A ti jẹ́rìí sí nọ́ńbà yín tẹ́lẹ̀. Tí ẹ bá padà sẹ́yìn, ẹ ó tún jẹ́rìí sí nọ́ńbà pẹ̀lú kóòdù tuntun.",
     changeNumberYes: "Yí nọ́ńbà padà",
     changeNumberNo: "Ẹ dúró síbí",
+    day: "Ọjọ́",
+    month: "Oṣù",
+    year: "Ọdún",
+    pinLabel: "PIN oní-nọ́ńbà 4",
   },
   login: {
     bubbleNew:
@@ -849,6 +886,7 @@ const yo: AuthPhrases = {
     resumed:
       "Ẹ káàbọ̀ padà. A ṣì ti jẹ́rìí sí nọ́ńbà yín. Fún ààbò yín a kò tọ́jú NIN, BVN àti PIN yín, nítorí náà ẹ jọ̀wọ́ ẹ tún tẹ̀ wọ́n.",
     logInInstead: "Ẹ wọlé dípò",
+    bankForTransfersIn: "Báńkì (fún owó tí ń wọlé)",
     welcome: (name) => (name ? `Ẹ káàbọ̀ sí Nella, ${name}!` : "Ẹ káàbọ̀ sí Nella!"),
     accountOpen: "Àkáǹtì yín ti ṣí. Ẹ pín àlàyé yìí láti gba owó:",
     accountPending:
@@ -893,6 +931,8 @@ const yo: AuthPhrases = {
     tryNewPin:
       "Tí PIN yín bá ti yí padà, PIN tuntun yín yóò ṣiṣẹ́ báyìí. Tí kò bá ṣiṣẹ́, ẹ tẹ Ẹ gbàgbé PIN kí ẹ sì tún un ṣe.",
     wasReset: "A ti tún PIN yín ṣe. Ẹ wọlé pẹ̀lú PIN tuntun yín.",
+    tryAgain: "Ẹ tún gbìyànjú pẹ̀lú PIN kan náà",
+    wasResetFirstPin: "A ti tún PIN yín ṣe. Ẹ wọlé pẹ̀lú PIN tí ẹ kọ́kọ́ yàn.",
   },
 };
 
@@ -930,6 +970,10 @@ const ig: AuthPhrases = {
       "Akwadolarị nọmba gị. Ọ bụrụ na ị laghachi azụ, ị ga-eji koodu ọhụrụ kwado nọmba ọzọ.",
     changeNumberYes: "Gbanwee nọmba",
     changeNumberNo: "Nọrọ ebe a",
+    day: "Ụbọchị",
+    month: "Ọnwa",
+    year: "Afọ",
+    pinLabel: "PIN ọnụọgụ 4",
   },
   login: {
     bubbleNew:
@@ -1018,6 +1062,7 @@ const ig: AuthPhrases = {
     resumed:
       "Nnọọ ọzọ. A ka kwadoro nọmba gị. Maka nchekwa gị, echekwaghị NIN, BVN na PIN gị, ya mere biko tinye ha ọzọ.",
     logInInstead: "Banye kama",
+    bankForTransfersIn: "Ụlọ akụ (maka ego na-abata)",
     welcome: (name) => (name ? `Nnọọ na Nella, ${name}!` : "Nnọọ na Nella!"),
     accountOpen: "Akaụntụ gị emepeela. Kesaa nkọwa ndị a ka ị nata ego:",
     accountPending:
@@ -1058,6 +1103,8 @@ const ig: AuthPhrases = {
     tryNewPin:
       "Ọ bụrụ na agbanwere PIN gị, PIN ọhụrụ gị ga-arụ ọrụ ugbu a. Ọ bụrụ na ọ naghị, pịa Ị chefuru PIN wee tọgharịa ya ọzọ.",
     wasReset: "Atọgharịala PIN gị. Jiri PIN ọhụrụ gị banye.",
+    tryAgain: "Nwaa ọzọ jiri otu PIN ahụ",
+    wasResetFirstPin: "Atọgharịala PIN gị. Jiri PIN i buru ụzọ họrọ banye.",
   },
 };
 

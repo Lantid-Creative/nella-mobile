@@ -30,12 +30,13 @@ import { applyChosenLanguage, resendClock } from "@/lib/auth-phrases";
 import { LanguagePicker, useAuthLang } from "@/components/auth-language";
 import { openExternal } from "@/lib/open-external";
 import { announceSignIn } from "@/lib/app-lock";
-import { RESEND_AFTER_SEC } from "@/lib/signup";
+import { RESEND_AFTER_SEC, loadSignupProgress } from "@/lib/signup";
+import { loadPinResetProgress } from "@/lib/pin-reset-progress";
 import { launchPath, rememberSide } from "@/lib/account-side";
 import { formatPhone, loginPinReady, normalizePhone, signInError } from "@/lib/mobile-ux";
 import { forgetAccount, rememberAccount, rememberedAccount } from "@/lib/remembered-account";
 import { DigitBoxes, PhoneField } from "@/components/auth-fields";
-import { markAction } from "@/lib/diag";
+import { markAction, markAuthShown, markSignedIn } from "@/lib/diag";
 import { useBusyFeedback } from "@/hooks/use-busy-feedback";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
@@ -98,7 +99,10 @@ function AuthPage() {
   const [forgot, setForgot] = useState(false);
   // Where a signed-in customer goes: business-only to the business side, the
   // rest to the side they used last.
+  // This launch went through sign-in: its chat_ready is not a cold start (diag.ts).
+  useEffect(() => markAuthShown(), []);
   const enter = (user: PublicUser | null) => {
+    markSignedIn();
     // The one-time app-lock offer listens for this (components/app-lock.tsx).
     announceSignIn();
     return navigate({ to: launchPath(user), replace: true });
@@ -117,8 +121,12 @@ function AuthPage() {
     reused?: boolean;
   } | null>(null);
   const heldPin = useRef("");
+  // "Send the code again" after a reload: the next PIN asks for a NEW code
+  // (app-auth-6); without it the server hands back the old one.
+  const wantResend = useRef(false);
   const phoneNow = useRef(phone);
   phoneNow.current = phone;
+  const firstPhone = useRef(phone);
   const [code, setCode] = useState("");
   const [resendAt, setResendAt] = useState(0);
   const [now, setNow] = useState(() => Date.now());
@@ -167,7 +175,27 @@ function AuthPage() {
       // A code step left for WhatsApp (or closed by the phone) inside the
       // code's lifetime carries on, so no second code is asked for.
       void loadSignInHold().then((hold) => {
-        if (cancelled || !hold) return;
+        if (cancelled) return;
+        if (!hold) {
+          // A sign-up left half-way (for WhatsApp or an SMS code, or closed by
+          // the phone) opens straight in sign-up mode (app-auth-7); SignupFlow
+          // picks up the saved step. Not when another number was typed here.
+          // A forgot-PIN reset left the same way comes back first (app-auth-5).
+          const typedOther = (number: string) =>
+            phoneNow.current !== firstPhone.current && normalizePhone(phoneNow.current) !== number;
+          void loadPinResetProgress().then((reset) => {
+            if (cancelled) return;
+            if (reset) {
+              if (!typedOther(reset.phone)) setMode((m) => (m === "signin" ? "forgot" : m));
+              return;
+            }
+            void loadSignupProgress().then((saved) => {
+              if (cancelled || !saved || saved.step === "phone" || typedOther(saved.phone)) return;
+              setMode((m) => (m === "signin" ? "signup" : m));
+            });
+          });
+          return;
+        }
         const shown = rememberedAccount();
         if (shown && normalizePhone(shown.phone) !== hold.phone) return;
         // Another number typed meanwhile: leave them to it.
@@ -175,7 +203,9 @@ function AuthPage() {
         if (typed && normalizePhone(typed) !== hold.phone) return;
         setPhone(formatPhone(hold.phone));
         setCode("");
-        setResendAt(0);
+        // The 60 s wait carries over a reload (app-auth-6).
+        setResendAt(hold.resendAt ?? 0);
+        setNow(Date.now());
         setChallenge({ loginToken: hold.loginToken, channel: hold.channel });
       });
     });
@@ -195,15 +225,19 @@ function AuthPage() {
     }
     setBusy(true);
     markAction("signin_pin");
+    // Used up by this login, whatever its answer.
+    const fresh = resend || wantResend.current;
+    wantResend.current = false;
     try {
-      const res = await signInWithPin(normalized, value, { resend });
+      const res = await signInWithPin(normalized, value, { resend: fresh });
       if (res.step === "code") {
         // Right PIN, new phone: the code step.
         heldPin.current = value;
         setPin("");
         setCode("");
         // A reused code was sent a while ago: "Send the code again" is there at once.
-        setResendAt(res.reused && !resend ? 0 : Date.now() + RESEND_AFTER_SEC * 1000);
+        const nextResend = res.reused && !fresh ? 0 : Date.now() + RESEND_AFTER_SEC * 1000;
+        setResendAt(nextResend);
         setNow(Date.now());
         setNotice("");
         setChallenge({ loginToken: res.loginToken, channel: res.channel, reused: res.reused });
@@ -212,6 +246,7 @@ function AuthPage() {
           loginToken: res.loginToken,
           expiresAt: Date.now() + res.expiresIn * 1000,
           channel: res.channel,
+          resendAt: nextResend,
         });
         return;
       }
@@ -245,7 +280,9 @@ function AuthPage() {
       setCode("");
       setError(problem(err));
       // Out of time or tries: back to the PIN, which sends a new code.
-      if (err instanceof ApiError && err.code === "code_expired") leaveCodeStep(true);
+      // `code_tries` (app-auth-10): the 5th wrong code, not an expired one.
+      if (err instanceof ApiError && (err.code === "code_expired" || err.code === "code_tries"))
+        leaveCodeStep(true);
     } finally {
       setBusy(false);
     }
@@ -278,6 +315,7 @@ function AuthPage() {
     }
     setError("");
     leaveCodeStep(true);
+    wantResend.current = true;
     setNotice(t.login.pinForNewCode);
   };
 
@@ -302,6 +340,7 @@ function AuthPage() {
 
   const notYou = () => {
     leaveCodeStep(true);
+    wantResend.current = false;
     forgetAccount();
     setKnown(null);
     setPhone("");
@@ -395,6 +434,9 @@ function AuthPage() {
           onCancel={() => setMode("signin")}
           onDone={() => void enter(currentUser())}
           onUseSignIn={(number) => {
+            // "" (account_on_other_number): the account is on another number,
+            // so the phone field opens empty, even over a remembered account.
+            if (!number) setKnown(null);
             setPhone(formatPhone(number));
             setPin("");
             setError("");
@@ -504,6 +546,7 @@ function AuthPage() {
                 <PhoneField
                   value={phone}
                   autoFocus={!phone}
+                  label={t.login.phone}
                   onChange={(v) => {
                     setPhone(v);
                     setError("");
@@ -604,7 +647,7 @@ function AuthPage() {
                 </div>
                 <DigitBoxes
                   key="signin-pin"
-                  label="4-digit PIN"
+                  label={t.common.pinLabel}
                   length={4}
                   secret={!showPin}
                   autoFocus={Boolean(known)}

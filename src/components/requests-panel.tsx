@@ -16,7 +16,7 @@ import {
   shareText,
 } from "@/components/cards/parts";
 import { ApiError } from "@/lib/api";
-import { cancelRequest } from "@/lib/api-v2";
+import { cancelRequest, declineRequest } from "@/lib/api-v2";
 import {
   REQUESTS_CHANGED_EVENT,
   groupRequests,
@@ -58,6 +58,7 @@ export function RequestsPanel({
   const [retrying, setRetrying] = useState(false);
   const [busy, setBusy] = useState("");
   const [confirming, setConfirming] = useState("");
+  const [declining, setDeclining] = useState("");
   const [code, setCode] = useState("");
 
   const load = useCallback(() => {
@@ -136,6 +137,30 @@ export function RequestsPanel({
     } finally {
       setBusy("");
       setConfirming("");
+    }
+  };
+
+  // A request sent to me that I turn down (audit 2, app-money-views-10).
+  // Nothing is paid and no message is sent; the requester sees "Declined".
+  const decline = async (r: MyRequest) => {
+    if (busy) return;
+    setBusy(r.id);
+    setRowNote(null);
+    try {
+      const res = await declineRequest(r.id);
+      if (res.ok)
+        setData((d) => (d ? { ...d, incoming: d.incoming.filter((x) => x.id !== r.id) } : d));
+      else
+        setRowNote({
+          id: r.id,
+          text: res.message || "That request couldn’t be declined.",
+          bad: true,
+        });
+    } catch (e) {
+      setRowNote({ id: r.id, text: words(e, "That request couldn’t be declined."), bad: true });
+    } finally {
+      setBusy("");
+      setDeclining("");
     }
   };
 
@@ -224,7 +249,7 @@ export function RequestsPanel({
         (data.incoming.length ? (
           <ul className="divide-y divide-border rounded-2xl border border-border">
             {data.incoming.map((r) => (
-              <li key={r.id || r.code} className="flex items-center gap-3 p-3">
+              <li key={r.id || r.code} className="flex flex-wrap items-center gap-3 p-3">
                 <HandCoins aria-hidden className="h-5 w-5 shrink-0 text-primary" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">
@@ -235,9 +260,48 @@ export function RequestsPanel({
                     {dateTime(r.createdAt)}
                   </p>
                 </div>
-                <ActionButton variant="primary" onClick={() => openPayRequest(r.code)}>
-                  Pay
-                </ActionButton>
+                {declining === r.id ? (
+                  <span className="flex shrink-0 gap-1">
+                    <ActionButton variant="ghost" onClick={() => setDeclining("")}>
+                      Keep
+                    </ActionButton>
+                    <ActionButton
+                      variant="danger"
+                      busy={busy === r.id}
+                      onClick={() => void decline(r)}
+                      label={`Decline the request from ${r.payerName || "this Nella user"}`}
+                    >
+                      Decline
+                    </ActionButton>
+                  </span>
+                ) : (
+                  <span className="flex shrink-0 gap-1">
+                    <ActionButton
+                      variant="ghost"
+                      onClick={() => {
+                        setRowNote(null);
+                        setDeclining(r.id);
+                      }}
+                      label={`Decline the request from ${r.payerName || "this Nella user"}`}
+                    >
+                      Decline
+                    </ActionButton>
+                    <ActionButton variant="primary" onClick={() => openPayRequest(r.code)}>
+                      Pay
+                    </ActionButton>
+                  </span>
+                )}
+                {rowNote?.id === r.id && (
+                  <span
+                    role={rowNote.bad ? "alert" : "status"}
+                    className={cn(
+                      "w-full text-xs font-semibold",
+                      rowNote.bad ? "text-destructive" : "text-primary",
+                    )}
+                  >
+                    {rowNote.text}
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -300,7 +364,9 @@ export function RequestsPanel({
                               ? `${split ? `${money(r.amountKobo)} · ` : ""}waiting${r.expiresAt ? ` · until ${dateTime(r.expiresAt)}` : ""}`
                               : r.status === "expired"
                                 ? "Expired"
-                                : "Cancelled"}
+                                : r.declined
+                                  ? "Declined"
+                                  : "Cancelled"}
                         </span>
                         {r.status === "open" && confirming !== r.id && (
                           <span className="flex shrink-0 gap-1">
@@ -324,15 +390,15 @@ export function RequestsPanel({
                           <span className="flex w-full items-center justify-between gap-2 rounded-xl bg-destructive/5 px-3 py-2">
                             <span>Cancel it? The link stops working.</span>
                             <span className="flex shrink-0 gap-1">
+                              <ActionButton variant="ghost" onClick={() => setConfirming("")}>
+                                Keep
+                              </ActionButton>
                               <ActionButton
                                 variant="danger"
                                 busy={busy === r.id}
                                 onClick={() => void cancel(r)}
                               >
                                 Yes, cancel
-                              </ActionButton>
-                              <ActionButton variant="ghost" onClick={() => setConfirming("")}>
-                                Keep
                               </ActionButton>
                             </span>
                           </span>

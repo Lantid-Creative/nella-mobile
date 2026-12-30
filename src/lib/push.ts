@@ -39,6 +39,7 @@ import { apiRequest } from "./api";
 import { isNativeShell, onAppStateChange } from "./native";
 import { askPushPrePrompt } from "./push-prompt";
 import { showNotificationBanner } from "./notification-banner";
+import { recordDiag } from "./diag";
 import {
   BUSINESS_TAB_KEY,
   PUSH_CHANNELS as CHANNEL_LIST,
@@ -74,6 +75,7 @@ export interface PushReceivedDetail {
 
 /** Android channel ids. The server picks one per message (nella src/lib/push-style.ts). */
 export const PUSH_CHANNELS = {
+  moneyIn: "nella_money_in",
   money: "nella_money",
   security: "nella_security",
   updates: "nella_updates",
@@ -96,6 +98,22 @@ let currentToken: string | null = null;
 let pendingOpen: PushOpenDetail | null = null;
 let navigateTo: (to: string) => void = defaultNavigate;
 let prePromptRunning = false;
+/** initPush ran for a signed-in customer (cleared on sign-out). */
+let signedIn = false;
+/** The token the server last accepted from this launch; null = not yet. */
+let tokenSent: string | null = null;
+const diagSeen = new Set<string>();
+
+/**
+ * Where push set-up got to, once per launch per step, in the app's
+ * diagnostics (POST /diag, kind "push"): a fixed word, never the token. Lets
+ * ops see why a phone has no token (31 Dec 2026: 2 of 8 app phones had one).
+ */
+function pushDiag(action: string): void {
+  if (diagSeen.has(action)) return;
+  diagSeen.add(action);
+  recordDiag({ kind: "push", ms: 0, action });
+}
 
 function defaultNavigate(to: string) {
   if (typeof window === "undefined") return;
@@ -169,9 +187,13 @@ async function sendToken(token: string, p: Platform): Promise<void> {
       body: JSON.stringify({ token, platform: p }),
       timeoutMs: 10_000,
     });
+    tokenSent = token;
+    pushDiag("registered");
   } catch {
-    // Signed out, offline or the server is busy: the next launch or sign-in
-    // posts it again.
+    // Signed out, offline or the server is busy: the next return to the app,
+    // launch or sign-in posts it again.
+    tokenSent = null;
+    pushDiag("post_failed");
   }
 }
 
@@ -229,7 +251,9 @@ async function ensureListeners(p: Platform): Promise<void> {
       if (value) void sendToken(value, p);
     });
     await PushNotifications.addListener("registrationError", () => {
-      /* no token this time; the next launch tries again */
+      // No token this time (on iPhone: usually a build without the push
+      // entitlement); the next return to the app tries again.
+      pushDiag("registration_error");
     });
     await PushNotifications.addListener("pushNotificationReceived", (n) => {
       const detail: PushReceivedDetail = {
@@ -249,8 +273,13 @@ async function ensureListeners(p: Platform): Promise<void> {
       openFromNotification(toDetail(notification.data));
     });
     // Back in the app: whatever Nella put in the tray meanwhile is in the chat.
+    // And if this launch has not got a token to the server yet (no calm
+    // moment for the pre-prompt, offline, permission turned on in the phone's
+    // settings meanwhile), try again now instead of waiting for a cold start.
     onAppStateChange((active) => {
-      if (active) void clearDelivered();
+      if (!active) return;
+      void clearDelivered();
+      if (signedIn && tokenSent === null) void initPush();
     });
   })().catch((err) => {
     listenersReady = null;
@@ -275,8 +304,12 @@ export async function initPush(options: InitPushOptions = {}): Promise<void> {
   if (options.navigate) navigateTo = options.navigate;
   const p = platform();
   if (!p) return;
+  signedIn = true;
   try {
-    if (!(await pushAvailable(p))) return;
+    if (!(await pushAvailable(p))) {
+      pushDiag("unavailable");
+      return;
+    }
     await ensureListeners(p);
     void clearDelivered();
     const PushNotifications = await pushPlugin();
@@ -284,23 +317,36 @@ export async function initPush(options: InitPushOptions = {}): Promise<void> {
     if (status === "prompt" || status === "prompt-with-rationale") {
       if (prePromptRunning) return;
       const record = parsePromptRecord(readFlag(ASKED_KEY));
-      if (!shouldPrePrompt(record)) return;
+      if (!shouldPrePrompt(record)) {
+        pushDiag("prompt_used_up");
+        return;
+      }
       prePromptRunning = true;
       try {
         // Not over the app lock, a sheet or a half-typed message.
-        if (!(await calmMoment())) return;
+        if (!(await calmMoment())) {
+          pushDiag("no_calm_moment");
+          return;
+        }
         writeFlag(ASKED_KEY, JSON.stringify({ count: record.count + 1, at: Date.now() }));
-        if (!(await askPushPrePrompt())) return;
+        if (!(await askPushPrePrompt())) {
+          pushDiag("prompt_not_now");
+          return;
+        }
         status = (await PushNotifications.requestPermissions()).receive;
       } finally {
         prePromptRunning = false;
       }
     }
-    if (status !== "granted") return;
+    if (status !== "granted") {
+      pushDiag(status === "denied" ? "denied" : "not_granted");
+      return;
+    }
     // The 'registration' listener posts the token (also when it rotates).
     await PushNotifications.register();
   } catch {
     /* push is a nicety: never block the app on it */
+    pushDiag("init_failed");
   }
 }
 
@@ -385,6 +431,8 @@ export function takePendingPushOpen(): PushOpenDetail | null {
  * showing. The server drops the token itself when the session is logged out.
  */
 export function forgetPushLocally(): void {
+  signedIn = false;
+  tokenSent = null;
   currentToken = null;
   writeFlag(TOKEN_KEY, null);
   const p = platform();
@@ -396,6 +444,8 @@ export function forgetPushLocally(): void {
 
 export async function unregisterPush(): Promise<void> {
   if (!isNativeShell()) return;
+  signedIn = false;
+  tokenSent = null;
   const token = currentToken ?? readFlag(TOKEN_KEY);
   currentToken = null;
   writeFlag(TOKEN_KEY, null);
@@ -427,5 +477,8 @@ export function __resetPushForTests(): void {
   currentToken = null;
   pendingOpen = null;
   prePromptRunning = false;
+  signedIn = false;
+  tokenSent = null;
+  diagSeen.clear();
   navigateTo = defaultNavigate;
 }

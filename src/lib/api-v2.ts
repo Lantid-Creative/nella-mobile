@@ -174,6 +174,26 @@ export async function searchHistory(q: string, cursor?: string | null): Promise<
   return page;
 }
 
+/**
+ * The payments behind one Spending category (GET /history?category=&period=),
+ * from the same server loader as the Spending card, so they add up to it.
+ */
+export async function categoryPayments(
+  category: string,
+  period: "week" | "month" | "last_month",
+): Promise<HistoryPage> {
+  const res = await get<unknown>(`/history${qs({ category, period })}`);
+  const body = isObj(res) ? res : {};
+  // A server without the category filter answers the plain list: never read
+  // that as "no payments in this category".
+  if (!isObj(body["card"])) throw new Error("Those payments couldn’t load.");
+  const source = body["card"];
+  const page: HistoryPage = { items: list(source["items"], readReceiptLine) };
+  const title = str(source["title"]);
+  if (title) page.title = title;
+  return page;
+}
+
 export async function statement(from: string, to: string): Promise<StatementCard> {
   return cardFromBody(await get<unknown>(`/statement${qs({ from, to })}`), "statement");
 }
@@ -509,6 +529,11 @@ export async function listRequests(): Promise<PaymentRequest[]> {
 
 export function cancelRequest(id: string): Promise<SimpleResult> {
   return post("/requests/cancel", { id });
+}
+
+/** Turn down a request sent to me (only while open; nothing is paid). */
+export function declineRequest(id: string): Promise<SimpleResult> {
+  return post("/requests/decline", { id });
 }
 
 export function payRequest(code: string, approval: Approval): Promise<ExecuteResult> {

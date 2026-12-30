@@ -28,6 +28,7 @@ import type {
   StatementCard as StatementData,
 } from "@/lib/cards";
 import { cn } from "@/lib/utils";
+import { announcePayeesChanged } from "@/lib/payee-events";
 import {
   ActionButton,
   ActionRow,
@@ -389,6 +390,7 @@ export function PayeesCard({ card, ctx }: { card: PayeesData; ctx: CardContext }
       if (!res.ok) throw new Error(res.message || "Couldn’t rename.");
       setItems((list) => list.map((p) => (p.id === id ? { ...p, name: next } : p)));
       setRenaming(null);
+      announcePayeesChanged();
       showToast("Renamed");
     } catch (e: unknown) {
       setError(e instanceof Error && e.message ? e.message : "Couldn’t rename.");
@@ -405,6 +407,7 @@ export function PayeesCard({ card, ctx }: { card: PayeesData; ctx: CardContext }
       if (!res.ok) throw new Error(res.message || "Couldn’t remove.");
       setItems((list) => list.filter((p) => p.id !== id));
       setDeleting(null);
+      announcePayeesChanged();
       showToast("Removed");
     } catch (e: unknown) {
       setError(e instanceof Error && e.message ? e.message : "Couldn’t remove.");
@@ -506,16 +509,17 @@ export function PayeesCard({ card, ctx }: { card: PayeesData; ctx: CardContext }
               {deleting === p.id && (
                 <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-destructive/5 px-3 py-2 text-xs">
                   <span>Remove {p.name} from saved payees?</span>
+                  {/* Keep first, as on Beneficiaries and Budgets (app-money-views-12). */}
                   <span className="flex shrink-0 gap-1">
+                    <ActionButton variant="ghost" onClick={() => setDeleting(null)}>
+                      Keep
+                    </ActionButton>
                     <ActionButton
                       variant="danger"
                       busy={busy === p.id}
                       onClick={() => void remove(p.id)}
                     >
                       Remove
-                    </ActionButton>
-                    <ActionButton variant="ghost" onClick={() => setDeleting(null)}>
-                      Keep
                     </ActionButton>
                   </span>
                 </div>

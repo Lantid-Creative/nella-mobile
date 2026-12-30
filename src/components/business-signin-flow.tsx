@@ -15,6 +15,7 @@ import {
   type BizSignInStep,
 } from "@/lib/business-signin";
 import { formatPhone, normalizePhone } from "@/lib/mobile-ux";
+import { countdownWords } from "@/lib/business-setup";
 import { OTP_LENGTH, RESEND_AFTER_SEC, weakPinMessage, weakPinReason } from "@/lib/signup";
 import { Button } from "@/components/ui/button";
 import { NellaMascot } from "@/components/nella-mascot";
@@ -101,6 +102,10 @@ export function BusinessSignInFlow({
       setPin("");
       setPinConfirm("");
     }
+    // Staying on the confirm step (the last call failed on our side): its
+    // boxes are emptied, and focus returns to them once they are enabled, so
+    // typing the 4 digits again sends it again (audit 2, app-business-12).
+    if ((p.step ?? step) === "pinConfirm") setPinConfirm("");
     setAction(p.action);
     setBadPhone(p.code === "invalid_phone");
     setError(p.message);
@@ -361,7 +366,7 @@ export function BusinessSignInFlow({
                 </button>
                 {resendIn > 0 ? (
                   <span className="tabular-nums text-muted-foreground" aria-live="polite">
-                    Send again in 0:{String(resendIn).padStart(2, "0")}
+                    Send again in {countdownWords(resendIn)}
                   </span>
                 ) : (
                   <button

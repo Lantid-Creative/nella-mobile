@@ -62,6 +62,7 @@ describe("sign-up progress (browser: sessionStorage)", () => {
       token: "",
       tokenExpiresAt: 0,
       smsAvailable: true,
+      channel: "whatsapp",
       lostAnswers: false,
     });
     // Ten minutes on the code is dead: back to the number, kept filled in.
@@ -86,6 +87,7 @@ describe("sign-up progress (browser: sessionStorage)", () => {
       token: TOKEN,
       tokenExpiresAt: T0 + 20 * MIN,
       smsAvailable: false,
+      channel: "whatsapp",
       lostAnswers: true,
     });
     // The token has run out: start again from the number.
@@ -130,6 +132,7 @@ describe("sign-up progress (browser: sessionStorage)", () => {
     await saveSignupProgress(sneaky, T0);
     const raw = sessionStorage.getItem(KEY) ?? "";
     expect(Object.keys(JSON.parse(raw) as object).sort()).toEqual([
+      "channel",
       "phone",
       "savedAt",
       "smsAvailable",
@@ -143,6 +146,7 @@ describe("sign-up progress (browser: sessionStorage)", () => {
     sessionStorage.setItem(KEY, JSON.stringify({ ...sneaky, savedAt: T0 }));
     const back = await loadSignupProgress(T0 + MIN);
     expect(Object.keys(back ?? {}).sort()).toEqual([
+      "channel",
       "lostAnswers",
       "phone",
       "smsAvailable",

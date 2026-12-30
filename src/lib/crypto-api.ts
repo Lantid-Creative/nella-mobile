@@ -5,7 +5,7 @@
 // approved through /transfer/execute; sells and sends have their own execute
 // endpoints and take the PIN only. Nothing here prices or authorises anything.
 
-import { apiRequest, currentUser, type ExecuteResult } from "./api";
+import { ApiError, apiRequest, currentUser, type ExecuteResult } from "./api";
 import type { Approval } from "./cards";
 
 const V1 = "/api/mobile/v1";
@@ -359,6 +359,83 @@ export function cryptoSendExecute(
   >;
 }
 
+/** Re-asked every 5 seconds, for up to 2 minutes. */
+export const SEND_CHECK_POLL_MS = 5_000;
+export const SEND_CHECK_MS = 2 * 60_000;
+
+export const SEND_STILL_UNKNOWN =
+  "We still couldn’t confirm this send, so please don’t send it again yet. Check Recent crypto activity, and open Help & support in your menu if it doesn’t show there.";
+
+export type SendSettled = { state: "done" | "failed" | "unknown"; message: string; link?: string };
+
+/** Codes that only ever mean this send did not go (wrong PIN, expired, refused). */
+const SEND_NOT_SENT = new Set([
+  "expired",
+  "wrong_pin",
+  "invalid_approval",
+  "pin_required",
+  "locked",
+  "refused",
+  "failed",
+]);
+
+/**
+ * A crypto send whose answer was lost (audit 2, app-card-savings-R1). Coins
+ * sent cannot come back, so the SAME reference is asked again — the server
+ * answers a send it already has from its row ("already_processed") and never
+ * sends it twice — until it says SENT or FAILED, or the 2 minutes run out.
+ * A send still unclear on the server ("unknown", or "no_pending" while it is
+ * in flight) is asked again; the approval stays in memory only.
+ */
+export async function settleCryptoSend(
+  reference: string,
+  approval: Approval,
+  opts: {
+    execute?: typeof cryptoSendExecute;
+    sleep?: (ms: number) => Promise<void>;
+    now?: () => number;
+    stopped?: () => boolean;
+  } = {},
+): Promise<SendSettled> {
+  const execute = opts.execute ?? cryptoSendExecute;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? (() => Date.now());
+  const startedAt = now();
+  let last = "";
+  while (now() - startedAt < SEND_CHECK_MS) {
+    await sleep(SEND_CHECK_POLL_MS);
+    if (opts.stopped?.()) break;
+    let res: ExecuteResult & { link?: string };
+    try {
+      res = await execute(reference, approval);
+    } catch (e: unknown) {
+      // No answer again: keep asking. A plain refusal (signed out): stop, still unknown.
+      if (e instanceof ApiError && e.status > 0 && e.status < 500) break;
+      continue;
+    }
+    const status = (res.status || "").toUpperCase();
+    const link = res.link ? { link: res.link } : {};
+    if (status === "SENT" || (res.ok && res.code !== "already_processed"))
+      return {
+        state: "done",
+        message: appCryptoWords(res.message || "Your send went through."),
+        ...link,
+      };
+    if (status === "FAILED")
+      return {
+        state: "failed",
+        message: appCryptoWords(res.message || "That send didn’t go through."),
+      };
+    if (!res.ok && res.code && SEND_NOT_SENT.has(res.code))
+      return {
+        state: "failed",
+        message: appCryptoWords(res.message || "That send didn’t go through, so nothing was sent."),
+      };
+    if (res.message && res.code !== "no_pending") last = appCryptoWords(res.message);
+  }
+  return { state: "unknown", message: last || SEND_STILL_UNKNOWN };
+}
+
 // ---------------------------------------------------------------------------
 // Local checks (presentation only: the server checks again)
 
@@ -409,12 +486,15 @@ export const shortAddress = (address: string) => {
  * the forms and the menu do that, so those instructions are taken out.
  */
 export function appCryptoWords(message: string): string {
-  return message
-    .replace(/\s*\bSay (?:e\.g\.\s*)?["“”'*]?[A-Za-z0-9 ]+["“”'*]?\./g, "")
-    .replace(/\breply\s+["“”']support["“”']/gi, (m) =>
-      m.startsWith("R") ? "Tap Get help in the menu" : "tap Get help in the menu",
-    )
-    .trim();
+  return (
+    message
+      .replace(/\s*\bSay (?:e\.g\.\s*)?["“”'*]?[A-Za-z0-9 ]+["“”'*]?\./g, "")
+      // The menu item is "Help & support" (audit 2, app-card-savings-R5).
+      .replace(/\breply\s+["“”']support["“”']/gi, (m) =>
+        m.startsWith("R") ? "Open Help & support in your menu" : "open Help & support in your menu",
+      )
+      .trim()
+  );
 }
 
 /** "1 USDT" stays "1 USDT"; a bare "1" gets its coin. Never "1 USDT USDT". */

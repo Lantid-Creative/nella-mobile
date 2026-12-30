@@ -40,6 +40,9 @@ const DETAIL_ROWS = [
   "Reference",
 ];
 
+/** Refusals that are about the PIN itself: only these offer "Forgot PIN?". */
+const PIN_CODES = new Set(["wrong_pin", "locked", "no_pin"]);
+
 /** The ID a betting, internet or exam purchase goes to ("Sportybet user ID"…, src/lib/bills-extra.ts). */
 const BILL_ID_ROW =
   / (?:user|customer) ID$|^Smile account number$|^JAMB profile code$|^Phone number to link the PIN to$/;
@@ -97,15 +100,24 @@ export function PaymentApproval({
    * is within the biometric limit. The icon follows what the phone has.
    */
   biometric?: { kind: BiometricKind } | null | undefined;
-  /** OS prompt → signed approval → execute (same quote, same safety net as the PIN). */
-  onApproveBiometric?: ((onChecking: () => void) => Promise<BiometricOutcome>) | undefined;
+  /**
+   * OS prompt → signed approval → execute (same quote, same safety net as the
+   * PIN). `onSending` fires once the OS prompt has been passed and the
+   * payment itself is going to the bank.
+   */
+  onApproveBiometric?:
+    ((onChecking: () => void, onSending?: () => void) => Promise<BiometricOutcome>) | undefined;
 }) {
   const canBiometric = !!biometric && !!onApproveBiometric;
   const [mode, setMode] = useState<"biometric" | "pin">(canBiometric ? "biometric" : "pin");
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
+  // The server's reason for the last refusal: "Forgot PIN?" only follows a PIN problem.
+  const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  // Biometric approval: the OS prompt was passed and the payment is on its way.
+  const [sending, setSending] = useState(false);
   const [checking, setChecking] = useState(false);
   const [finished, setFinished] = useState(false);
   // The server ended the quote (code "expired" / "no_pending"): offer a fresh one.
@@ -119,7 +131,9 @@ export function PaymentApproval({
   const expired = typeof expiresAt === "number" && now >= expiresAt;
   const label = biometric ? biometricLabel(biometric.kind) : "biometrics";
   // The bank's own send takes a few seconds: after 2.5 s say it is still working.
-  const slow = useBusyFeedback(busy && !checking, "approval");
+  // With biometrics the clock starts when the payment leaves, not while the
+  // OS prompt is still up.
+  const slow = useBusyFeedback(busy && !checking && (mode !== "biometric" || sending), "approval");
 
   useEffect(() => {
     markScreen("approval");
@@ -174,6 +188,7 @@ export function PaymentApproval({
 
   const failed = (outcome: Extract<PaymentOutcome, { state: "failed" }>) => {
     setError(outcome.message);
+    setErrorCode(outcome.code);
     if (!outcome.retryable) {
       setFinished(true);
       finalFailure.current = outcome;
@@ -233,8 +248,12 @@ export function PaymentApproval({
     setBusy(true);
     setError("");
     setNote("");
+    setSending(false);
     try {
-      const outcome = await onApproveBiometric(() => setChecking(true));
+      const outcome = await onApproveBiometric(
+        () => setChecking(true),
+        () => setSending(true),
+      );
       if (outcome.state === "pin_required") {
         switchToPin(
           outcome.message ||
@@ -260,6 +279,7 @@ export function PaymentApproval({
       busyRef.current = false;
       setBusy(false);
       setChecking(false);
+      setSending(false);
     }
   };
 
@@ -295,13 +315,14 @@ export function PaymentApproval({
     : slow
       ? "Still working — the bank is confirming your payment. Don’t close the app or send it again."
       : busy
-        ? mode === "biometric"
+        ? mode === "biometric" && !sending
           ? `Waiting for your ${label}…`
           : "Sending your payment…"
         : expired
           ? onRequote
-            ? "This quote expired after 3 minutes, so nothing was sent. Tap Quote again — your details are kept."
-            : "This quote expired after 3 minutes, so nothing was sent. Go back and approve again for a fresh quote."
+            ? // Said once, by the "Quote again" block below.
+              ""
+            : "This quote ran out, so nothing was sent. Go back and approve again for a fresh quote."
           : mode === "biometric"
             ? `Your ${label} approves this payment on this phone. Nella never asks for your PIN in chat.`
             : "Your PIN approves this payment. Nella never asks for it in chat.";
@@ -314,6 +335,8 @@ export function PaymentApproval({
       }}
     >
       <DialogContent
+        // The sheet cannot close while a payment is in flight: no X that invites a tap.
+        showCloseButton={!busy}
         overlayClassName={instant ? "nella-instant-overlay" : undefined}
         className={`${instant ? "nella-instant " : ""}nella-approval left-0 top-auto bottom-0 max-h-[calc(var(--app-height,100dvh)-1rem)] overflow-y-auto translate-x-0 translate-y-0 rounded-t-3xl px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-6 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl`}
       >
@@ -365,7 +388,7 @@ export function PaymentApproval({
         {(expired || ranOut) && onRequote && !busy && (
           <div className="space-y-2">
             <p role="status" className="text-sm font-semibold">
-              This quote ran out, so nothing was sent.
+              This quote ran out, so nothing was sent. Tap Quote again — your details are kept.
             </p>
             <Button type="button" className="h-12 w-full font-bold" onClick={requote}>
               <RotateCcw aria-hidden />
@@ -382,12 +405,20 @@ export function PaymentApproval({
               className="h-14 w-full rounded-2xl text-base font-bold"
             >
               <BiometricIcon kind={biometric.kind} className="!size-6" />
-              {busy ? `Waiting for your ${label}…` : `Approve with ${label}`}
+              {busy
+                ? sending
+                  ? "Sending your payment…"
+                  : `Waiting for your ${label}…`
+                : `Approve with ${label}`}
             </Button>
-            <p role="status" className="flex items-start gap-1.5 text-xs text-muted-foreground">
-              {busy && <Loader2 className="mt-px h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />}
-              {status}
-            </p>
+            {status && (
+              <p role="status" className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                {busy && (
+                  <Loader2 className="mt-px h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+                )}
+                {status}
+              </p>
+            )}
             {note && <p className="text-sm text-foreground">{note}</p>}
             {error && (
               <p role="alert" className="text-sm text-destructive">
@@ -421,7 +452,16 @@ export function PaymentApproval({
               <p className="rounded-xl bg-secondary px-3 py-2 text-sm text-foreground">{note}</p>
             )}
             {/* A payment that failed for good asks for no more PINs: only what happened. */}
-            <div className={finished ? "hidden" : "space-y-3"}>
+            <div className={finished || expired ? "hidden" : "space-y-3"}>
+              {/* With the keyboard up the summary at the top scrolls away:
+                  who and how much stay in sight, on one line, at the PIN. */}
+              <p
+                data-testid="pin-summary"
+                className="truncate text-center text-xs font-semibold text-muted-foreground"
+              >
+                {total ?? naira(receipt.amount)}
+                {to && ` to ${to}`}
+              </p>
               <p className="text-center text-sm font-semibold">Enter your 4-digit PIN</p>
               <div key={shake} className={shake ? "pin-shake" : undefined}>
                 <DigitBoxes
@@ -444,7 +484,7 @@ export function PaymentApproval({
                 />
               </div>
             </div>
-            {!finished && (
+            {!finished && status && (
               <p role="status" className="flex items-start gap-1.5 text-xs text-muted-foreground">
                 {busy && (
                   <Loader2 className="mt-px h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
@@ -457,7 +497,8 @@ export function PaymentApproval({
                 {error}
               </p>
             )}
-            {error && onForgotPin && !busy && !ranOut && (
+            {/* Only after a PIN problem: never after the bank refused the payment. */}
+            {error && onForgotPin && !busy && !ranOut && PIN_CODES.has(errorCode ?? "") && (
               <Button
                 type="button"
                 variant="ghost"
@@ -472,7 +513,7 @@ export function PaymentApproval({
                 Forgot PIN?
               </Button>
             )}
-            {!finished && (
+            {!finished && !expired && (
               <Button type="submit" disabled={locked || pin.length !== 4} className="h-12 w-full">
                 {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ShieldCheck />}
                 {busy ? "Sending…" : "Confirm payment"}

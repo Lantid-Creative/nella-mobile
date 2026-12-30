@@ -42,6 +42,7 @@ import {
   type TopupCategory,
   type TopupPrefill,
 } from "@/lib/topups";
+import { defaultTopupPlan } from "@/lib/bill-items";
 import { cn } from "@/lib/utils";
 
 const FIELD =
@@ -205,12 +206,10 @@ function TopupForm({
           const open = res.items.find((i) => !i.fixed || i.amountMinor <= 0) ?? res.items[0];
           setItemCode(open?.code ?? "");
         } else if (prefill?.size) {
-          const size = prefill.size.toUpperCase();
-          const sized = res.items.filter((i) =>
-            i.name.toUpperCase().replace(/\s+/g, "").includes(size),
-          );
-          const lasts = repeat === "monthly" ? /30\s*days?|month/i : /7\s*days?|week/i;
-          const pick = sized.find((i) => lasts.test(i.name)) ?? sized[0];
+          // Whole size and the repeat's own period, or nothing: "1GB monthly"
+          // never pre-selects 11GB, and a weekly top-up never a monthly plan
+          // (audit 2, app-bills-2 / R3).
+          const pick = defaultTopupPlan(res.items, prefill.size, repeat);
           if (pick) setItemCode(pick.code);
         }
       })

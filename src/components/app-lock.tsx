@@ -19,6 +19,10 @@ import {
 import { loadBiometricFlag } from "@/lib/biometric-approval";
 import { logout } from "@/lib/logout";
 import { isNativeShell, onAppStateChange } from "@/lib/native";
+import { lockPhrases } from "@/lib/lock-phrases";
+
+/** The lock words in the signed-in account's language (app-auth-11). */
+const lockWords = () => lockPhrases(currentUser()?.phone);
 
 /**
  * Covers the app until the device owner unlocks it — at launch, and when
@@ -42,10 +46,9 @@ export function AppLock() {
     setBusy(true);
     setMessage("");
     try {
-      const ok = await verifyDeviceOwner("Unlock Nella to see your money.");
+      const ok = await verifyDeviceOwner(lockWords().prompt);
       if (ok) setLocked(false);
-      else
-        setMessage("Nella is still locked. Try again, or sign in with your phone number and PIN.");
+      else setMessage(lockWords().stillLocked);
     } finally {
       // The system prompt sends the app to the background and back; that
       // trip must not count as time away.
@@ -129,11 +132,12 @@ export function AppLock() {
     );
   // Unlocked: the one-time "turn on app lock?" offer may show after a sign-in.
   if (!locked) return <AppLockOffer />;
+  const w = lockWords();
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Nella is locked"
+      aria-label={w.title}
       // data-app-lock: a notification tap waits for this to go before it
       // opens a sheet (src/lib/notification-route.ts). pointer-events-auto: a
       // modal sheet left open underneath turns pointer events off on <body>,
@@ -143,18 +147,16 @@ export function AppLock() {
     >
       <NellaMascot className="h-32 w-32" />
       <h1 className="mt-6 flex items-center gap-2 text-xl font-extrabold text-sidebar-foreground">
-        <LockKeyhole className="h-5 w-5" /> Nella is locked
+        <LockKeyhole className="h-5 w-5" /> {w.title}
       </h1>
-      <p className="mt-2 max-w-xs text-sm text-sidebar-foreground/70">
-        Use your phone’s biometrics or screen lock to continue.
-      </p>
+      <p className="mt-2 max-w-xs text-sm text-sidebar-foreground/70">{w.useDevice}</p>
       {message && (
         <p role="alert" className="mt-4 max-w-xs text-sm text-sidebar-foreground">
           {message}
         </p>
       )}
       <Button className="mt-8 h-12 w-full max-w-xs" disabled={busy} onClick={() => void unlock()}>
-        {busy ? "Waiting for your phone…" : "Unlock"}
+        {busy ? w.waiting : w.unlock}
       </Button>
       <Button
         variant="ghost"
@@ -167,11 +169,10 @@ export function AppLock() {
           });
         }}
       >
-        Sign in with phone number and PIN instead
+        {w.signInInstead}
       </Button>
       <p className="mt-2 max-w-xs text-center text-xs leading-relaxed text-sidebar-foreground/60">
-        This logs you out and turns app lock off on this phone. You can turn it on again under
-        Security, PIN &amp; app lock.
+        {w.signInInsteadWhy}
       </p>
     </div>
   );
@@ -227,19 +228,20 @@ export function AppLockOffer() {
   useBackHandler(phone !== null, close);
 
   if (!phone) return null;
+  const w = lockPhrases(phone);
   const turnOn = async () => {
     setBusy(true);
     setMessage("");
     try {
       // Prove the device unlock works before relying on it.
-      if (!(await verifyDeviceOwner("Turn on app lock for Nella."))) {
-        setMessage("App lock was not turned on. You can turn it on in Settings → Security.");
+      if (!(await verifyDeviceOwner(w.offerPrompt))) {
+        setMessage(w.offerNotOn);
         return;
       }
       // Signed out, or another account, while the phone was asking.
       if (currentUser()?.phone !== phone) return close();
       if (!(await setLockEnabled(phone, true))) {
-        setMessage("Nella couldn’t save this setting on this phone.");
+        setMessage(w.offerNotSaved);
         return;
       }
       setDone(true);
@@ -251,7 +253,7 @@ export function AppLockOffer() {
   return (
     <div
       role="dialog"
-      aria-label="Lock Nella when you’re away?"
+      aria-label={w.offerTitle}
       data-testid="app-lock-offer"
       // pointer-events-auto: an open sheet turns pointer events off on <body>.
       className="step-enter pointer-events-auto fixed inset-x-3 top-[calc(env(safe-area-inset-top)+4.25rem)] z-[60] mx-auto max-w-sm rounded-2xl border border-border bg-card p-4 shadow-[0_18px_48px_-18px_rgb(0_0_0/45%)]"
@@ -261,13 +263,9 @@ export function AppLockOffer() {
           <LockKeyhole className="h-5 w-5" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold">
-            {done ? "App lock is on" : "Lock Nella when you’re away?"}
-          </p>
+          <p className="text-sm font-bold">{done ? w.offerOn : w.offerTitle}</p>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            {done
-              ? "Nella asks for your phone’s biometrics or screen lock when it opens and after 5 minutes away."
-              : "Nella can ask for your phone’s biometrics or screen lock when it opens. Payments are still approved one by one."}
+            {done ? w.offerOnBody : w.offerBody}
           </p>
           {message && (
             <p role="status" className="mt-2 text-xs leading-relaxed text-foreground">
@@ -279,7 +277,7 @@ export function AppLockOffer() {
           variant="ghost"
           size="icon"
           className="-mr-2 -mt-2 h-11 w-11 shrink-0 rounded-full text-muted-foreground"
-          aria-label="Close"
+          aria-label={w.close}
           disabled={busy}
           onClick={close}
         >
@@ -289,10 +287,10 @@ export function AppLockOffer() {
       {!done && (
         <div className="mt-3 flex gap-2">
           <Button variant="outline" className="h-11 flex-1" disabled={busy} onClick={close}>
-            Not now
+            {w.notNow}
           </Button>
           <Button className="h-11 flex-1" disabled={busy} onClick={() => void turnOn()}>
-            {busy ? "Waiting for your phone…" : "Turn on"}
+            {busy ? w.waiting : w.turnOn}
           </Button>
         </div>
       )}

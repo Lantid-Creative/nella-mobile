@@ -46,6 +46,11 @@ export class SignupError extends Error {
   readonly step: SignupStep | null;
   /** The server can send this number its code by SMS instead (said with `unreachable`). */
   readonly smsAvailable: boolean;
+  /**
+   * The server's wait before another try is worth it (bank_pending, bank_busy,
+   * with_team: audit 2, wa-onboarding-support-R1). 0 when it gave none.
+   */
+  retryAfterSeconds = 0;
   constructor(code: string, message: string, step: SignupStep | null = null, smsAvailable = false) {
     super(message);
     this.name = "SignupError";
@@ -53,6 +58,31 @@ export class SignupError extends Error {
     this.step = step;
     this.smsAvailable = smsAvailable;
   }
+}
+
+/** A server wait in whole seconds, capped at two hours; 0 for anything else. Pure. */
+export function retryWait(value: unknown): number {
+  const n = typeof value === "number" ? value : Number.NaN;
+  return Number.isFinite(n) && n > 0 ? Math.min(7200, Math.ceil(n)) : 0;
+}
+
+/**
+ * How long the sign-up token stays good after the bank kept the customer
+ * waiting: the server keeps it 20 minutes (90 for with_team). Pure.
+ */
+export function tokenLifeAfter(code: string): number {
+  if (code === "with_team") return 90 * 60_000;
+  if (code === "bank_pending" || code === "bank_busy") return 20 * 60_000;
+  return 0;
+}
+
+/** "Open my account (4:59)" while the wait runs: m:ss, or h:mm:ss past an hour. Pure. */
+export function waitClock(seconds: number): string {
+  const s = Math.max(0, Math.ceil(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
 }
 
 export type SignupStep =
@@ -139,6 +169,13 @@ export function cleanReferral(raw: string): string | null | undefined {
 
 // --------------------------------------------------------------- messages --
 
+/** WhatsApp could not be reached and SMS can be tried: the button is under the words. */
+export const UNREACHABLE_SMS =
+  "I couldn't reach this number on WhatsApp. Check the number, or tap Send by SMS instead.";
+/** WhatsApp could not be reached and there is no SMS: no button promised; Get help is under it. */
+export const UNREACHABLE_NO_SMS =
+  "I couldn't reach this number on WhatsApp. Check the number is right and has WhatsApp, then try again. If it still doesn't work, tap Get help.";
+
 /** The customer-facing sentence (and step to return to) for a server code. */
 const CODES: Record<string, { message: string; step: SignupStep | null }> = {
   invalid_phone: {
@@ -161,6 +198,19 @@ const CODES: Record<string, { message: string; step: SignupStep | null }> = {
     message:
       "I couldn't send the code to that number on WhatsApp. Make sure WhatsApp is on this line and try again.",
     step: "phone",
+  },
+  // What the server really sends for /signup/start (audit 2, app-auth-1). The
+  // words depend on whether SMS is offered (unreachableWords); this is without.
+  unreachable: {
+    message: UNREACHABLE_NO_SMS,
+    step: "phone",
+  },
+  // The same person already banks with Nella on another number (app-auth-2):
+  // the screen offers "Log in instead" with an empty phone field.
+  account_on_other_number: {
+    message:
+      "These details already have a Nella account on another phone number. Log in with that number and its PIN. If you asked to move the account to this number, log in with this number and the same PIN once the other number says yes.",
+    step: null,
   },
   otp_send_failed: {
     message: "The code didn't go out just now. Give it a minute and tap “Send the code again”.",
@@ -377,21 +427,33 @@ function settle<T>(res: Outcome<T>): T {
       field,
       sms,
       triesLeft,
+      retryAfterSeconds,
     } = res as {
       code?: string;
       message?: string;
       field?: string;
       sms?: boolean;
       triesLeft?: unknown;
+      retryAfterSeconds?: unknown;
     };
     const known = CODES[code];
-    if (SERVER_WORDS.has(code))
+    if (code === "unreachable")
       throw new SignupError(
+        code,
+        sms === true ? UNREACHABLE_SMS : UNREACHABLE_NO_SMS,
+        "phone",
+        sms === true,
+      );
+    if (SERVER_WORDS.has(code)) {
+      const err = new SignupError(
         code,
         appWords(message) || known?.message || NOT_OPENED,
         known?.step ?? null,
         sms === true,
       );
+      err.retryAfterSeconds = retryWait(retryAfterSeconds);
+      throw err;
+    }
     // A wrong code that can be typed again (the server says how many tries
     // are left); out of time or tries is `code_expired`.
     if (code === "invalid_code" && typeof triesLeft === "number" && triesLeft > 0)
@@ -524,6 +586,8 @@ export interface SignupProgress {
   /** When the token stops working (ms since epoch); 0 without a token. */
   tokenExpiresAt: number;
   smsAvailable: boolean;
+  /** How the last code went (app-auth-7): a resumed code step must not say WhatsApp after an SMS. */
+  channel?: "whatsapp" | "sms";
   savedAt: number;
 }
 
@@ -536,6 +600,8 @@ export interface SignupResume {
   /** When the token stops working (ms since epoch); 0 without one. */
   tokenExpiresAt: number;
   smsAvailable: boolean;
+  /** How the code went: "sms" only when the last code was sent by SMS. */
+  channel: "whatsapp" | "sms";
   /** True when answers typed after the code were lost (they are never kept). */
   lostAnswers: boolean;
 }
@@ -580,13 +646,14 @@ export async function saveSignupProgress(
   progress: Omit<SignupProgress, "savedAt">,
   now = Date.now(),
 ): Promise<void> {
-  // Built field by field: only these six values are ever written.
+  // Built field by field: only these seven values are ever written.
   const kept: SignupProgress = {
     phone: progress.phone,
     step: progress.step,
     token: progress.token,
     tokenExpiresAt: progress.tokenExpiresAt,
     smsAvailable: progress.smsAvailable,
+    channel: progress.channel === "sms" ? "sms" : "whatsapp",
     savedAt: now,
   };
   try {
@@ -630,6 +697,7 @@ export async function loadSignupProgress(now = Date.now()): Promise<SignupResume
     return null;
   }
   const smsAvailable = v.smsAvailable === true;
+  const channel = v.channel === "sms" ? "sms" : "whatsapp";
   // The number is still confirmed: carry on from the NIN (a minute of slack,
   // so a token about to run out does not fail on the last step).
   if (token && tokenExpiresAt - now > 60_000)
@@ -639,6 +707,7 @@ export async function loadSignupProgress(now = Date.now()): Promise<SignupResume
       token,
       tokenExpiresAt,
       smsAvailable,
+      channel,
       lostAnswers: step !== "nin" && step !== "otp" && step !== "phone",
     };
   // Still waiting for the code, and it can still be right.
@@ -649,6 +718,7 @@ export async function loadSignupProgress(now = Date.now()): Promise<SignupResume
       token: "",
       tokenExpiresAt: 0,
       smsAvailable,
+      channel,
       lostAnswers: false,
     };
   return {
@@ -657,6 +727,7 @@ export async function loadSignupProgress(now = Date.now()): Promise<SignupResume
     token: "",
     tokenExpiresAt: 0,
     smsAvailable: false,
+    channel: "whatsapp",
     lostAnswers: Boolean(token),
   };
 }

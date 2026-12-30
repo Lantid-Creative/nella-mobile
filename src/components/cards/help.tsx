@@ -64,6 +64,8 @@ export function ReferralCard({ card, ctx }: { card: ReferralData; ctx: CardConte
   const [balance, setBalance] = useState(card.balanceKobo);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Right after a withdrawal: "Withdrawn ✓", not a bar back at ₦0 (app-profile-email-11).
+  const [withdrawn, setWithdrawn] = useState(false);
   const { copied, copy, toast, showToast } = useCopy();
   useEffect(() => setBalance(card.balanceKobo), [card.balanceKobo]);
 
@@ -85,6 +87,7 @@ export function ReferralCard({ card, ctx }: { card: ReferralData; ctx: CardConte
       if (!res.ok) throw new Error(res.message || "That didn’t go through.");
       ctx.post(res.message || `${money(balance)} moved to your wallet.`);
       setBalance(0);
+      setWithdrawn(true);
       // The wallet just grew: the header balance is read again.
       ctx.moneyMoved?.();
       balanceChanged();
@@ -121,7 +124,9 @@ export function ReferralCard({ card, ctx }: { card: ReferralData; ctx: CardConte
           [
             ["Invited", String(card.invited)],
             ["Qualified", String(card.qualified)],
-            ["Earned", money(balance)],
+            // The withdrawable balance, not the lifetime total: "Earned ₦0"
+            // after a withdrawal read as if nothing was ever earned.
+            ["To withdraw", money(balance)],
           ] as const
         ).map(([k, v]) => (
           <div key={k} className="rounded-xl bg-muted/70 px-2 py-2">
@@ -130,7 +135,12 @@ export function ReferralCard({ card, ctx }: { card: ReferralData; ctx: CardConte
           </div>
         ))}
       </dl>
-      {balance < card.minWithdrawKobo && (
+      {withdrawn && balance <= 0 ? (
+        <p role="status" className="mt-3 text-sm font-semibold text-primary">
+          Withdrawn ✓
+        </p>
+      ) : null}
+      {!(withdrawn && balance <= 0) && balance < card.minWithdrawKobo && (
         <div className="mt-3">
           <Bar value={toMin} />
           <p className="mt-1 text-xs text-muted-foreground">
@@ -148,14 +158,17 @@ export function ReferralCard({ card, ctx }: { card: ReferralData; ctx: CardConte
         <ActionButton icon={Share2} variant="primary" onClick={() => void share()}>
           Share invite
         </ActionButton>
-        <ActionButton
-          icon={ArrowUpRight}
-          busy={busy}
-          disabled={balance <= 0 || balance < card.minWithdrawKobo}
-          onClick={() => void withdraw()}
-        >
-          Withdraw {money(balance)}
-        </ActionButton>
+        {/* Just withdrawn: no dead "Withdraw ₦0" button beside "Withdrawn ✓". */}
+        {!(withdrawn && balance <= 0) && (
+          <ActionButton
+            icon={ArrowUpRight}
+            busy={busy}
+            disabled={balance <= 0 || balance < card.minWithdrawKobo}
+            onClick={() => void withdraw()}
+          >
+            Withdraw {money(balance)}
+          </ActionButton>
+        )}
       </ActionRow>
     </CardShell>
   );

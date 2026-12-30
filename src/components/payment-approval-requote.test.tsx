@@ -27,7 +27,11 @@ describe("PaymentApproval: quote again", () => {
         onRequote={onRequote}
       />,
     );
-    expect(screen.getByText("This quote ran out, so nothing was sent.")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This quote ran out, so nothing was sent. Tap Quote again — your details are kept.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("4-digit PIN")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Quote again" }));
     expect(onRequote).toHaveBeenCalledTimes(1);

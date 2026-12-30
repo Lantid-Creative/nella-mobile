@@ -56,6 +56,7 @@ import { BillsMorePanel } from "@/components/bills-more";
 import type { ExtraBillApproval } from "@/lib/bills-extra";
 import { naira } from "@/lib/chat-store";
 import { spending } from "@/lib/api-v2";
+import { announcePayeesChanged } from "@/lib/payee-events";
 import {
   ApiError,
   balance as fetchBalance,
@@ -685,6 +686,8 @@ function BeneficiariesPanel({
       setRows((current) =>
         (current ?? []).filter((x) => !(x.account === b.account && x.bank === b.bank)),
       );
+      // The chat's "Send money" chips re-read their list (app-money-views-8).
+      announcePayeesChanged();
     } catch (e: unknown) {
       setError(errorText(e, "That beneficiary could not be removed."));
     } finally {
@@ -786,8 +789,10 @@ function BeneficiariesPanel({
 }
 
 function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => void }) {
-  // This month's totals, as the chat's spending card counts them; the
-  // latest payments only if that cannot be read.
+  // This month's totals, as the chat's spending card counts them. When they
+  // cannot be read: the error and Try again. The old fallback added up raw
+  // history lines (fees, cashback, returned transfers) and called them
+  // "payments" (audit 2, app-money-views-7).
   const [totals, setTotals] = useState<{ inMinor: number; outMinor: number; label: string } | null>(
     null,
   );
@@ -805,19 +810,6 @@ function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => voi
             label: card.label || "This month",
           });
       })
-      .catch(() =>
-        fetchHistory(1, 100).then((page) => {
-          if (!active) return;
-          const inMinor = page.transactions
-            .filter((t) => t.type === "credit")
-            .reduce((n, t) => n + Number(t.amountMinor), 0);
-          const outMinor = page.transactions
-            .filter((t) => t.type === "debit")
-            .reduce((n, t) => n + Number(t.amountMinor), 0);
-          const n = page.transactions.length;
-          setTotals({ inMinor, outMinor, label: `Your last ${n} payment${n === 1 ? "" : "s"}` });
-        }),
-      )
       .catch((e: unknown) => {
         if (active) setError(errorText(e, "Your spending could not be loaded right now."));
       });

@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button";
 import {
   budgets as fetchBudgets,
   categorise,
+  categoryPayments,
   deleteBudget,
-  searchHistory,
   setBudget,
   spending as fetchSpending,
 } from "@/lib/api-v2";
@@ -38,29 +38,34 @@ const PERIODS: { id: SpendingData["period"]; label: string }[] = [
   { id: "last_month", label: "Last month" },
 ];
 
+/**
+ * The server's own category labels (nella src/lib/spending.ts). The app's old
+ * list had "Entertainment" (refused), "Rent" and "Bills" (one server budget,
+ * so one overwrote the other) and "Family"/"Savings" (renamed on the way
+ * back). The budgets card now sends the list itself (`categories`); this is
+ * only the fallback for an older server (audit 2, app-money-views-2).
+ */
 export const CATEGORIES = [
   "Food",
   "Transport",
   "Airtime & data",
-  "Bills",
+  "Home & bills",
   "Shopping",
-  "Family",
-  "Rent",
-  "Entertainment",
-  "Savings",
+  "Family & gifts",
+  "Health",
+  "School",
+  "Work & business",
+  "Loans & savings",
   "Other",
 ];
 
 /**
- * Listing the payments behind one category needs a category filter on the
- * server's history, and it has none: the only search is free text (names,
- * amounts, dates, bill types), which knows nothing of "Food" or "Family". A
- * row that opened "No payments left in Food" under a figure of 12 payments was
- * simply untrue, so the rows are not tappable until the server can answer
- * (GET /history?category=…; see the contract notes). The card says where the
- * payments are instead.
+ * A category's payments come from GET /history?category=&period=, built from
+ * the same loader as the Spending card, so the list adds up to the figure
+ * (audit 2, app-money-views-9). A server without that filter answers with an
+ * error, never "No payments left".
  */
-export const CATEGORY_DRILLDOWN: boolean = false;
+export const CATEGORY_DRILLDOWN: boolean = true;
 
 const PERIOD_WORDS: Record<SpendingData["period"], string> = {
   week: "this week",
@@ -290,7 +295,7 @@ function CategoryPayments({
   const [toast, showToast] = useToast();
   useEffect(() => {
     let active = true;
-    searchHistory(`${category} payments ${PERIOD_WORDS[period]}`)
+    categoryPayments(category, period)
       .then((page) => {
         if (active) setItems(page.items.filter((i) => i.direction === "out"));
       })
@@ -333,14 +338,17 @@ function CategoryPayments({
                   <p className="text-xs text-muted-foreground">{dateTime(i.at)}</p>
                 </div>
                 <span className="shrink-0 font-bold tabular-nums">{money(i.amountKobo)}</span>
-                <button
-                  type="button"
-                  onClick={() => setPicking(picking === i.reference ? null : i.reference)}
-                  className="tap-44 inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-xs font-semibold hover:bg-accent"
-                >
-                  <Tag aria-hidden className="h-3 w-3" />
-                  That was…
-                </button>
+                {/* Only a transfer can be moved to another category; a bill keeps its kind. */}
+                {i.kind !== "bill" && (
+                  <button
+                    type="button"
+                    onClick={() => setPicking(picking === i.reference ? null : i.reference)}
+                    className="tap-44 inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-xs font-semibold hover:bg-accent"
+                  >
+                    <Tag aria-hidden className="h-3 w-3" />
+                    That was…
+                  </button>
+                )}
               </div>
               {picking === i.reference && (
                 <div className="mt-1.5 flex flex-wrap gap-1.5" aria-label="Choose a category">
@@ -368,8 +376,32 @@ function CategoryPayments({
 
 // ---------------------------------------------------------------------------
 
+/** The picker's choices: the server's list, or the fallback labels. Pure. */
+export function budgetChoices(
+  card: Pick<BudgetsData, "categories">,
+): { key: string; label: string }[] {
+  return card.categories?.length
+    ? card.categories
+    : CATEGORIES.map((label) => ({ key: label, label }));
+}
+
+/** Choices with no budget yet, matched by key (labels can differ). Pure. */
+export function unusedChoices(
+  choices: { key: string; label: string }[],
+  items: BudgetsData["items"],
+): { key: string; label: string }[] {
+  const norm = (s: string) => s.trim().toLowerCase();
+  return choices.filter(
+    (c) =>
+      !items.some((i) =>
+        i.key ? norm(i.key) === norm(c.key) : norm(i.category) === norm(c.label),
+      ),
+  );
+}
+
 export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardContext }) {
   const [items, setItems] = useState(initial.items);
+  const [choices, setChoices] = useState(() => budgetChoices(initial));
   const [editing, setEditing] = useState<string | null>(null);
   const [value, setValue] = useState("");
   const [adding, setAdding] = useState(false);
@@ -379,17 +411,24 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
   // Removing a budget asks first ("Remove? Keep / Remove"), on that row.
   const [removing, setRemoving] = useState<string | null>(null);
   const [toast, showToast] = useToast();
-  useEffect(() => setItems(initial.items), [initial]);
+  useEffect(() => {
+    setItems(initial.items);
+    setChoices(budgetChoices(initial));
+  }, [initial]);
 
   const reload = async () => {
     try {
-      setItems((await fetchBudgets()).items);
+      const fresh = await fetchBudgets();
+      setItems(fresh.items);
+      setChoices(budgetChoices(fresh));
     } catch {
       /* keep */
     }
   };
 
-  const save = async (category: string) => {
+  // `category` is the label shown (and the busy/editing id); `send` what the
+  // server is given: its key when known.
+  const save = async (category: string, send = category) => {
     const limit = parseNaira(value);
     if (limit === null) {
       setError("Enter an amount in Naira.");
@@ -398,11 +437,13 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
     setBusy(category);
     setError("");
     try {
-      const res = await setBudget(category, limit);
+      const res = await setBudget(send, limit);
       if (!res.ok) throw new Error(res.message || "That budget couldn’t be saved.");
       setEditing(null);
       setAdding(false);
-      showToast(`${category} budget set to ${money(limit * 100)}`);
+      // The server's own words: it names the budget it really set.
+      const said = (res.message ?? "").split(/(?<=\.)\s/)[0]?.trim();
+      showToast(said || `${category} budget set to ${money(limit * 100)}`);
       await reload();
     } catch (e: unknown) {
       setError(e instanceof Error && e.message ? e.message : "That budget couldn’t be saved.");
@@ -411,11 +452,11 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
     }
   };
 
-  const remove = async (category: string) => {
+  const remove = async (category: string, send = category) => {
     setBusy(category);
     setError("");
     try {
-      const res = await deleteBudget(category);
+      const res = await deleteBudget(send);
       if (!res.ok) throw new Error(res.message || "Couldn’t remove that budget.");
       setItems((list) => list.filter((i) => i.category !== category));
       setRemoving(null);
@@ -427,7 +468,8 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
     }
   };
 
-  const unused = CATEGORIES.filter((c) => !items.some((i) => i.category === c));
+  const unused = unusedChoices(choices, items);
+  const picked = unused.find((c) => c.key === newCategory);
 
   return (
     <CardShell icon={Target} title="Budgets" subtitle="This month">
@@ -503,7 +545,7 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
                     <ActionButton
                       variant="danger"
                       busy={busy === b.category}
-                      onClick={() => void remove(b.category)}
+                      onClick={() => void remove(b.category, b.key ?? b.category)}
                     >
                       Remove
                     </ActionButton>
@@ -515,7 +557,7 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
                   value={value}
                   onChange={setValue}
                   busy={busy === b.category}
-                  onSave={() => void save(b.category)}
+                  onSave={() => void save(b.category, b.key ?? b.category)}
                   onCancel={() => setEditing(null)}
                 />
               )}
@@ -528,28 +570,28 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
           <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Category">
             {unused.map((c) => (
               <button
-                key={c}
+                key={c.key}
                 type="button"
                 role="radio"
-                aria-checked={newCategory === c}
-                onClick={() => setNewCategory(c)}
+                aria-checked={newCategory === c.key}
+                onClick={() => setNewCategory(c.key)}
                 className={cn(
                   "tap-44 rounded-full border px-2.5 py-1 text-xs font-semibold",
-                  newCategory === c
+                  newCategory === c.key
                     ? "border-primary bg-primary/10 text-primary"
                     : "border-border bg-background",
                 )}
               >
-                {c}
+                {c.label}
               </button>
             ))}
           </div>
-          {newCategory && (
+          {picked && (
             <LimitEditor
               value={value}
               onChange={setValue}
-              busy={busy === newCategory}
-              onSave={() => void save(newCategory)}
+              busy={busy === picked.label}
+              onSave={() => void save(picked.label, picked.key)}
               onCancel={() => setAdding(false)}
             />
           )}

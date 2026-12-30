@@ -83,6 +83,7 @@ import {
   getQuote,
   money,
   useCopy,
+  useLostAnswerCheck,
   type FlowOutcome,
 } from "./parts";
 
@@ -129,22 +130,27 @@ const confirmingNow = () => {
  * button, so the words name it.
  */
 export function appCardWords(message: string): string {
-  return message
-    .replace(
-      /That card is blocked[^.]*\.\s*Say\s+["“”']?unblock my card["“”']?\s+first\.?/i,
-      "This card is frozen. Unfreeze it first, then move the money.",
-    )
-    .replace(/Say\s+["“”']?unblock my card["“”']?\s+first\.?/i, "Unfreeze it first.")
-    .replace(
-      /Reply\s+["“”']get a card["“”']\s+in this chat to open the secure form\.?/i,
-      "Tap Get my card to try again.",
-    )
-    .replace(/\breply\s+["“”']support["“”']/gi, (m) =>
-      m.startsWith("R") ? "Tap Get help in the menu" : "tap Get help in the menu",
-    );
+  return (
+    message
+      .replace(
+        /That card is blocked[^.]*\.\s*Say\s+["“”']?unblock my card["“”']?\s+first\.?/i,
+        "This card is frozen. Unfreeze it first, then move the money.",
+      )
+      .replace(/Say\s+["“”']?unblock my card["“”']?\s+first\.?/i, "Unfreeze it first.")
+      .replace(
+        /Reply\s+["“”']get a card["“”']\s+in this chat to open the secure form\.?/i,
+        "Tap Get my card to try again.",
+      )
+      // The menu item is "Help & support" (audit 2, app-card-savings-R5).
+      .replace(/\breply\s+["“”']support["“”']/gi, (m) =>
+        m.startsWith("R") ? "Open Help & support in your menu" : "open Help & support in your menu",
+      )
+  );
 }
 
 const HAS_CARD = /already have a Nella virtual card/i;
+/** The bank's card system cannot print the name: only the team can fix it. */
+const NAME_RULE = /hyphen or symbol in the name/i;
 const MADE_AT_BANK = /created at the bank|card was created|being finished|almost ready/i;
 
 const ISSUE_WORDS: Record<CardIssueState["state"], string> = {
@@ -705,6 +711,29 @@ export function VirtualCardCard({
     }
   };
 
+  // A fund or withdraw whose answer was lost (audit 2, app-card-savings-2):
+  // Fund and Move to wallet stay locked while the card is read again.
+  const moveBefore = useRef<number | null>(null);
+  const [moveNote, setMoveNote] = useState("");
+  const moveCheck = useLostAnswerCheck<VirtualCardData>({
+    read: refresh,
+    settled: (next) =>
+      moveBefore.current !== null &&
+      !!next.card &&
+      next.card.balanceKnown !== false &&
+      next.card.balanceKobo !== moveBefore.current,
+    onEnd: (settled) => {
+      moveBefore.current = null;
+      if (settled) {
+        balanceChanged();
+        setMoveNote("Your card balance has been updated.");
+      } else
+        setMoveNote(
+          "Nella checked for 2 minutes and your card balance hasn’t changed yet. Before trying again, look at your wallet: if the money hasn’t left it, nothing moved.",
+        );
+    },
+  });
+
   const rememberIssue = (issue: CardIssueState | null) => {
     recallIssue().local = issue;
     setLocalIssue(issue);
@@ -1075,6 +1104,14 @@ export function VirtualCardCard({
           wallet.
         </Notice>
       )}
+      {moveCheck.checking ? (
+        <Notice className="mt-2">
+          <RotateCw aria-hidden className="mr-1.5 inline h-3.5 w-3.5 animate-spin" />
+          Checking your card balance. Please don’t send it again meanwhile.
+        </Notice>
+      ) : moveNote ? (
+        <Notice className="mt-2">{moveNote}</Notice>
+      ) : null}
 
       {pending ? (
         // An unfinished card: nothing to fund, show or close. Only where it stands.
@@ -1104,16 +1141,16 @@ export function VirtualCardCard({
       ) : (
         <ActionRow className="mt-3">
           <ActionButton
-            icon={ArrowDownToLine}
-            disabled={frozen || !!busy}
+            icon={moveCheck.checking ? RotateCw : ArrowDownToLine}
+            disabled={frozen || !!busy || moveCheck.checking}
             onClick={() => setMode("fund")}
           >
-            Fund
+            {moveCheck.checking ? "Checking…" : "Fund"}
           </ActionButton>
           <ActionButton
             icon={ArrowUpFromLine}
             // Money can always come back, frozen or not; an unread balance is not "nothing to move".
-            disabled={!!busy || (balanceKnown && card.balanceKobo <= 0)}
+            disabled={!!busy || moveCheck.checking || (balanceKnown && card.balanceKobo <= 0)}
             onClick={() => setMode("withdraw")}
           >
             Move to wallet
@@ -1213,11 +1250,18 @@ export function VirtualCardCard({
             }
             setMode(null);
             setAsked(null);
+            setMoveNote("");
             if (outcome.state === "failed" && outcome.failure) ctx.post("", [outcome.failure]);
             else {
               // Done, or still being confirmed: both are said in the chat, neither as a failure.
               ctx.post(outcome.message);
               balanceChanged();
+            }
+            if (outcome.state === "unknown") {
+              // Not confirmed: locked and re-read, never offered again at once.
+              // An unread balance has no "before": the check then only waits.
+              moveBefore.current = balanceKnown ? card.balanceKobo : null;
+              moveCheck.start();
             }
             await refresh();
           } finally {
@@ -1407,6 +1451,17 @@ function NoCard({
       )}
       {!issue && !data.eligible && data.reason && !reasonShown && (
         <Notice className="mt-3">{data.reason}</Notice>
+      )}
+      {!issue && !data.eligible && data.reason && NAME_RULE.test(data.reason) && (
+        // "Our team will fix it": the team is one tap away (audit 2, app-card-savings-1).
+        <Button
+          type="button"
+          variant="outline"
+          className="mt-3 h-11 w-full rounded-xl text-xs font-semibold"
+          onClick={() => onOpen("support")}
+        >
+          Get help
+        </Button>
       )}
       {error && (
         <Notice tone="error" className="mt-3">

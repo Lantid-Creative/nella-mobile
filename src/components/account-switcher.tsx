@@ -51,6 +51,7 @@ import {
   type LinkStep,
 } from "@/lib/business-signin";
 import { formatPhone, normalizePhone } from "@/lib/mobile-ux";
+import { countdownWords } from "@/lib/business-setup";
 import { OTP_LENGTH, RESEND_AFTER_SEC } from "@/lib/signup";
 import { cn } from "@/lib/utils";
 
@@ -635,7 +636,7 @@ export function AddNumberForm({
         )}
         {resendIn > 0 ? (
           <span className="tabular-nums text-muted-foreground" aria-live="polite">
-            Send again in 0:{String(resendIn).padStart(2, "0")}
+            Send again in {countdownWords(resendIn)}
           </span>
         ) : (
           <button

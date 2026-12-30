@@ -6,10 +6,11 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
-    // MASTER SWITCH (owner, 28 Dec 2026): screenshots are allowed for now.
-    // Set to true to block them again, together with SCREENSHOTS_BLOCKED in
-    // src/lib/secure-screen.ts.
-    private static final boolean SCREENSHOTS_BLOCKED = false;
+    // MASTER SWITCH. Owner decision (30 Dec 2026, audit 2 app-auth-4):
+    // screenshots are blocked everywhere in the app, which also hides it in
+    // the recent-apps view. Keep SCREENSHOTS_BLOCKED in
+    // src/lib/secure-screen.ts the same.
+    private static final boolean SCREENSHOTS_BLOCKED = true;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {

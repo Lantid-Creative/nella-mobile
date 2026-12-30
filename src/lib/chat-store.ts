@@ -68,6 +68,12 @@ export type ChatMsg = {
   cards?: LiveCard[] | undefined;
   /** What to ask Nella again to redraw this message's cards after a restart. */
   refetch?: string | undefined;
+  /**
+   * A payment this chat completed (or scheduled). After a restart its saved
+   * line says so, with the reference only, and "Show receipt" redraws the
+   * receipt from the server — never the amount or the account.
+   */
+  paid?: { reference: string; scheduled?: boolean | undefined } | undefined;
   /** A customer message Nella never got: tap to send again. */
   failed?: boolean | undefined;
   /** Where a message came from: a reply, the inbox (alerts, support), or WhatsApp. */
@@ -100,7 +106,8 @@ const FAILURE_MONEY: Record<"not_moved" | "moved" | "refunded", string> = {
  */
 function failureWords(text: string | undefined, cards: LiveCard[] | undefined): string | null {
   const card = cards?.find((c) => c.kind === "failure");
-  if (!card || card.kind !== "failure" || card.money === "checking") return null;
+  if (!card || card.kind !== "failure" || card.money === "checking" || card.money === "returning")
+    return null;
   const money = FAILURE_MONEY[card.money];
   const parts: string[] = [];
   for (const part of [text, card.title, card.what, money]) {
@@ -114,9 +121,29 @@ function failureWords(text: string | undefined, cards: LiveCard[] | undefined): 
   return parts.join(" ");
 }
 
+/** A payment reference as the server makes them ("NLQT8AEB17XYZ"): letters, digits, dashes. */
+const PAID_REF = /^[A-Za-z0-9-]{4,60}$/;
+
+/**
+ * The one plain line a completed payment leaves after a restart (app-chat-
+ * transfers-2): without it the thread showed only "Send 25000 to …" with no
+ * answer, and the payment looked like it had failed.
+ */
+export const paidLine = (paid: { reference: string; scheduled?: boolean | undefined }) =>
+  `${paid.scheduled ? "Payment scheduled" : "Payment sent"}. Ref ${paid.reference}`;
+
 /** Only plain conversation is written down; see the note at the top. */
 export function persistableMessages(msgs: ChatMsg[]): ChatMsg[] {
   return msgs.flatMap((message) => {
+    if (message.paid && message.role === "nella" && PAID_REF.test(message.paid.reference)) {
+      const paid = {
+        reference: message.paid.reference,
+        ...(message.paid.scheduled ? { scheduled: true } : {}),
+      };
+      return [
+        { id: message.id, role: "nella" as const, text: paidLine(paid), paid, at: message.at },
+      ];
+    }
     const failure = failureWords(message.text, message.cards);
     if ((message.ephemeral && failure === null) || message.card) return [];
     const { media: originalMedia, cards, ephemeral: _ephemeral, failed, ...rest } = message;
@@ -232,6 +259,9 @@ const messageSchema = z.object({
     .optional(),
   reactions: z.array(z.string().max(8)).max(5).optional(),
   refetch: z.string().max(200).optional(),
+  paid: z
+    .object({ reference: z.string().regex(PAID_REF), scheduled: z.boolean().optional() })
+    .optional(),
   failed: z.boolean().optional(),
   source: z.enum(["inbox", "whatsapp"]).optional(),
 });

@@ -37,6 +37,17 @@ export interface BizBatch {
   items?: BizBatchLine[];
   /** Lines of a finished run that were not paid (newer servers, on the list too). */
   notPaid?: number;
+  /**
+   * What the run really paid: its paid lines (newer servers). totalMinor is
+   * what the latest approval asked for, which shrinks to the re-sent lines.
+   */
+  paidMinor?: number;
+}
+
+/** What a run paid, for its list row and Reports: the server's paid total, else the asked-for total. */
+export function batchPaidMinor(b: BizBatch): number {
+  if (typeof b.paidMinor === "number" && Number.isFinite(b.paidMinor)) return b.paidMinor;
+  return Number(b.totalMinor) || 0;
 }
 export interface BizBatchSubmit {
   approvalRef: string;
@@ -340,7 +351,10 @@ export function readPastedLines(raw: string): PastedLine[] {
   return rows;
 }
 
-/** The lines of an earlier run, to pay the same people again (failed or invalid lines are left out). */
+/**
+ * The lines of an earlier run, to pay the same people again (invalid lines
+ * are left out). Offered only once every line has settled (canRepeat).
+ */
 export function repeatLines(batch: BizBatch): PayLineInput[] {
   return (batch.items || [])
     .filter((l) => l.status !== "INVALID" && /^\d{10}$/.test(l.account))
@@ -543,7 +557,7 @@ export function payoutsIn(batches: BizBatch[], days: number, now = Date.now()): 
   const since = now - days * 86_400_000;
   return batches
     .filter((b) => b.status === "DONE" && new Date(b.createdAt).getTime() >= since)
-    .reduce((s, b) => s + (Number(b.totalMinor) || 0), 0);
+    .reduce((s, b) => s + batchPaidMinor(b), 0);
 }
 
 // --------------------------------------------------------------- invoices --

@@ -123,8 +123,9 @@ describe("Chat-only payments", () => {
     ).state;
     expect(state?.field).toBe("plan");
     if (!state) throw new Error("Expected state");
+    // Audit 2 (app-bills-11): an electricity "plan" is the meter type.
     expect(answerPayment(state, "Prepaid", "Ada").preview?.rows).toContainEqual([
-      "Plan / package",
+      "Meter type",
       "Prepaid",
     ]);
   });

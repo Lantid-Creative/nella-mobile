@@ -173,7 +173,10 @@ export interface SpendingCard {
 
 export interface BudgetsCard {
   kind: "budgets";
-  items: { category: string; limitKobo: number; spentKobo: number }[];
+  /** `key` is the server's category key ("home"); `category` its label. */
+  items: { key?: string; category: string; limitKobo: number; spentKobo: number }[];
+  /** Every category a budget can be set for, from the server (the picker). */
+  categories?: { key: string; label: string }[];
 }
 
 export interface ScheduledItem {
@@ -218,6 +221,8 @@ export interface PaymentRequest {
   status: "open" | "paid" | "cancelled" | "expired";
   createdAt: string;
   paidAt?: string;
+  /** Cancelled because the person asked turned it down. */
+  declined?: boolean;
 }
 
 export interface RequestCard {
@@ -367,7 +372,8 @@ export interface FailureCard {
   kind: "failure";
   title: string;
   what: string;
-  money: "not_moved" | "moved" | "checking" | "refunded";
+  /** returning: the biller said no after the money left, and it is on its way back. */
+  money: "not_moved" | "moved" | "checking" | "returning" | "refunded";
   action: FailureAction;
   /** The support case opened for it ("NS-10042"), when there is one. */
   caseRef?: string;

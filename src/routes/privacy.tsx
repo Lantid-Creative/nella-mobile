@@ -128,11 +128,11 @@ function PrivacyPage() {
       <section>
         <h2>Who we share it with</h2>
         <p>
-          Only what each service needs, and only for the purpose it was collected: VFD Microfinance
-          Bank and the Nigerian payment switch for account opening, balances and transfers; the
-          biller or network you are paying; identity-verification and fraud-prevention providers;
-          and our hosting, messaging and support providers. We may also disclose information where
-          the law or a regulator requires it.
+          Only what each service needs, and only for the purpose it was collected: our partner bank
+          and the Nigerian payment switch for account opening, balances and transfers; the biller or
+          network you are paying; identity-verification and fraud-prevention providers; and our
+          hosting, messaging and support providers. We may also disclose information where the law
+          or a regulator requires it.
         </p>
       </section>
 

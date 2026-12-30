@@ -608,7 +608,10 @@ describe("failed loads are errors with Try again (app-money #7, #8)", () => {
 });
 
 describe("spending and statements (app-money #6, #10, #12)", () => {
-  it("category rows are not tappable while the server cannot list a category", () => {
+  // Audit 2 (app-money-views-9): the server now lists a category's payments
+  // (GET /history?category=), so the rows open again; fix2-app-money-views
+  // covers the drill-down. The "Open Activity" pointer stays for an empty card.
+  it.skip("category rows are not tappable while the server cannot list a category", () => {
     expect(CATEGORY_DRILLDOWN).toBe(false);
     const open = vi.fn(() => true);
     render(

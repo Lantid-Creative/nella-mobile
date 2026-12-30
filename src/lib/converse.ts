@@ -231,8 +231,19 @@ export function readInbox(value: unknown): InboxItem[] {
 }
 
 export async function fetchInbox(since: string | null): Promise<InboxItem[]> {
+  return (await fetchInboxPage(since)).items;
+}
+
+/** One page of the inbox, and whether the server has more after it (`next`). */
+export async function fetchInboxPage(
+  since: string | null,
+): Promise<{ items: InboxItem[]; more: boolean; next: string | null }> {
   const query = since ? `?since=${encodeURIComponent(since)}` : "";
-  return readInbox(await apiRequest<unknown>(`${BASE}/inbox${query}`));
+  const res = await apiRequest<unknown>(`${BASE}/inbox${query}`);
+  const v = res && typeof res === "object" ? (res as Record<string, unknown>) : {};
+  const next =
+    typeof v["next"] === "string" && !Number.isNaN(Date.parse(v["next"])) ? v["next"] : null;
+  return { items: readInbox(res), more: v["more"] === true && !!next, next };
 }
 
 const INBOX_KEY = (phone: string) => `nella.inbox.v1.${phone}`;
@@ -296,18 +307,60 @@ export function takeNew(
   const since =
     newest && Date.parse(newest.at) > Date.parse(cursor.since) ? newest.at : cursor.since;
   return {
-    fresh: fresh.slice(-limit),
+    fresh: foldEarlier(fresh, limit),
     cursor: { since, seen: [...cursor.seen, ...fresh.map((f) => f.id)].slice(-SEEN_LIMIT) },
   };
 }
 
+/** Lines listed in a folded "N earlier alerts" message. */
+const FOLD_LINES = 15;
+
+/**
+ * Audit 2 (app-money-views-5): after time away, everything but the newest 10
+ * was marked seen and never shown. Now the newest `limit` come as they are and
+ * the older ones are folded into ONE message ("5 earlier alerts", a line
+ * each), so nothing is lost and the chat is not flooded. Pure.
+ */
+export function foldEarlier(fresh: InboxItem[], limit = 10): InboxItem[] {
+  if (fresh.length <= limit) return fresh;
+  const keep = Math.max(1, limit - 1);
+  const older = fresh.slice(0, fresh.length - keep);
+  const last = older[older.length - 1]!;
+  // At most FOLD_LINES lines (the newest of the older ones), so a long time
+  // away is not one huge bubble; the rest are counted.
+  const listed = older.slice(-FOLD_LINES);
+  const lines = listed.map((item) => {
+    const first = (item.text.split("\n").find((l) => l.trim()) ?? "").trim();
+    return `• ${first.length > 90 ? `${first.slice(0, 89).trimEnd()}…` : first}`;
+  });
+  const hidden = older.length - listed.length;
+  if (hidden > 0) lines.unshift(`• ${hidden} older ${hidden === 1 ? "alert" : "alerts"}`);
+  const folded: InboxItem = {
+    id: `fold-${older[0]!.id}-${last.id}`,
+    at: last.at,
+    text: `${older.length} earlier alerts:\n${lines.join("\n")}`,
+  };
+  return [folded, ...fresh.slice(-keep)];
+}
+
+/** Pages the server is asked for in one poll (100 items each). */
+const INBOX_PAGES = 5;
+
 /** Poll once: new items for this customer, and the stored cursor advanced. */
 export async function pollInbox(phone: string): Promise<InboxItem[]> {
-  const cursor = readCursor(phone);
-  const items = await fetchInbox(cursor.since);
-  const next = takeNew(items, cursor);
-  writeCursor(phone, next.cursor);
-  return next.fresh;
+  let cursor = readCursor(phone);
+  const all: InboxItem[] = [];
+  // Keep reading while the server says more are waiting.
+  for (let page = 0; page < INBOX_PAGES; page++) {
+    const res = await fetchInboxPage(cursor.since);
+    const next = takeNew(res.items, cursor, Number.MAX_SAFE_INTEGER);
+    all.push(...next.fresh);
+    cursor = next.cursor;
+    if (!res.more || !res.next) break;
+    if (Date.parse(res.next) > Date.parse(cursor.since)) cursor = { ...cursor, since: res.next };
+  }
+  writeCursor(phone, cursor);
+  return foldEarlier(all);
 }
 
 // ---------------------------------------------------------------------------

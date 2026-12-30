@@ -180,7 +180,15 @@ export function paymentPreview(draft: PaymentDraft, sender: string): ReceiptPrev
         draft.destination,
       ],
       [draft.service === "transfer" ? "Bank" : "Provider", draft.provider],
-      ...(draft.plan ? [["Plan / package", draft.plan] as [string, string]] : []),
+      // An electricity "plan" is the meter type (audit 2, app-bills-11).
+      ...(draft.plan
+        ? [
+            [draft.service === "electricity" ? "Meter type" : "Plan / package", draft.plan] as [
+              string,
+              string,
+            ],
+          ]
+        : []),
       ...(draft.narration ? [["Narration", draft.narration] as [string, string]] : []),
       ...(draft.service === "transfer"
         ? [

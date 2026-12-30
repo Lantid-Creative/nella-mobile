@@ -69,6 +69,7 @@ describe("Android channels", () => {
   it("match the server's ids, loud for money and security, quiet for insights", () => {
     const byId = Object.fromEntries(PUSH_CHANNELS.map((c) => [c.id, c]));
     expect(Object.keys(byId)).toEqual([
+      "nella_money_in",
       "nella_money",
       "nella_security",
       "nella_updates",
@@ -110,6 +111,7 @@ describe("the friendly pre-prompt", () => {
       await vi.advanceTimersByTimeAsync(10_000);
       dialog.remove();
       const input = document.createElement("input");
+      input.value = "send 5k to";
       document.body.append(input);
       input.focus();
       expect(busyScreen()).toBe(true);
@@ -171,6 +173,7 @@ describe("push.ts on an Android phone", () => {
     const { initPush } = await import("./push");
     await initPush();
     expect(plugin.order).toEqual([
+      "channel:nella_money_in",
       "channel:nella_money",
       "channel:nella_security",
       "channel:nella_updates",

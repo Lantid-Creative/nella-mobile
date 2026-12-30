@@ -12,11 +12,13 @@
 // 30 minutes (src/lib/signup.ts saveSignupProgress), so reading the code in
 // WhatsApp never starts the customer over. The server judges every rule.
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowRight,
   Check,
   Copy,
+  LifeBuoy,
   LockKeyhole,
   MessageCircle,
   MessageSquareText,
@@ -37,8 +39,11 @@ import {
   elevenDigits,
   loadSignupProgress,
   saveSignupProgress,
+  signupProblem,
   startSignup,
+  tokenLifeAfter,
   toSignupError,
+  waitClock,
   verifySignup,
   weakPinMessage,
   weakPinReason,
@@ -111,6 +116,9 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [resendAt, setResendAt] = useState(0);
+  // The bank kept us waiting: "Open my account" waits as long as the server
+  // said (audit 2, wa-onboarding-support-R1: quick taps escalated a sign-up).
+  const [retryAt, setRetryAt] = useState(0);
   const [resends, setResends] = useState(0);
   const [smsAvailable, setSmsAvailable] = useState(false);
   const [sentBy, setSentBy] = useState<"whatsapp" | "sms">("whatsapp");
@@ -140,6 +148,8 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
       setPhone(formatPhone(saved.phone));
       setNormalized(saved.phone);
       setSmsAvailable(saved.smsAvailable);
+      // A code sent by SMS must not come back as "sent on WhatsApp" (app-auth-7).
+      setSentBy(saved.channel === "sms" ? "sms" : "whatsapp");
       if (saved.step === "nin") {
         setToken(saved.token);
         setTokenExpiresAt(saved.tokenExpiresAt);
@@ -166,8 +176,15 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
     }
     if (!normalized) return;
     savedOnce.current = true;
-    void saveSignupProgress({ phone: normalized, step, token, tokenExpiresAt, smsAvailable });
-  }, [step, token, tokenExpiresAt, normalized, smsAvailable, opened]);
+    void saveSignupProgress({
+      phone: normalized,
+      step,
+      token,
+      tokenExpiresAt,
+      smsAvailable,
+      channel: sentBy,
+    });
+  }, [step, token, tokenExpiresAt, normalized, smsAvailable, sentBy, opened]);
 
   // Resend countdown.
   useEffect(() => {
@@ -176,6 +193,19 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
     return () => window.clearInterval(id);
   }, [step]);
   const resendIn = Math.max(0, Math.ceil((resendAt - now) / 1000));
+
+  // The wait before "Open my account" works again: ticks only while it runs.
+  useEffect(() => {
+    if (!retryAt) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => {
+      const at = Date.now();
+      setNow(at);
+      if (at >= retryAt) setRetryAt(0);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [retryAt]);
+  const retryIn = retryAt ? Math.max(0, Math.ceil((retryAt - now) / 1000)) : 0;
 
   const go = (next: Step) => {
     setError("");
@@ -188,6 +218,10 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
     const e = toSignupError(err);
     setErrorCode(e.code);
     if (e.smsAvailable) setSmsAvailable(true);
+    if (e.retryAfterSeconds > 0) setRetryAt(Date.now() + e.retryAfterSeconds * 1000);
+    // The server kept the token alive for the wait; so does the saved progress.
+    const keep = tokenLifeAfter(e.code);
+    if (keep && token) setTokenExpiresAt((at) => Math.max(at, Date.now() + keep));
     // The referral code is typed on the last step.
     const target: Step | null = e.step === "referral" ? "pinConfirm" : e.step;
     if (e.step === "referral") setShowReferral(true);
@@ -383,6 +417,10 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
         choosePin(pin);
         return;
       case "pinConfirm": {
+        // The same details would only spend another NIN check (app-auth-2).
+        if (errorCode === "account_on_other_number") return;
+        // The server's wait is still running: another tap would only count against the customer.
+        if (retryIn > 0) return;
         if (pinConfirm !== pin) {
           setPinConfirm("");
           setError(t.common.pinMismatch);
@@ -441,7 +479,9 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
         : step === "pinConfirm"
           ? busy
             ? t.signup.opening
-            : t.signup.open
+            : retryIn > 0
+              ? `${t.signup.open} (${waitClock(retryIn)})`
+              : t.signup.open
           : t.common.continue;
   // SMS is a second try: after one resend on WhatsApp, or when WhatsApp could not be reached.
   const offerSms = smsAvailable && sentBy !== "sms";
@@ -552,6 +592,7 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
             <PhoneField
               value={phone}
               autoFocus
+              label={t.login.phone}
               onChange={(v) => {
                 untouched.current = false;
                 setPhone(v);
@@ -633,6 +674,7 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
           {step === "dob" && (
             <DobFields
               value={dob}
+              words={lang === "en" ? undefined : t.common}
               onChange={(v) => {
                 // Only a real change clears a refusal (the bank's reason must stay readable).
                 if (v !== dob) setError("");
@@ -724,12 +766,13 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
           )}
         </div>
 
-        {error && (
+        {/* account_on_other_number stays on screen while the button is held back. */}
+        {(error || errorCode === "account_on_other_number") && (
           <div
             role="alert"
             className="mt-4 rounded-2xl bg-destructive/10 p-3 text-sm leading-relaxed text-destructive"
           >
-            {error}
+            {error || signupProblem("account_on_other_number").message}
             {(errorCode === "account_exists" || errorCode === "phone_taken") && (
               <button
                 type="button"
@@ -738,6 +781,26 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
               >
                 {t.signup.logInInstead}
               </button>
+            )}
+            {/* The account is on ANOTHER number: log-in opens with the phone field
+                empty, so the right PIN is not typed against this number. */}
+            {errorCode === "account_on_other_number" && (
+              <button
+                type="button"
+                className="mt-1 flex min-h-11 items-center font-bold underline underline-offset-4"
+                onClick={() => onUseSignIn("")}
+              >
+                {t.signup.logInInstead}
+              </button>
+            )}
+            {/* Not signed in yet, so in-app Help is the way out when WhatsApp can't be reached. */}
+            {step === "phone" && errorCode === "unreachable" && (
+              <Link
+                to="/support"
+                className="mt-1 flex min-h-11 items-center gap-1.5 font-bold text-primary underline underline-offset-4"
+              >
+                <LifeBuoy className="h-4 w-4" /> {t.login.getHelp}
+              </Link>
             )}
             {step === "phone" && errorCode === "unreachable" && smsAvailable && (
               <button
@@ -755,7 +818,14 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
         <div className="mt-auto pt-6">
           <Button
             type="submit"
-            disabled={busy || !ready}
+            // account_on_other_number: sending the same details again only
+            // spends another NIN check; "Log in instead" is the way on.
+            disabled={
+              busy ||
+              !ready ||
+              errorCode === "account_on_other_number" ||
+              (step === "pinConfirm" && retryIn > 0)
+            }
             className="h-14 w-full rounded-2xl text-base font-bold shadow-glow"
           >
             {cta}
@@ -921,7 +991,12 @@ function AccountReady({
       {account && (
         <div className="mx-auto mt-5 w-full max-w-xs rounded-2xl border border-border bg-card p-4">
           <p className="text-2xl font-extrabold tracking-wider tabular-nums">{account}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{session.user.bankName}</p>
+          {/* Owner rule (30 Dec 2026): the bank's name only as the bank for transfers in. */}
+          {session.user.bankName && (
+            <p className="mt-1 text-sm text-muted-foreground">
+              {t.signup.bankForTransfersIn}: {session.user.bankName}
+            </p>
+          )}
           <Button
             type="button"
             variant="outline"

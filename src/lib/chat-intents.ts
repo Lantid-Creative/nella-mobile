@@ -17,6 +17,30 @@ export function asksNewPayment(text: string): boolean {
   );
 }
 
+/** "for wrong number", "to the wrong account": money that went to the wrong place. */
+const WRONG_TARGET = /\bwrong\s+(?:account|person|number|transfer|meter|phone|line)\b/;
+
+/**
+ * "Wait, that's the wrong number", "not that number", "change the number":
+ * typed while a review is on screen. Nothing has been paid yet, so the chat
+ * reads it as "Change number" (audit 2, app-bills-5); it is never a complaint.
+ */
+export function isWrongNumberAtReview(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (/\d/.test(t)) return false;
+  // "My airtime went to the wrong number yesterday" is about a payment already
+  // made, even with a new review open: that stays a complaint (/converse).
+  if (
+    /\b(?:sent|went|gone|paid|bought|transferred|credited|recharged|yesterday|earlier|last|previous|before|refund|reverse|reversal|money|complain(?:t)?|don)\b/.test(
+      t,
+    )
+  )
+    return false;
+  return /\b(?:wrong\s+(?:number|phone(?:\s+number)?|meter(?:\s+number)?|smartcard(?:\s+number)?|account(?:\s+number)?)|not\s+(?:that|the\s+right|the\s+correct|my)\s+(?:number|meter|phone|account)|change\s+(?:the\s+)?number)\b/.test(
+    t,
+  );
+}
+
 /**
  * A message about a payment that went wrong, not a request for a new one.
  * The chat only answers this by itself when Nella cannot be reached; online,
@@ -25,6 +49,10 @@ export function asksNewPayment(text: string): boolean {
  */
 export function isPaymentProblem(text: string): boolean {
   const t = text.toLowerCase();
+  // "I buy airtime 500 for wrong number abeg" names a purchase, but it is a
+  // complaint about one: checked before the new-payment test (audit 2,
+  // app-bills-12).
+  if (WRONG_TARGET.test(t)) return true;
   if (asksNewPayment(t)) return false;
   return (
     /\b(?:never|not|didn'?t|did not|hasn'?t|has not|haven'?t|have not|no)\s+(?:yet\s+)?(?:get|got|gotten|receive|received|arrive|arrived|reach|reached|credit|credited|come|came|deliver|delivered|see|seen)\b/.test(

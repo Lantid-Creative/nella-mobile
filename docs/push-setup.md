@@ -161,3 +161,23 @@ token is retried against Apple's sandbox before it is dropped.
    the Security alerts channel; tap → (unlock) → Settings → Security.
 5. Sign out → `POST /devices/push/remove` (and the server drops the
    device's tokens with the session) → no more pushes for that phone.
+
+## 6. Nella's alert sound and the money-in channel (31 Dec 2026)
+
+- Money in plays Nella's own chime: `nella_alert.wav` (three soft notes,
+  1.2 s), made by `node scripts/make-alert-sound.mjs`, which writes it to
+  `android/app/src/main/res/raw/` and `ios/App/App/` (in the App target's
+  Copy Bundle Resources). Re-run the script to change it; keep the file name.
+- Android: the app creates the `nella_money_in` channel ("Money in",
+  importance high, that sound). The server sends money-in pushes there with
+  `android.notification.sound = "nella_alert"`. A channel's sound is fixed
+  when it is first created, so a new sound needs a new channel id.
+- iPhone: the server sends `aps.sound = "nella_alert.wav"`. A build without
+  the file plays the default sound.
+- Server switches: `PUSH_NELLA_SOUND=off` (old channel and default sound),
+  `PUSH_CREDIT_DETAILS=off` (money in without amount and sender unless the
+  customer switched "show amounts" on).
+- Why a phone has no token: the app reports its push set-up steps to
+  `app_perf_events` (kind `push`, action `registered`, `denied`,
+  `no_calm_moment`, `prompt_not_now`, `prompt_used_up`, `registration_error`,
+  `post_failed`, `unavailable`, `init_failed`).

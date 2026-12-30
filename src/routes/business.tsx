@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { currentUser, initSession, me, type PublicUser } from "@/lib/api";
 import { rememberSide } from "@/lib/account-side";
 import { BusinessGate } from "@/components/business/business-gate";
+import { initPush } from "@/lib/push";
 
 /**
  * Nella for Business, inside the Nella app (26 Dec 2026).
@@ -52,6 +53,14 @@ function BusinessPage() {
       cancelled = true;
     };
   }, [navigate]);
+  // Push here too (31 Dec 2026): a business-only sign-in never opens the
+  // chat, which is where push used to be set up, so its phone never got
+  // business pushes. initPush is safe to call again from the chat.
+  const signedInPhone = user?.phone;
+  useEffect(() => {
+    if (!signedInPhone) return;
+    void initPush({ navigate: (to) => void navigate({ to }) });
+  }, [signedInPhone, navigate]);
   if (!user) return <div className="min-h-dvh bg-background" />;
   return (
     <BusinessGate
@@ -60,7 +69,9 @@ function BusinessPage() {
       onUserChange={setUser}
       onPersonal={() => {
         rememberSide(currentUser()?.phone, "personal");
-        void navigate({ to: "/chat" });
+        // Each side is a top-level home: back from the chat leaves the app,
+        // never returns to the business (audit 2, app-business-7).
+        void navigate({ to: "/chat", replace: true });
       }}
       onLoggedOut={() => void navigate({ to: "/auth", replace: true })}
     />

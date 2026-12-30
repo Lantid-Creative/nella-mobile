@@ -11,18 +11,26 @@
 // 24-hour pause on transfers — before anything is typed. The server checks
 // the NIN and BVN as hashes, pauses transfers out for 24 hours, signs out
 // every other phone and sends a security alert. Everything typed stays in
-// this component's memory.
-import { useEffect, useState, type FormEvent } from "react";
+// this component's memory; only the number, the step and the reset token are
+// kept on the phone so a trip to WhatsApp can come back (pin-reset-progress.ts).
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowRight,
   Check,
   Info,
+  LifeBuoy,
   LockKeyhole,
   MessageCircle,
   RotateCw,
 } from "lucide-react";
 import { ApiError, signIn, type PublicUser } from "@/lib/api";
+import {
+  clearPinResetProgress,
+  loadPinResetProgress,
+  savePinResetProgress,
+} from "@/lib/pin-reset-progress";
 import {
   pinResetComplete,
   pinResetStart,
@@ -47,6 +55,14 @@ import nellaLogoLight from "@/assets/nella-footer-logo.png";
 const NELLA_WHATSAPP = "https://wa.me/2348079574994";
 /** The phone field turns red only when the number itself is the problem. */
 const PHONE_CODES = ["", "invalid_phone", "no_account", "not_verifiable", "business_login"];
+/**
+ * Refusals that send the customer to our team: the in-app Help page is on the
+ * error card itself (audit 2, app-auth-8; this screen has no other Help).
+ */
+const HELP_CODES = ["not_verifiable", "too_many_tries", "unreachable", "rate_limited"];
+/** The reset code's and token's lives on the server (pin-recovery-app.ts). */
+const CODE_LIFE_MS = 10 * 60_000;
+const TOKEN_LIFE_MS = 20 * 60_000;
 
 const SIGNED_OUT: PinResetStep[] = ["phone", "code", "nin", "bvn", "pin", "pinConfirm"];
 const SIGNED_IN: PinResetStep[] = ["nin", "bvn", "pin", "pinConfirm"];
@@ -114,7 +130,73 @@ export function ForgotPinFlow({
   // The last call got no answer (timeout, offline, server error): the PIN may
   // or may not have changed, so the screen says so and offers the log-in.
   const [unsure, setUnsure] = useState(false);
+  // The PIN sent with the first complete call (memory only, never stored;
+  // app-auth-R1 / app-auth-9): after a lost answer, "Try again" sends this same
+  // PIN, and already_reset knows which PIN is now set.
+  const firstPin = useRef("");
+  // When the code / reset token stop working (kept with the progress, app-auth-5).
+  const [codeExpiresAt, setCodeExpiresAt] = useState(0);
+  const [tokenExpiresAt, setTokenExpiresAt] = useState(0);
+  // Nothing typed yet: a reset left for WhatsApp may still take this screen over.
+  const untouched = useRef(true);
   const index = order.indexOf(step);
+
+  // Log-in screen only: a reset left for WhatsApp, or closed by the phone,
+  // carries on at the code or the NIN, so no second code is spent.
+  useEffect(() => {
+    if (signedIn) return;
+    let live = true;
+    void loadPinResetProgress().then((saved) => {
+      if (!live || !saved || !untouched.current) return;
+      untouched.current = false;
+      setPhone(formatPhone(saved.phone));
+      setNormalized(saved.phone);
+      setResendAt(saved.resendAt);
+      setNow(Date.now());
+      if (saved.step === "nin") {
+        setToken(saved.token);
+        setTokenExpiresAt(saved.expiresAt);
+      } else setCodeExpiresAt(saved.expiresAt);
+      setStep(saved.step);
+    });
+    return () => {
+      live = false;
+    };
+    // Once, on open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep where we are: the number, the step and the token. Never the NIN, BVN or PIN.
+  const savedOnce = useRef(false);
+  useEffect(() => {
+    if (signedIn) return;
+    if (step === "phone") {
+      // Back at the start by choice ("Wrong number?", a timed-out reset): nothing to resume.
+      if (savedOnce.current) void clearPinResetProgress();
+      savedOnce.current = false;
+      // A new reset gets a new token: the old first PIN no longer counts.
+      firstPin.current = "";
+      return;
+    }
+    if (!normalized) return;
+    savedOnce.current = true;
+    if (step === "code" && codeExpiresAt)
+      void savePinResetProgress({
+        phone: normalized,
+        step: "code",
+        token: "",
+        expiresAt: codeExpiresAt,
+        resendAt,
+      });
+    else if (step !== "code" && token && tokenExpiresAt)
+      void savePinResetProgress({
+        phone: normalized,
+        step: "nin",
+        token,
+        expiresAt: tokenExpiresAt,
+        resendAt: 0,
+      });
+  }, [signedIn, normalized, step, token, codeExpiresAt, tokenExpiresAt, resendAt]);
 
   useEffect(() => {
     if (step !== "code") return;
@@ -173,6 +255,7 @@ export function ForgotPinFlow({
       return;
     }
     if (index <= 0) {
+      if (!signedIn) void clearPinResetProgress();
       onCancel();
       return;
     }
@@ -208,12 +291,14 @@ export function ForgotPinFlow({
       setError(t.common.phoneNeeded);
       return;
     }
+    untouched.current = false;
     setBusy(true);
     setError("");
     try {
       await pinResetStart(number);
       setNormalized(number);
       setResendAt(Date.now() + RESEND_AFTER_SEC * 1000);
+      setCodeExpiresAt(Date.now() + CODE_LIFE_MS);
       setNow(Date.now());
       setCode("");
       go("code");
@@ -230,6 +315,7 @@ export function ForgotPinFlow({
     setError("");
     try {
       setToken(await pinResetVerify(normalized, value));
+      setTokenExpiresAt(Date.now() + TOKEN_LIFE_MS);
       go("nin");
     } catch (err) {
       fail(err, "That code is wrong or has expired. Check the digits, or ask for a new code.");
@@ -258,7 +344,10 @@ export function ForgotPinFlow({
         );
         return;
       }
+      if (!firstPin.current) firstPin.current = value;
       const message = await pinResetComplete({ resetToken: token, nin, bvn, newPin: value });
+      firstPin.current = "";
+      void clearPinResetProgress();
       setNin("");
       setBvn("");
       try {
@@ -271,13 +360,27 @@ export function ForgotPinFlow({
       }
     } catch (err) {
       // The first try went through and its answer was lost (409 already_reset):
-      // that is success. Straight to log in, saying so.
+      // that is success. The server never checks the PIN here, so only the
+      // PIN sent first is known to be set (app-auth-R1): the same PIN again
+      // signs in (app-auth-9); a different one is told to use the first.
       if (!signedIn && err instanceof ApiError && err.code === "already_reset" && onUseSignIn) {
+        const same = firstPin.current === value;
+        firstPin.current = "";
+        void clearPinResetProgress();
         setPin("");
         setPinConfirm("");
         setNin("");
         setBvn("");
-        onUseSignIn(normalized, t.forgot.wasReset);
+        if (!same) {
+          onUseSignIn(normalized, t.forgot.wasResetFirstPin);
+          return;
+        }
+        try {
+          const res = await signIn(normalized, value);
+          onDone(res.user);
+        } catch {
+          onUseSignIn(normalized, t.forgot.wasReset);
+        }
         return;
       }
       // After a call that got no answer, "your reset timed out" on the retry
@@ -290,7 +393,12 @@ export function ForgotPinFlow({
         setStep("pin");
         setErrorCode("unsure");
         setError(t.forgot.maybeChanged);
-      } else fail(err, "Couldn’t reset your PIN. Try again.");
+      } else {
+        // A clear refusal: no PIN was set, so the next PIN typed is the one
+        // that counts ("Try again" and already_reset must not use this one).
+        firstPin.current = "";
+        fail(err, "Couldn’t reset your PIN. Try again.");
+      }
     } finally {
       setBusy(false);
     }
@@ -506,6 +614,7 @@ export function ForgotPinFlow({
             <PhoneField
               value={phone}
               autoFocus
+              label={t.login.phone}
               invalid={Boolean(error) && PHONE_CODES.includes(errorCode)}
               onChange={(v) => {
                 setPhone(v);
@@ -623,6 +732,18 @@ export function ForgotPinFlow({
             className="step-enter mt-4 rounded-2xl bg-destructive/10 p-3 text-sm leading-relaxed text-destructive"
           >
             {error}
+            {/* Sends the SAME PIN again (app-auth-R1): typing a new one could leave
+                the customer told to log in with a PIN that was never set. */}
+            {errorCode === "unsure" && firstPin.current && (
+              <button
+                type="button"
+                className="mt-1 flex min-h-11 items-center gap-1.5 font-bold text-primary underline underline-offset-4"
+                onClick={() => void finish(firstPin.current)}
+                disabled={busy}
+              >
+                <RotateCw className="h-4 w-4" /> {t.forgot.tryAgain}
+              </button>
+            )}
             {errorCode === "unsure" && onUseSignIn && (
               <button
                 type="button"
@@ -631,6 +752,15 @@ export function ForgotPinFlow({
               >
                 {t.forgot.logInNew}
               </button>
+            )}
+            {/* The in-app Help page (app-auth-8, -R3): never WhatsApp from the app. */}
+            {(HELP_CODES.includes(errorCode) || /\bHelp below\b/i.test(error)) && (
+              <Link
+                to="/support"
+                className="mt-1 flex min-h-11 items-center gap-1.5 font-bold text-primary underline underline-offset-4"
+              >
+                <LifeBuoy className="h-4 w-4" /> {t.login.help}
+              </Link>
             )}
             {errorCode === "business_login" && onBusiness && (
               <button

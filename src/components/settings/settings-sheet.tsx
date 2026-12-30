@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { DigitBoxes } from "@/components/auth-fields";
+import { useBackHandler } from "@/hooks/use-back-handler";
 import { ForgotPinFlow } from "@/components/forgot-pin-flow";
 import { RowsSkeleton, TryAgain } from "@/components/load-state";
 import {
@@ -103,6 +104,9 @@ export function SettingsSheet({
   onLanguage: (lang: Lang) => void;
 }) {
   const drag = useSheetDrag();
+  // Hardware back goes to the profile Settings was opened from, like the
+  // on-screen back arrow, not straight to the chat (app-profile-email-9).
+  useBackHandler(!!onBack, () => onBack?.());
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent

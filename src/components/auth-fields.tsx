@@ -32,12 +32,15 @@ export function PhoneField({
   autoFocus = false,
   invalid = false,
   describedBy,
+  label = "Phone number",
 }: {
   value: string;
   onChange: (formatted: string) => void;
   autoFocus?: boolean;
   invalid?: boolean;
   describedBy?: string | undefined;
+  /** The screen-reader name, in the screen's language (app-auth-11). */
+  label?: string;
 }) {
   return (
     <div
@@ -52,7 +55,7 @@ export function PhoneField({
         +234
       </span>
       <input
-        aria-label="Phone number"
+        aria-label={label}
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
         className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-[18px] font-semibold tracking-[0.04em] tabular-nums text-foreground outline-none placeholder:font-normal placeholder:tracking-normal placeholder:text-muted-foreground/55"
@@ -85,16 +88,24 @@ function NigeriaFlag() {
 
 /**
  * The code inside copied text: a run of exactly `length` digits first
- * ("403922 is your Nella email code", " 403922\n"), else every digit in it.
- * "" when there is none. Pure.
+ * ("403922 is your Nella email code", " 403922\n"), then a code split in two
+ * halves ("482 913", "482-913"), then text that is nothing but the code's
+ * digits with spaces or dashes ("4 8 2 9 1 3"). "" otherwise: joining every
+ * digit of "30 Dec 2026, code …" sent a wrong code and used up a try
+ * (app-profile-email-R1). No regex lookbehind, which iOS before 16.4 can't
+ * run (app-profile-email-R2). Pure.
  */
 export function codeFromText(text: string, length: number): string {
-  const run = String(text || "").match(new RegExp(`(?<!\\d)\\d{${length}}(?!\\d)`));
-  return run
-    ? run[0]
-    : String(text || "")
-        .replace(/\D/g, "")
-        .slice(0, length);
+  const s = String(text || "");
+  const run = s.match(new RegExp(`(?:^|\\D)(\\d{${length}})(?!\\d)`));
+  if (run?.[1]) return run[1];
+  if (length % 2 === 0) {
+    const half = length / 2;
+    const split = s.match(new RegExp(`(?:^|\\D)(\\d{${half}})[ \\-](\\d{${half}})(?!\\d)`));
+    if (split?.[1] && split[2]) return split[1] + split[2];
+  }
+  const digits = s.replace(/\D/g, "");
+  return /^[\d\s-]+$/.test(s.trim()) && digits.length === length ? digits : "";
 }
 
 export function DigitBoxes({
@@ -109,6 +120,7 @@ export function DigitBoxes({
   invalid = false,
   keepFocus = false,
   inputRef,
+  onNoCode,
 }: {
   label: string;
   length: number;
@@ -127,6 +139,8 @@ export function DigitBoxes({
   keepFocus?: boolean;
   /** For callers that move focus back here themselves (e.g. after a wrong PIN). */
   inputRef?: RefObject<HTMLInputElement | null>;
+  /** A paste held no clean code, so nothing was filled (app-profile-email-R1). */
+  onNoCode?: (() => void) | undefined;
 }) {
   const ownRef = useRef<HTMLInputElement>(null);
   const ref = inputRef ?? ownRef;
@@ -158,9 +172,21 @@ export function DigitBoxes({
           if (disabled) return;
           const code = codeFromText(e.clipboardData.getData("text"), length);
           if (code) onChange(code);
+          else onNoCode?.();
         }}
         onChange={(e) => {
           if (disabled) return;
+          // A keyboard clipboard chip or iOS "From Mail" inserts the whole code
+          // as one input event, not a paste: take the code from that text and
+          // replace what was typed, never join the two (app-profile-email-4).
+          const inserted = (e.nativeEvent as InputEvent | undefined)?.data;
+          if (typeof inserted === "string" && inserted.length > 1) {
+            const code = codeFromText(inserted, length);
+            if (code) {
+              onChange(code);
+              return;
+            }
+          }
           onChange(e.target.value.replace(/\D/g, "").slice(0, length));
         }}
       />
@@ -203,7 +229,20 @@ export function DigitBoxes({
 }
 
 /** "1994-03-07" ⇄ day / month / year boxes. Emits "" until all three are complete. */
-export function DobFields({ value, onChange }: { value: string; onChange: (iso: string) => void }) {
+export function DobFields({
+  value,
+  onChange,
+  words,
+}: {
+  value: string;
+  onChange: (iso: string) => void;
+  /** The box labels in the screen's language (app-auth-11); English when not given. */
+  words?: { day: string; month: string; year: string } | undefined;
+}) {
+  // English keeps "Day of birth" etc. for screen readers; a translation uses its own word.
+  const label = words ?? { day: "Day", month: "Month", year: "Year" };
+  const named = (part: "day" | "month" | "year", english: string) =>
+    words ? words[part] : english;
   const initial = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   const [day, setDay] = useState(initial?.[3] ?? "");
   const [month, setMonth] = useState(initial?.[2] ?? "");
@@ -255,9 +294,9 @@ export function DobFields({ value, onChange }: { value: string; onChange: (iso: 
   return (
     <div className="grid grid-cols-[1fr_1fr_1.6fr] gap-2.5">
       {part(
-        "Day",
+        label.day,
         <input
-          aria-label="Day of birth"
+          aria-label={named("day", "Day of birth")}
           className={box}
           inputMode="numeric"
           enterKeyHint="next"
@@ -275,10 +314,10 @@ export function DobFields({ value, onChange }: { value: string; onChange: (iso: 
         />,
       )}
       {part(
-        "Month",
+        label.month,
         <input
           ref={monthRef}
-          aria-label="Month of birth"
+          aria-label={named("month", "Month of birth")}
           className={box}
           inputMode="numeric"
           enterKeyHint="next"
@@ -295,10 +334,10 @@ export function DobFields({ value, onChange }: { value: string; onChange: (iso: 
         />,
       )}
       {part(
-        "Year",
+        label.year,
         <input
           ref={yearRef}
-          aria-label="Year of birth"
+          aria-label={named("year", "Year of birth")}
           className={box}
           inputMode="numeric"
           enterKeyHint="next"

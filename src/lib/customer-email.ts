@@ -140,10 +140,29 @@ export async function verifyEmail(code: string): Promise<VerifyEmailResult> {
 }
 
 export type ResendResult =
-  { ok: true; expiresIn: number } | { ok: false; code: string; message: string };
+  | {
+      ok: true;
+      expiresIn: number;
+      /**
+       * Nothing was emailed: the code already sent still works (31 Dec 2026,
+       * app-profile-email-2). `resendIn`: seconds until a new one may be
+       * asked for; `sentAt`: when the live one went out.
+       */
+      reused?: boolean;
+      resendIn?: number;
+      sentAt?: string;
+    }
+  | { ok: false; code: string; message: string };
 
-export async function resendEmailCode(): Promise<ResendResult> {
-  const res = await apiRequest<unknown>(`${BASE}/profile/email/resend`, { method: "POST" });
+/**
+ * Ask for a code. `reuse`: the code step is being (re)opened, so a code still
+ * live on the server is kept and nothing new is emailed. Older servers ignore it.
+ */
+export async function resendEmailCode(opts: { reuse?: boolean } = {}): Promise<ResendResult> {
+  const res = await apiRequest<unknown>(`${BASE}/profile/email/resend`, {
+    method: "POST",
+    ...(opts.reuse ? { body: JSON.stringify({ reuse: true }) } : {}),
+  });
   const v = isObj(res) ? res : {};
   if (v["ok"] === false) {
     const code = str(v["code"]);
@@ -155,7 +174,17 @@ export async function resendEmailCode(): Promise<ResendResult> {
       message: str(v["message"]) || "We couldn’t send a new code. Try again in a moment.",
     };
   }
-  return { ok: true, expiresIn: seconds(v["expiresIn"], EMAIL_CODE_TTL_SEC) };
+  const expiresIn = seconds(v["expiresIn"], EMAIL_CODE_TTL_SEC);
+  if (v["reused"] !== true) return { ok: true, expiresIn };
+  const wait = v["resendIn"];
+  const sentAt = str(v["sentAt"]);
+  return {
+    ok: true,
+    expiresIn,
+    reused: true,
+    resendIn: typeof wait === "number" && Number.isFinite(wait) && wait > 0 ? Math.round(wait) : 0,
+    ...(sentAt ? { sentAt } : {}),
+  };
 }
 
 export type ReceiptEmailResult =

@@ -46,12 +46,29 @@ export const BUSINESS_TAB_KEY = "nella.business.tab";
  * lock-screen content Android shows "Contents hidden" — the server already
  * keeps amounts and names out unless the customer chose to show them.
  * Importance: 4 high (sound + heads-up), 3 default (sound), 2 low (silent).
+ *
+ * "nella_money_in" (31 Dec 2026) plays Nella's own chime
+ * (res/raw/nella_alert.wav, made by scripts/make-alert-sound.mjs) when money
+ * lands. It is a new channel because the sound of "nella_money" was fixed when
+ * that channel was first made. An older build without it shows a money-in
+ * push on the default channel (AndroidManifest: nella_updates).
  */
+export const NELLA_ALERT_SOUND = "nella_alert.wav";
+
 export const PUSH_CHANNELS = [
+  {
+    id: "nella_money_in",
+    name: "Money in",
+    description: "When money lands in your Nella account, with Nella's own chime",
+    importance: 4,
+    visibility: 0,
+    vibration: true,
+    sound: NELLA_ALERT_SOUND,
+  },
   {
     id: "nella_money",
     name: "Money alerts",
-    description: "Money in, money out, card spends and payment results",
+    description: "Money out, card spends and payment results",
     importance: 4,
     visibility: 0,
     vibration: true,
@@ -132,13 +149,22 @@ export function appLocked(): boolean {
   return document.querySelector(APP_LOCK_SELECTOR) !== null;
 }
 
-/** A modal (sheet, dialog, the lock) is open, or the customer is typing. */
+/**
+ * A modal (sheet, dialog, the lock) is open, or the customer is typing.
+ *
+ * "Typing" means a field with something in it (31 Dec 2026 push fix). The
+ * chat keeps its empty composer focused, and treating that as busy meant the
+ * pre-prompt never found a calm moment, so most phones never asked for
+ * permission and never registered for push.
+ */
 export function busyScreen(): boolean {
   if (typeof document === "undefined") return true;
   if (document.hidden) return true;
   if (document.querySelector('[aria-modal="true"], [role="alertdialog"]')) return true;
-  const active = document.activeElement;
-  return !!active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+  const active = document.activeElement as (HTMLElement & { value?: unknown }) | null;
+  if (!active || !/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return false;
+  if (active.tagName === "SELECT") return true;
+  return typeof active.value === "string" ? active.value.trim().length > 0 : true;
 }
 
 /**

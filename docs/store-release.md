@@ -53,7 +53,7 @@ documents above; they deliberately do not restate them.
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Bundle ID / Application ID | `creative.lantid.nella` (never change it after the first submission)                                              |
 | Version                    | `1.0.0` (`appVersion` in `store.config.json`) on both stores; iOS build number comes from the CI run number. Android `versionCode`/`versionName` live in the committed `android/version.properties` (now `6` / `1.0.0`; Play has seen up to `5`, which shipped as 1.1.0 before the launch version was set to 1.0.0) — bump `versionCode` for **every** upload; Gradle refuses a code ≤ 5 |
-| Platforms                  | iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 15+, Android 7.0+ (minSdk 24), target SDK 36                      |
+| Platforms                  | iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 16.4+ (`IPHONEOS_DEPLOYMENT_TARGET`; the Vite 8 build targets safari16.4/ios16.4, so older iOS can't run it), Android 7.0+ (minSdk 24), target SDK 36 |
 | Icons and splash           | generated from the Nella mascot — `bun run assets:brand`                                                          |
 | Screenshots                | 6.9" + 6.5" iPhone and 1080×1920 Android, captured from the running app — `bun run screenshots`                   |
 | Play graphics              | 1024×500 feature graphic and 512×512 icon — also `bun run screenshots`                                            |

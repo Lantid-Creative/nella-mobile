@@ -162,9 +162,9 @@ describe("app-chat-core #4: a side question keeps the payment's buttons", () => 
   it("the answer puts the step's own choices back", () => {
     const src = chat();
     expect(src).toContain("const heldChoices = chatChoicesRef.current;");
-    expect(src).toContain(
-      "setChatChoices(heldPayment && paymentRef.current === heldPayment ? heldChoices : []);",
-    );
+    // fix2 app-chat-transfers-5: the same payment by its step and details, not by object.
+    expect(src).toContain("const stillHeld = samePaymentStep(heldPayment, paymentRef.current);");
+    expect(src).toContain("setChatChoices(stillHeld ? keptChoices : []);");
   });
 });
 
@@ -212,7 +212,8 @@ describe("app-transfers #1: scheduled and repeating transfers", () => {
     const src = chat();
     const at2 = src.indexOf("if (outcome.scheduled || paid?.scheduled) {");
     expect(at2).toBeGreaterThan(0);
-    const branch = src.slice(at2, at2 + 140);
+    // fix2 app-chat-transfers-2: the branch also leaves the saved "Payment scheduled" line.
+    const branch = src.slice(at2, src.indexOf("return;", at2) + 7);
     expect(branch).toContain("return;");
     expect(branch).not.toContain("receipt");
     // An older server without the field: the draft's own schedule decides.
@@ -297,6 +298,7 @@ describe("app-transfers #4 and minors: the approval sheet", () => {
             state: "failed" as const,
             message: "Wrong PIN. Tap Forgot PIN if you’re not sure.",
             retryable: true,
+            code: "wrong_pin",
           })
         }
         onSettled={vi.fn()}
@@ -416,7 +418,7 @@ describe("app-transfers #6: a payment being confirmed is re-checked while the ap
     expect(src).toContain('window.addEventListener("online", online);');
     expect(src).toContain("const online = () => void pendingWatch.current?.checkNow();");
     // "Prepare again" is not offered beside "don't send it again".
-    expect(src).toContain("{!payment && !typing && lastPrepared && !unsettled && (");
+    expect(src).toContain("{!payment && !typing && lastPrepared && !unsettled && !justPaid && (");
   });
 });
 

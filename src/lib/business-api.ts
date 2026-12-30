@@ -681,6 +681,8 @@ export interface BizApproval {
 export interface BizApprovalResult {
   ok: boolean;
   code?: string;
+  /** With code "no_pending" or "unconfirmed": where the approval stands. */
+  status?: string;
   message: string;
   retryable?: boolean;
 }
@@ -821,6 +823,9 @@ export const biz = {
       dueInDays: 7,
     }),
   sendInvoice: (id: string) => bizCall<{ status: string }>("invoicesSend", { id }),
+  // An unsent request whose details are being changed: cancelled first, so
+  // the change never leaves a second invoice behind.
+  cancelInvoice: (id: string) => bizCall<unknown>("invoicesCancel", { id }),
   // Products (editing: Owner and Manager; a cashier counts stock).
   saveProduct: (p: {
     id?: string;

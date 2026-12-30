@@ -207,6 +207,7 @@ export function readPaymentRequest(v: Obj): PaymentRequest {
     status: oneOf(v["status"], ["open", "paid", "cancelled", "expired"] as const, "open"),
     createdAt: str(v["createdAt"]),
     ...opt("paidAt", optStr(v["paidAt"])),
+    ...(v["declined"] === true ? { declined: true } : {}),
   };
 }
 
@@ -440,15 +441,29 @@ const READERS: { [K in CardKind]: Reader<K> } = {
       amountKobo: num(r["amountKobo"]),
     })),
   }),
-  budgets: (v): BudgetsCard => ({
-    kind: "budgets",
-    items: list(v["items"], (b) => {
-      const category = str(b["category"]);
-      return category
-        ? { category, limitKobo: num(b["limitKobo"]), spentKobo: num(b["spentKobo"]) }
-        : null;
-    }),
-  }),
+  budgets: (v): BudgetsCard => {
+    const categories = list(v["categories"], (c) => {
+      const key = str(c["key"]);
+      const label = str(c["label"]);
+      return key && label ? { key, label } : null;
+    });
+    return {
+      kind: "budgets",
+      items: list(v["items"], (b) => {
+        const category = str(b["category"]);
+        const key = str(b["key"]);
+        return category
+          ? {
+              ...(key ? { key } : {}),
+              category,
+              limitKobo: num(b["limitKobo"]),
+              spentKobo: num(b["spentKobo"]),
+            }
+          : null;
+      }),
+      ...(categories.length ? { categories } : {}),
+    };
+  },
   scheduled: (v): ScheduledCard => ({
     kind: "scheduled",
     items: list(v["items"], readScheduledItem),

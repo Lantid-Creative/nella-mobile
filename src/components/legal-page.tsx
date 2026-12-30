@@ -76,8 +76,8 @@ export function LegalPage({
           </h2>
           <p className="mt-1.5 px-1 text-sm text-muted-foreground">
             Nella is a product of Lantid Creative LTD and Harrena Africa Synergy LTD. Banking
-            services are provided by VFD Microfinance Bank. The policies that govern the service
-            live on {new URL(SITE_URL).hostname}.
+            services are provided by our partner bank. The policies that govern the service live on{" "}
+            {new URL(SITE_URL).hostname}.
           </p>
           <ul className="mt-3 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
             {(

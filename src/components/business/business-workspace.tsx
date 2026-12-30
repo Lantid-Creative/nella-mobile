@@ -19,6 +19,7 @@ import {
 import { biz, BusinessSignedOut, naira, type BizRole, type OpenBusiness } from "@/lib/business-api";
 import type { SwitcherView } from "@/components/account-switcher";
 import { openExternal } from "@/lib/open-external";
+import { APP_RESUME_EVENT } from "@/lib/native";
 import { BUSINESS_TAB_KEY } from "@/lib/notification-route";
 import { useBackHandler } from "@/hooks/use-back-handler";
 import { cn } from "@/lib/utils";
@@ -35,7 +36,7 @@ import {
 } from "./business-ui";
 import { orderStatusWords, OrdersTab, SellTab } from "./business-sales";
 import { BookingsTab, ChatsTab } from "./business-agent";
-import { Approvals, MoneyTab, RequestPaymentSheet } from "./business-money";
+import { Approvals, LinkedOwnerContext, MoneyTab, RequestPaymentSheet } from "./business-money";
 import { ProductsPanel } from "./business-products";
 import { BankAccountPrompt, BusinessBankScreen } from "./business-bank";
 import { AgentSetupNudge, AgentSetupScreen } from "./business-agent-setup";
@@ -58,6 +59,10 @@ export function setupPagesFor(
   if (features.agent) pages.push("agent");
   return pages;
 }
+
+/** The business's own details (sessionMe): one more try, never for a signed-out session. */
+export const meRetry = (failures: number, e: unknown): boolean =>
+  !(e instanceof BusinessSignedOut) && failures < 1;
 
 /** The tab a business notification asked for, read once (push.ts writes it). */
 function pushedTab(): BizTab | null {
@@ -95,7 +100,18 @@ const TAB_LABEL: Record<BizTab, { label: string; icon: typeof LayoutDashboard }>
   chats: { label: "Chats", icon: MessageSquare },
 };
 
-export function BusinessWorkspace({
+type WorkspaceProps = Parameters<typeof Workspace>[0];
+
+/** The business side: tabs, setup pages and tools, for one open business. */
+export function BusinessWorkspace(props: WorkspaceProps) {
+  return (
+    <LinkedOwnerContext.Provider value={props.linkedOwner ?? null}>
+      <Workspace {...props} />
+    </LinkedOwnerContext.Provider>
+  );
+}
+
+function Workspace({
   open,
   onSwitcher,
   onPersonal,
@@ -103,8 +119,11 @@ export function BusinessWorkspace({
   menuExtra,
   initialPage,
   onOpenPersonal,
+  linkedOwner = null,
 }: {
   open: OpenBusiness;
+  /** The owner number when this is a linked business's Owner seat (business-gate.tsx linkedOwnerPhone). */
+  linkedOwner?: string | null;
   /** The account switcher (Personal, other businesses, add a number). */
   onSwitcher: (view?: SwitcherView) => void;
   /** Back to the personal side; absent for a business-only sign-in. */
@@ -130,7 +149,22 @@ export function BusinessWorkspace({
   };
   const [menu, setMenu] = useState(false);
   const [sellView, setSellView] = useState<"sell" | "products">("sell");
-  const me = useQuery({ queryKey: ["biz", open.business.id, "me"], queryFn: biz.me, retry: false });
+  const me = useQuery({
+    queryKey: ["biz", open.business.id, "me"],
+    queryFn: biz.me,
+    // One more try for a bad network moment (audit 2, app-business-6); a
+    // session the server no longer honours goes straight back to the gate.
+    retry: meRetry,
+  });
+  // Back from the background with no business loaded: ask again.
+  const meFailed = !!me.error && !me.data;
+  useEffect(() => {
+    if (!meFailed) return;
+    const again = () => void me.refetch();
+    window.addEventListener(APP_RESUME_EVENT, again);
+    return () => window.removeEventListener(APP_RESUME_EVENT, again);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meFailed]);
 
   // A session the server no longer honours goes back to the gate.
   const signedOut = me.error instanceof BusinessSignedOut;
@@ -285,7 +319,13 @@ export function BusinessWorkspace({
         </BizCard>
       ) : null}
       {me.isLoading ? <BizLoading /> : null}
-      {me.error && !signedOut ? <BizError text={errorWords(me.error)} /> : null}
+      {me.error && !signedOut && !me.data ? (
+        <BizError
+          text={errorWords(me.error)}
+          onRetry={() => void me.refetch()}
+          retrying={me.isFetching}
+        />
+      ) : null}
       {me.data && !me.data.mustChangePassword ? (
         <>
           {tab === "today" ? (
@@ -460,6 +500,8 @@ function TodayTab({
     queryKey: ["biz", businessId, "overview"],
     queryFn: biz.overview,
     refetchInterval: 60_000,
+    // One more try, then say so with Try again (audit 2, app-business-5).
+    retry: 1,
   });
   const claims = useQuery({
     queryKey: ["biz", businessId, "claims"],
@@ -483,9 +525,11 @@ function TodayTab({
       void qc.invalidateQueries({ queryKey: ["biz", businessId] });
     },
   });
-  if (q.isLoading) return <BizLoading />;
-  if (q.error) return <BizError text={errorWords(q.error)} />;
-  const o = q.data!;
+  // The approvals, setup nudges and customer claims do not wait for the
+  // overview, and a failed overview never hides them (an approval push opens
+  // this tab). One tree whatever the overview does, so an open PIN sheet is
+  // never remounted when it loads.
+  const o = q.data;
   const pendingClaims = (claims.data || []).filter((c) => c.status === "PENDING");
   return (
     <div className="space-y-4">
@@ -503,34 +547,46 @@ function TodayTab({
         </BizButton>
       ) : null}
       <RequestPaymentSheet open={requesting} onClose={() => setRequesting(false)} />
-      <div className="grid grid-cols-2 gap-3">
-        <Stat label="Sales today" value={naira(o.revenueMinor)} />
-        <Stat label="Orders today" value={String(o.ordersToday)} />
-        <button type="button" onClick={() => onOpen("orders")} className="text-left">
-          <Stat
-            label="Waiting on you"
-            value={String(o.pendingOrders)}
-            highlight={o.pendingOrders > 0}
-            opens
-          />
-        </button>
-        {role === "Accountant" ? (
-          <Stat
-            label="Low on stock"
-            value={String(o.lowStockCount)}
-            highlight={o.lowStockCount > 0}
-          />
+      {!o ? (
+        q.isLoading ? (
+          <BizLoading />
         ) : (
-          <button type="button" onClick={() => onOpen("sell", "products")} className="text-left">
+          <BizError
+            text={q.error ? errorWords(q.error) : "Something went wrong. Please try again."}
+            onRetry={() => void q.refetch()}
+            retrying={q.isFetching}
+          />
+        )
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          <Stat label="Sales today" value={naira(o.revenueMinor)} />
+          <Stat label="Orders today" value={String(o.ordersToday)} />
+          <button type="button" onClick={() => onOpen("orders")} className="text-left">
+            <Stat
+              label="Waiting on you"
+              value={String(o.pendingOrders)}
+              highlight={o.pendingOrders > 0}
+              opens
+            />
+          </button>
+          {role === "Accountant" ? (
             <Stat
               label="Low on stock"
               value={String(o.lowStockCount)}
               highlight={o.lowStockCount > 0}
-              opens
             />
-          </button>
-        )}
-      </div>
+          ) : (
+            <button type="button" onClick={() => onOpen("sell", "products")} className="text-left">
+              <Stat
+                label="Low on stock"
+                value={String(o.lowStockCount)}
+                highlight={o.lowStockCount > 0}
+                opens
+              />
+            </button>
+          )}
+        </div>
+      )}
 
       {onTool ? <ToolsGrid tools={tools} onOpen={onTool} /> : null}
 
@@ -619,34 +675,36 @@ function TodayTab({
         </section>
       ) : null}
 
-      <section className="space-y-2">
-        <h2 className="text-sm font-bold">Latest orders</h2>
-        {o.recent.length ? (
-          o.recent.slice(0, 5).map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              onClick={() => onOpen("orders")}
-              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left"
-            >
-              <div className="min-w-0">
-                <p className="truncate font-semibold">{r.customer || "Walk-in"}</p>
-                <p className="text-xs text-muted-foreground">
-                  {r.code} · {whenLagos(r.createdAt)} · {orderStatusWords(r.status)}
-                </p>
-              </div>
-              <p className="shrink-0 font-semibold">{naira(r.totalMinor)}</p>
-            </button>
-          ))
-        ) : (
-          <BizEmpty
-            title="No orders yet"
-            text="Orders from WhatsApp, your shop and the counter show here."
-          />
-        )}
-      </section>
+      {o ? (
+        <section className="space-y-2">
+          <h2 className="text-sm font-bold">Latest orders</h2>
+          {o.recent.length ? (
+            o.recent.slice(0, 5).map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => onOpen("orders")}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{r.customer || "Walk-in"}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {r.code} · {whenLagos(r.createdAt)} · {orderStatusWords(r.status)}
+                  </p>
+                </div>
+                <p className="shrink-0 font-semibold">{naira(r.totalMinor)}</p>
+              </button>
+            ))
+          ) : (
+            <BizEmpty
+              title="No orders yet"
+              text="Orders from WhatsApp, your shop and the counter show here."
+            />
+          )}
+        </section>
+      ) : null}
 
-      {o.lowStock.length ? (
+      {o?.lowStock.length ? (
         <section className="space-y-2">
           <h2 className="text-sm font-bold">Running low</h2>
           {o.lowStock.slice(0, 5).map((p) => (

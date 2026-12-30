@@ -18,7 +18,7 @@ export function draftFromPreview(preview: ReceiptPreview): PaymentDraft | null {
     destination: row(["Recipient account", "Phone number", "Meter number", "Smartcard number"]),
     provider: row(["Bank", "Provider"]),
     narration: row(["Narration"]),
-    plan: row(["Plan / package"]),
+    plan: row(["Plan / package", "Meter type"]),
   };
 }
 

@@ -97,7 +97,8 @@ describe("PaymentApproval", () => {
         onSettled={vi.fn()}
       />,
     );
-    expect(screen.getByText(/quote expired/)).toBeTruthy();
+    // fix2 app-chat-transfers-10: one sentence, no fixed duration.
+    expect(screen.getByText(/quote ran out, so nothing was sent/)).toBeTruthy();
     expect((screen.getByLabelText("4-digit PIN") as HTMLInputElement).disabled).toBe(true);
   });
 });

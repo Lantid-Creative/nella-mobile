@@ -127,6 +127,19 @@ export function outcomeFailure(
 ): FailureCard {
   if (outcome.state === "failed") {
     const expired = isExpiredCode(outcome.code);
+    // A locked PIN refuses every new try: the one thing that helps is the reset.
+    if (outcome.code === "locked") {
+      return {
+        kind: "failure",
+        title: "This payment did not go through",
+        what:
+          outcome.message.replace(/\s*No money (?:has )?left your account\.?/gi, "").trim() ||
+          outcome.message,
+        money: "not_moved",
+        action: { kind: "open", label: "Reset PIN", open: "security", say: "Reset my PIN" },
+        ...(reference ? { reference } : {}),
+      };
+    }
     return {
       kind: "failure",
       title: expired ? "That quote ran out" : "This payment did not go through",
@@ -141,15 +154,13 @@ export function outcomeFailure(
       ...(reference ? { reference } : {}),
     };
   }
+  // The biller said no after the money left: it is on its way back, not lost and not "failed".
+  const returning = outcome.state === "processing" && outcome.code === "refund_pending";
   return {
     kind: "failure",
-    // The biller said no after the money left: it is on its way back, not lost and not "failed".
-    title:
-      outcome.state === "processing" && outcome.code === "refund_pending"
-        ? "Your money is being returned"
-        : "We’re confirming this payment",
+    title: returning ? "Your money is being returned" : "We’re confirming this payment",
     what: outcome.message,
-    money: "checking",
+    money: returning ? "returning" : "checking",
     action: { kind: "open", label: "See Activity & receipts", open: "activity", say: "Activity" },
     ...(reference ? { reference } : {}),
   };

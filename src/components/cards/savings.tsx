@@ -43,6 +43,7 @@ import {
   longDate,
   money,
   parseNaira,
+  useLostAnswerCheck,
   useToast,
 } from "./parts";
 
@@ -108,13 +109,35 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
   const [asked, setAsked] = useState(initial.ask ?? null);
   useEffect(() => setData(initial), [initial]);
 
-  const refresh = async () => {
+  const refresh = async (): Promise<SavingsData | null> => {
     try {
-      setData(await getSavings());
+      const next = await getSavings();
+      setData(next);
+      return next;
     } catch {
       /* keep the last figures */
+      return null;
     }
   };
+
+  // A savings move whose answer was lost (audit 2, app-card-savings-2): the
+  // money buttons stay locked while the savings are read again.
+  const moveBefore = useRef<number | null>(null);
+  const [moveNote, setMoveNote] = useState("");
+  const moveCheck = useLostAnswerCheck<SavingsData>({
+    read: refresh,
+    settled: (next) => next.totalKobo !== moveBefore.current,
+    onEnd: (settled) => {
+      moveBefore.current = null;
+      if (settled) {
+        balanceChanged();
+        setMoveNote("Your savings have been updated.");
+      } else
+        setMoveNote(
+          "Nella checked for 2 minutes and your savings haven’t changed yet. Before trying again, look at your wallet: if the money hasn’t left it, nothing moved.",
+        );
+    },
+  });
 
   useEffect(() => {
     if (mode !== "lock") return;
@@ -159,9 +182,15 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
       }
       setMode(null);
       setAsked(null);
+      setMoveNote("");
       // Done, or still being confirmed: both are said in the chat, neither as a failure.
       ctx.post(outcome.message);
       balanceChanged();
+      if (outcome.state === "unknown") {
+        // Not confirmed: locked and re-read, never offered again at once.
+        moveBefore.current = data.totalKobo;
+        moveCheck.start();
+      }
       await refresh();
       return undefined;
     } finally {
@@ -248,13 +277,8 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
                   aria-label={`Delete goal ${plan.product}`}
                   disabled={!!deleting || busy}
                   onClick={() => {
-                    if (plan.balanceKobo > 0) {
-                      setConfirmDelete("");
-                      setError(
-                        "This goal still has money in it. Tap Withdraw, choose the goal and move the money to your wallet, then delete it.",
-                      );
-                      return;
-                    }
+                    // A goal with money can go too: the server keeps the money in
+                    // savings (audit 2, app-card-savings-9), and the question says so.
                     setError("");
                     setConfirmDelete((id) => (id === plan.id ? "" : plan.id));
                   }}
@@ -269,7 +293,11 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
                   aria-label={`Delete goal ${plan.product}?`}
                   className="flex w-full items-center justify-between gap-2 border-t border-border pt-2"
                 >
-                  <p className="min-w-0 text-xs font-semibold">Delete this goal for good?</p>
+                  <p className="min-w-0 text-xs font-semibold">
+                    {plan.balanceKobo > 0
+                      ? `Delete this goal? ${money(plan.balanceKobo)} stays in your savings.`
+                      : "Delete this goal for good?"}
+                  </p>
                   <div className="flex shrink-0 gap-2">
                     <Button
                       type="button"
@@ -302,6 +330,13 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
       )}
 
       <Toast message={toast} />
+      {moveCheck.checking ? (
+        <Notice className="mt-2">
+          Checking your savings. Please don’t send it again meanwhile.
+        </Notice>
+      ) : moveNote ? (
+        <Notice className="mt-2">{moveNote}</Notice>
+      ) : null}
       {error && (
         <Notice tone="error" className="mt-2">
           {error}
@@ -312,17 +347,17 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
         <ActionButton
           icon={ArrowDownToLine}
           variant="primary"
-          disabled={busy}
+          disabled={busy || moveCheck.checking}
           onClick={() => {
             setTarget("");
             setMode("deposit");
           }}
         >
-          Add money
+          {moveCheck.checking ? "Checking…" : "Add money"}
         </ActionButton>
         <ActionButton
           icon={ArrowUpFromLine}
-          disabled={busy || withdrawable.length === 0}
+          disabled={busy || moveCheck.checking || withdrawable.length === 0}
           onClick={() => {
             setTarget(withdrawable[0]?.id ?? "");
             setMode("withdraw");
@@ -330,7 +365,11 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
         >
           Withdraw
         </ActionButton>
-        <ActionButton icon={Lock} disabled={busy} onClick={() => setMode("lock")}>
+        <ActionButton
+          icon={Lock}
+          disabled={busy || moveCheck.checking}
+          onClick={() => setMode("lock")}
+        >
           Lock
         </ActionButton>
         <ActionButton icon={Plus} disabled={busy} onClick={() => setMode("goal")}>

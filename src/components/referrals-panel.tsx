@@ -47,7 +47,7 @@ export function readAmbassador(value: unknown): AmbassadorStatus {
     ...(a
       ? {
           ambassador: {
-            level: typeof a["level"] === "string" ? a["level"] : "Rookie",
+            level: typeof a["level"] === "string" ? a["level"] : "Spark",
             referrals: num(a["referrals"]),
             earningsKobo: num(a["earningsKobo"]),
             paidOutKobo: num(a["paidOutKobo"]),
@@ -140,6 +140,9 @@ function AmbassadorSection() {
   const [s, setS] = useState<AmbassadorStatus | null>(null);
   const [error, setError] = useState("");
   const [form, setForm] = useState(false);
+  // The server's own confirmation after applying ("…We review within 3 days."),
+  // shown in place of the fixed line (app-profile-email-12).
+  const [applied, setApplied] = useState("");
   const load = () => {
     setError("");
     ambassadorStatus()
@@ -181,9 +184,10 @@ function AmbassadorSection() {
       ) : s.status === "ambassador" && s.ambassador ? (
         <AmbassadorDashboard a={s.ambassador} />
       ) : s.status === "pending" ? (
-        <p className="rounded-xl bg-muted px-3 py-2.5 text-sm">
-          <b>Application under review.</b> The team usually decides within a few days. You’ll get a
-          notification here the moment it’s done.
+        <p role="status" className="rounded-xl bg-muted px-3 py-2.5 text-sm">
+          <b>Application under review.</b>{" "}
+          {applied ||
+            "The team usually decides within a few days. You’ll get a notification here the moment it’s done."}
         </p>
       ) : s.status === "closed" ? (
         <p className="rounded-xl bg-muted px-3 py-2.5 text-sm">
@@ -195,7 +199,7 @@ function AmbassadorSection() {
             setForm(false);
             setS({ ...s, status: "pending" });
             setError("");
-            void message;
+            setApplied(typeof message === "string" ? message.trim() : "");
           }}
           onCancel={() => setForm(false)}
         />

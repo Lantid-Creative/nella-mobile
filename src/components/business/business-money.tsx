@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownLeft, ArrowUpRight, Banknote, Send, ShieldCheck } from "lucide-react";
 import {
@@ -10,6 +10,7 @@ import {
   naira,
   type BizApproval,
   type BizApprovalOutcome,
+  type BizApprovalResult,
   type BizInvoice,
   type BizRole,
 } from "@/lib/business-api";
@@ -155,11 +156,103 @@ export function approvalPayeeWords(a: BizApproval): string {
     const people = /^\d+\s+(people|person)$/i.test(a.toBank.trim()) ? a.toBank.trim() : "";
     return [people, a.toName].filter(Boolean).join(", ") || "a bulk payout";
   }
+  // A payment to Nella (a plan): no bank or account, what it is for instead.
+  if (!a.toBank && !a.toAccountLast4) return nellaPaymentWords(a);
   return `${a.toName || "the payee"} (${a.toBank} ··${a.toAccountLast4})`;
+}
+
+/** "Nella for your Starter plan, 1 month" (the server sends no bank for a payment to Nella). */
+function nellaPaymentWords(a: BizApproval): string {
+  const what = a.note.trim().replace(/^Nella\s+/i, "");
+  return `${a.toName || "Nella"}${what ? ` for your ${what}` : ""}`;
+}
+
+/**
+ * The owner number of a business linked into this login (its Owner seat on
+ * another number), or null. Its payments wait for the PIN of the Nella
+ * account on THAT number, which this login cannot list or approve yet (audit
+ * 2, app-business-2): the app says so plainly instead of "approve it here".
+ */
+export const LinkedOwnerContext = createContext<string | null>(null);
+
+/** Where a linked business's approvals wait. Never sends anyone to WhatsApp. */
+export function linkedApprovalWords(phone: string): string {
+  const last4 = phone.replace(/\D/g, "").slice(-4);
+  return `Payments from this business wait for the PIN of the Nella account on the number ending ${last4}. Sign in to Nella with that number to approve them. Nothing leaves until then.`;
 }
 
 /** Payments waiting for this owner's PIN: withdrawals, bulk payouts, refunds, plan payments. */
 export function Approvals({ businessId }: { businessId: string }) {
+  const linked = useContext(LinkedOwnerContext);
+  if (linked)
+    return (
+      <p role="status" className="rounded-xl bg-primary/10 px-3 py-2 text-sm text-primary">
+        {linkedApprovalWords(linked)}
+      </p>
+    );
+  return <ApprovalsList businessId={businessId} />;
+}
+
+/**
+ * "Approve now" for one approval just asked for (a withdrawal, a refund), by
+ * the reference the request returned (audit 2, app-business-16): the PIN
+ * sheet opens here instead of sending the owner to find it. Falls back to
+ * `fallback` when it is not in this owner's list.
+ */
+export function ApproveNow({
+  businessId,
+  reference,
+  fallback,
+}: {
+  businessId: string;
+  reference: string;
+  fallback: string;
+}) {
+  const linked = useContext(LinkedOwnerContext);
+  const [pinFor, setPinFor] = useState<BizApproval | null>(null);
+  const [tried, setTried] = useState(false);
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ["biz", businessId, "approvals"],
+    queryFn: businessApprovals,
+    enabled: !linked && !!reference && !pinFor,
+  });
+  const approval = (q.data || []).find((a) => a.reference === reference) ?? null;
+  if (linked) return <p className="text-sm text-muted-foreground">{linkedApprovalWords(linked)}</p>;
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        {approval
+          ? "Nothing has left yet. Approve it with your PIN now, or later under “Waiting for your PIN”."
+          : tried && q.isSuccess
+            ? "This payment is no longer waiting for your PIN. Check “Money in and out” to see it."
+            : fallback}
+      </p>
+      {approval ? (
+        <BizButton onClick={() => setPinFor(approval)}>
+          <ShieldCheck />
+          Approve now
+        </BizButton>
+      ) : q.isLoading && !!reference ? (
+        <BizButton busy disabled>
+          Approve now
+        </BizButton>
+      ) : null}
+      <ApprovePinSheet
+        approval={pinFor}
+        onDone={(changed) => {
+          setPinFor(null);
+          if (changed) {
+            setTried(true);
+            void qc.invalidateQueries({ queryKey: ["biz", businessId] });
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+function ApprovalsList({ businessId }: { businessId: string }) {
   const [approving, setApproving] = useState<BizApproval | null>(null);
   // The tapped card shows it was pressed for one painted frame before the PIN
   // sheet (a heavy first render on a slow phone) starts to mount.
@@ -232,7 +325,9 @@ export function Approvals({ businessId }: { businessId: string }) {
                       : a.toName
                         ? "Bulk payout"
                         : "Several people"
-                    : `${a.toBank} ··${a.toAccountLast4}`}
+                    : !a.toBank && !a.toAccountLast4
+                      ? a.note.trim().replace(/^Nella\s+/i, "") || "Nella plan"
+                      : `${a.toBank} ··${a.toAccountLast4}`}
                   {a.startedBy ? ` · asked for by ${a.startedBy}` : ""}
                 </p>
               </div>
@@ -333,6 +428,26 @@ export function unknownApprovalWords(outcome: BizApprovalOutcome): string {
   }
 }
 
+/**
+ * What an approve ANSWER means for the PIN sheet (audit 2, app-business-1).
+ * "unconfirmed" (the bank's answer is not known, or another phone is sending
+ * it) and a lost claim ("no_pending" while RUNNING or APPROVED) are settled by
+ * asking where the approval stands, never titled "Not approved": the money
+ * may already have left. Clear refusals stay refusals.
+ */
+export function approveAnswer(
+  r: BizApprovalResult,
+): { kind: "done" | "retry" | "refused"; message: string } | { kind: "settle" } {
+  if (r.ok) return { kind: "done", message: r.message || "Approved." };
+  if (r.code === "unconfirmed") return { kind: "settle" };
+  // No longer waiting because another phone is sending it, or it went.
+  const status = String(r.status || "").toUpperCase();
+  if (r.code === "no_pending" && (status === "RUNNING" || status === "APPROVED"))
+    return { kind: "settle" };
+  if (r.retryable) return { kind: "retry", message: r.message || "That did not go through." };
+  return { kind: "refused", message: r.message || "That did not go through." };
+}
+
 /** True when an approve error leaves the outcome open (the money may have moved). */
 export function approvalOutcomeUnknown(e: unknown): boolean {
   if (!(e instanceof ApiError)) return true;
@@ -415,13 +530,14 @@ export function ApprovePinSheet({
     setError(null);
     changed.current = true;
     try {
-      const r = await approveBusinessPayment(a.reference, value);
+      const r = approveAnswer(await approveBusinessPayment(a.reference, value));
       setPin("");
-      if (r.ok) setPhase({ kind: "done", message: r.message || "Approved." });
-      else if (r.retryable) {
-        setError(r.message || "That did not go through.");
+      if (r.kind === "settle") await settle(a.reference);
+      else if (r.kind === "done") setPhase({ kind: "done", message: r.message });
+      else if (r.kind === "retry") {
+        setError(r.message);
         setRefocus((n) => n + 1);
-      } else setPhase({ kind: "refused", message: r.message || "That did not go through." });
+      } else setPhase({ kind: "refused", message: r.message });
     } catch (e) {
       setPin("");
       if (approvalOutcomeUnknown(e)) await settle(a.reference);
@@ -592,12 +708,18 @@ function WithdrawSheet({
               {naira(kobo)} to <b>{req.data.toName}</b>
               {req.data.feeMinor ? ` (fee ${naira(req.data.feeMinor)})` : ""}.
             </p>
-            <p className="text-sm text-muted-foreground">
-              {isOwner
-                ? "Nothing has left yet. Approve it with your PIN under “Waiting for your PIN”, at the top of this page."
-                : req.data.message}
-            </p>
-            <BizButton onClick={close}>Done</BizButton>
+            {isOwner ? (
+              <ApproveNow
+                businessId={businessId}
+                reference={req.data.reference}
+                fallback="Nothing has left yet. Approve it with your PIN under “Waiting for your PIN”, at the top of this page."
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">{req.data.message}</p>
+            )}
+            <BizButton variant={isOwner ? "outline" : "default"} onClick={close}>
+              Done
+            </BizButton>
           </div>
         ) : (
           <div className="space-y-3">
@@ -697,6 +819,22 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
     return invoice;
   });
   const req = useMutation({ mutationFn: sendOnce });
+  // Once an invoice is saved but not sent, its details are locked: "Send
+  // again" sends that same invoice, and "Change details" cancels it first, so
+  // an edit never leaves a second invoice behind (audit 2, app-business-13).
+  const locked = unsent !== null && !req.data;
+  const changeOnce = useSingleFlight(async () => {
+    const id = made.current?.invoice.id;
+    if (id) await biz.cancelInvoice(id);
+  });
+  const change = useMutation({
+    mutationFn: changeOnce,
+    onSuccess: () => {
+      made.current = null;
+      setUnsent(null);
+      req.reset();
+    },
+  });
   const ready =
     customer.trim().length > 1 &&
     phone.replace(/\D/g, "").length >= 10 &&
@@ -737,7 +875,7 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
               <input
                 className={inputClass}
                 value={customer}
-                disabled={req.isPending}
+                disabled={req.isPending || locked || change.isPending}
                 onChange={(e) => setCustomer(e.target.value)}
               />
             </BizField>
@@ -746,7 +884,7 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
                 className={inputClass}
                 inputMode="tel"
                 value={phone}
-                disabled={req.isPending}
+                disabled={req.isPending || locked || change.isPending}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="0803 123 4567"
               />
@@ -755,7 +893,7 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
               <input
                 className={inputClass}
                 value={item}
-                disabled={req.isPending}
+                disabled={req.isPending || locked || change.isPending}
                 onChange={(e) => setItem(e.target.value)}
                 placeholder="e.g. 2 trays of jollof"
               />
@@ -765,20 +903,36 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
                 className={inputClass}
                 inputMode="decimal"
                 value={amount}
-                disabled={req.isPending}
+                disabled={req.isPending || locked || change.isPending}
                 onChange={(e) => setAmount(e.target.value)}
               />
             </BizField>
             <BizError text={req.error ? errorWords(req.error) : null} />
+            <BizError text={change.error ? errorWords(change.error) : null} />
             {unsent && req.error ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Invoice {unsent} is saved but was not sent. “Send again” sends that same invoice.
+                Invoice {unsent} is saved but was not sent. “Send again” sends that same invoice. To
+                change a detail, tap “Change details”: invoice {unsent} is cancelled first.
               </p>
             ) : null}
-            <BizButton busy={req.isPending} disabled={!ready} onClick={() => req.mutate()}>
+            <BizButton
+              busy={req.isPending}
+              disabled={!ready || change.isPending}
+              onClick={() => req.mutate()}
+            >
               <Send />
               {unsent && req.error ? "Send again" : "Send on WhatsApp"}
             </BizButton>
+            {locked && req.error ? (
+              <BizButton
+                variant="outline"
+                busy={change.isPending}
+                disabled={req.isPending}
+                onClick={() => change.mutate()}
+              >
+                Change details
+              </BizButton>
+            ) : null}
           </div>
         )}
       </DialogContent>

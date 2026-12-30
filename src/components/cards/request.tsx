@@ -90,7 +90,11 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
             ? `Created ${dateTime(single.createdAt)}`
             : `${requests.length} requests`
       }
-      right={single ? <StatusChip status={single.status} /> : undefined}
+      right={
+        single ? (
+          <StatusChip status={single.status} {...(single.declined ? { label: "declined" } : {})} />
+        ) : undefined
+      }
     >
       {single && (
         <>
@@ -157,7 +161,7 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
                   {r.paidAt ? ` · paid ${dateTime(r.paidAt)}` : ""}
                 </p>
               </div>
-              <StatusChip status={r.status} />
+              <StatusChip status={r.status} {...(r.declined ? { label: "declined" } : {})} />
               {r.status === "open" && (
                 <button
                   type="button"

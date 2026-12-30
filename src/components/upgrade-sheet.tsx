@@ -58,8 +58,21 @@ export function upgradeMissing(input: {
 const cap = (kobo: number | null) => (kobo === null ? "any amount" : `up to ${money(kobo)}`);
 const failure = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
-export function UpgradeSheet({ onClose }: { onClose: () => void }) {
+/** A frozen account can't change its limit; only support can unfreeze it (app-profile-email-10). */
+export const FROZEN_UPGRADE_WORDS =
+  "Your account is frozen, so your limit can’t change. Only our support team can unfreeze it.";
+
+export function UpgradeSheet({
+  onClose,
+  onSupport,
+}: {
+  onClose: () => void;
+  /** Open in-app support (the frozen-account answer links to it). */
+  onSupport?: () => void;
+}) {
   const drag = useSheetDrag();
+  // The account status comes from the server's me(), never the device.
+  const frozen = String(currentUser()?.status ?? "").toUpperCase() === "FROZEN";
   const [status, setStatus] = useState<UpgradeStatus | null>(null);
   const [loadError, setLoadError] = useState("");
   const [draft] = useState(() => drafts.get(draftKey()));
@@ -71,6 +84,8 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
+  // Nothing to apply for: already on the top level, or frozen.
+  const stop = frozen || !!status?.top;
 
   // A failed load is never a dead end: "Try again" asks once more.
   const load = () => {
@@ -203,13 +218,23 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
               You’re on Full, the highest level. You can send any amount per transfer.
             </p>
           )}
-          {status && !done && !status.business && !status.top && status.pending && (
+          {status && !done && !status.business && !status.top && frozen && (
+            <div role="status" className="rounded-2xl bg-muted p-4 text-sm leading-relaxed">
+              <p>{FROZEN_UPGRADE_WORDS}</p>
+              {onSupport && (
+                <Button className="mt-3 h-11 w-full" onClick={onSupport}>
+                  Talk to support
+                </Button>
+              )}
+            </div>
+          )}
+          {status && !done && !status.business && !stop && status.pending && (
             <p className="rounded-2xl bg-muted p-4 text-sm leading-relaxed">
               Our team is checking your documents. We’ll tell you in the chat as soon as your limit
               is raised, usually within 1 working day.
             </p>
           )}
-          {status && !done && !status.business && !status.top && !status.pending && status.next && (
+          {status && !done && !status.business && !stop && !status.pending && status.next && (
             <div className="space-y-4">
               <div className="rounded-2xl border border-primary/30 bg-primary/5 p-4">
                 <p className="text-sm font-bold">
@@ -294,7 +319,7 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
               )}
               <p className="text-xs leading-relaxed text-muted-foreground">
                 Our team checks every document by hand. Your documents are kept securely as the law
-                requires and are never shared beyond our bank partner.
+                requires and are never shared beyond our partner bank.
               </p>
             </div>
           )}

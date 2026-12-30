@@ -1,12 +1,12 @@
 import { memo, useState, type ComponentProps } from "react";
-import { AlertCircle, ChevronRight, RefreshCw, RotateCw } from "lucide-react";
+import { AlertCircle, ChevronRight, ReceiptText, RefreshCw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LazyCardView as CardView } from "@/components/cards/lazy";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { NellaMascot } from "@/components/nella-mascot";
 import { MessageGestures, toggleReaction } from "@/components/message-gestures";
 import type { CardContext } from "@/lib/cards";
-import type { ChatMsg } from "@/lib/chat-store";
+import { paidLine, type ChatMsg } from "@/lib/chat-store";
 import { dayLabel, filterChoices, groupInfo } from "@/lib/chat-ux";
 import { MessageContent } from "./message-content";
 
@@ -140,7 +140,26 @@ export const ChatThread = memo(function ChatThread({
                 ))}
               </div>
             )}
-            {!cards.length && m.refetch && m.role === "nella" && (
+            {/* Only on the line saved for a restart: live, the receipt is already drawn below. */}
+            {!m.card &&
+              m.paid &&
+              !m.paid.scheduled &&
+              m.role === "nella" &&
+              m.text === paidLine(m.paid) && (
+                <div className="mt-1.5 pl-9">
+                  <Button
+                    variant="outline"
+                    size="none"
+                    disabled={refetching.has(m.id)}
+                    onClick={() => onRefetch(m)}
+                    className="h-11 rounded-full px-4 text-xs font-semibold"
+                  >
+                    <ReceiptText className={refetching.has(m.id) ? "animate-pulse" : ""} />
+                    {refetching.has(m.id) ? "Loading…" : "Show receipt"}
+                  </Button>
+                </div>
+              )}
+            {!cards.length && !m.paid && m.refetch && m.role === "nella" && (
               <div className="mt-1.5 pl-9">
                 <Button
                   variant="outline"

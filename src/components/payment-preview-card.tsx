@@ -21,7 +21,7 @@ export function PaymentPreviewCard({
       ? "provider"
       : key === "Narration"
         ? "narration"
-        : key === "Plan / package"
+        : key === "Plan / package" || key === "Meter type"
           ? "plan"
           : "destination";
   return (
@@ -57,6 +57,7 @@ export function PaymentPreviewCard({
               "Provider",
               "Narration",
               "Plan / package",
+              "Meter type",
               "Account name",
               // A scheduled or repeating transfer says so before it is approved.
               "When",

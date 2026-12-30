@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Quote } from "@/lib/api-v2";
-import type { CardContext, CryptoCard, CryptoHomeAsk } from "@/lib/cards";
+import type { Approval, CardContext, CryptoCard, CryptoHomeAsk } from "@/lib/cards";
 import {
   addressNetworkHint,
   appCryptoWords,
@@ -35,6 +35,7 @@ import {
   looksLikeBep20,
   parseTokens,
   secondsLeft,
+  settleCryptoSend,
   shortAddress,
   tokenText,
   type CryptoActivity,
@@ -99,6 +100,17 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
   /** The "I've checked the address" tick, kept while the same send is being reviewed. */
   const sendChecked = useRef(false);
   const lastReceive = useRef(0);
+  /** The send just approved, kept in memory only: a lost answer is asked about with it. */
+  const lastSend = useRef<{ reference: string; approval: Approval } | null>(null);
+  /** A send whose answer was lost is being asked about: Send stays locked meanwhile. */
+  const [sendChecking, setSendChecking] = useState(false);
+  const alive = useRef(true);
+  useEffect(
+    () => () => {
+      alive.current = false;
+    },
+    [],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -200,6 +212,8 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
   };
 
   const settle = async (outcome: FlowOutcome, m: Mode, q: CryptoQuote) => {
+    // The approval is kept only while a lost answer is asked about.
+    if (outcome.state !== "unknown") lastSend.current = null;
     if (outcome.state === "cancelled") return;
     if (outcome.state === "done") {
       if (m === "buy") {
@@ -227,11 +241,36 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
       // Not confirmed: said in the chat (it stays there) and the holdings and
       // recent activity are read again, so a send shows as "Being checked".
       ctx.post(appCryptoWords(outcome.message));
+      const sent = m === "send" ? lastSend.current : null;
+      // Not awaited: only Send is locked while it is asked about, not the whole
+      // card. Started before the reload, so Send is never live in between.
+      if (sent && sent.reference === q.reference) void checkSend(sent);
       balanceChanged();
       await load();
       return;
     }
     setNote(appCryptoWords(outcome.message));
+  };
+
+  /**
+   * A send can't come back (audit 2, app-card-savings-R1): after a lost answer
+   * the SAME reference is asked about until the server says sent or not, and
+   * Send stays locked ("Checking…") meanwhile. Never a second send.
+   */
+  const checkSend = async (sent: { reference: string; approval: Approval }) => {
+    setSendChecking(true);
+    try {
+      const end = await settleCryptoSend(sent.reference, sent.approval, {
+        stopped: () => !alive.current,
+      });
+      if (!alive.current) return;
+      ctx.post(end.message);
+      balanceChanged();
+      await load();
+    } finally {
+      lastSend.current = null;
+      if (alive.current) setSendChecking(false);
+    }
   };
 
   const approve = async () => {
@@ -257,7 +296,14 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
         title:
           m === "buy" ? `Buy ${q.token}` : m === "sell" ? `Sell ${q.token}` : `Send ${q.token}`,
         execute:
-          m === "buy" ? cryptoBuyExecute : m === "sell" ? cryptoSellExecute : cryptoSendExecute,
+          m === "buy"
+            ? cryptoBuyExecute
+            : m === "sell"
+              ? cryptoSellExecute
+              : (reference: string, approval: Approval) => {
+                  lastSend.current = { reference, approval };
+                  return cryptoSendExecute(reference, approval);
+                },
         // Coins leaving a wallet: the PIN, always.
         ...(m === "buy" ? {} : { pinOnly: true }),
         working:
@@ -408,10 +454,10 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
         {canTrade && home.sendOpen && (
           <ActionButton
             icon={SendHorizontal}
-            disabled={busy || !usdt}
+            disabled={busy || sendChecking || !usdt}
             onClick={() => setMode("send")}
           >
-            Send
+            {sendChecking ? "Checking…" : "Send"}
           </ActionButton>
         )}
         {home.depositOpen && (
@@ -424,6 +470,12 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
       {busy && (
         <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
           <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> Working on it…
+        </p>
+      )}
+      {sendChecking && !busy && (
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> Checking your last send.
+          Please don’t send it again meanwhile.
         </p>
       )}
       {note && (

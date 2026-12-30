@@ -16,7 +16,9 @@ WHAT YOU CAN DO
 • Open an account right in the app in a couple of minutes
 
 HOW IT WORKS
-Your Nella account is a real Nigerian account, opened after identity checks and held with VFD Microfinance Bank. Fund it with a transfer from any bank, then spend from it in the chat. Your money is held by the bank, not by Nella.
+Your Nella account is a real Nigerian account, opened after identity checks and held with a CBN-licensed partner bank. Fund it with a transfer from any bank, then spend from it in the chat. Your money is held by the bank, not by Nella.
+
+Prefer WhatsApp? The same account works there too. Message Nella on +234 807 957 4994 and carry on in the chat.
 
 WHAT IT COSTS
 Every quote shows the fee before you approve. Many transfers are free, and the amount you approve is the amount that executes.
@@ -24,6 +26,6 @@ Every quote shows the fee before you approve. Many transfers are free, and the a
 SAFETY
 Approve payments with your 4-digit PIN, or for small amounts with your phone's biometrics — fingerprint, face or whatever your phone offers. Nella never asks for your PIN, OTP or bank password in a chat, an email or a phone call. Voice notes and photos are only read to understand your request and are not stored. Balances are hidden from screenshots and the recent-apps screen, and app lock opens Nella with your phone's biometrics or screen lock.
 
-Nella is a product of Lantid Creative LTD and Harrena Africa Synergy LTD. Banking services are provided by VFD Microfinance Bank.
+Nella is a product of Lantid Creative LTD and Harrena Africa Synergy LTD. Banking services are provided by our CBN-licensed partner bank.
 
 Support: support@usenella.com · WhatsApp +234 807 957 4994

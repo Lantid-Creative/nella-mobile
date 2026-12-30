@@ -525,6 +525,26 @@ function noticeNoPersonal(error: unknown): void {
     window.dispatchEvent(new CustomEvent(NO_PERSONAL_EVENT, { detail: error.message }));
 }
 
+/**
+ * Told whenever an authenticated call succeeds (audit2 security-api-5: a
+ * balance that failed to load is read again once Nella answers). Listeners
+ * must be cheap; one throwing never breaks the call.
+ */
+const authedOkListeners = new Set<() => void>();
+export function onAuthedSuccess(listener: () => void): () => void {
+  authedOkListeners.add(listener);
+  return () => authedOkListeners.delete(listener);
+}
+function noteAuthedOk(): void {
+  for (const listener of authedOkListeners) {
+    try {
+      listener();
+    } catch {
+      /* a listener never breaks a call */
+    }
+  }
+}
+
 /** An authenticated call: refreshes early, one silent refresh on 401, then signed out. */
 async function authed<T>(path: string, init: CallInit = {}): Promise<T> {
   await initSession();
@@ -536,10 +556,12 @@ async function authed<T>(path: string, init: CallInit = {}): Promise<T> {
   }
   const first = session;
   try {
-    return await call<T>(path, {
+    const out = await call<T>(path, {
       ...init,
       headers: { ...authHeaders(first.accessToken), ...(init.headers || {}) },
     });
+    noteAuthedOk();
+    return out;
   } catch (error) {
     noticeNoPersonal(error);
     if (!sessionRefused(error)) throw error;
@@ -616,7 +638,15 @@ export async function signIn(phone: string, pin: string): Promise<SignInResult> 
   }>("/api/mobile/v1/auth/login", {
     method: "POST",
     headers: { "x-nella-device": deviceId() },
-    body: JSON.stringify({ phone, pin, deviceId: deviceId() }),
+    // The same capabilities as signInWithPin (signin-code.ts; audit 2,
+    // app-auth-3), so every app login is on one path: the server answers a
+    // login without them from an unknown phone with update_required.
+    body: JSON.stringify({
+      phone,
+      pin,
+      deviceId: deviceId(),
+      capabilities: ["signin_code", "signin_code_reuse"],
+    }),
   });
   const grant = requireGrant(res);
   signedOutReason = null;

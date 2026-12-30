@@ -40,7 +40,7 @@ import { formatPhone } from "@/lib/mobile-ux";
 import { useTheme } from "@/lib/theme";
 import type { SettingsSection } from "@/components/settings/settings-sheet";
 import { EmailBadge } from "@/components/settings/email-flow";
-import { useEmailState } from "@/lib/customer-email";
+import { maskEmail, useEmailState } from "@/lib/customer-email";
 import { cryptoOfferedNow, knownCryptoOffer } from "@/lib/crypto-api";
 import { clearLimits, levelName, myLimits, nairaLimit } from "@/lib/limits";
 
@@ -89,6 +89,7 @@ export function ProfileSheet({
   onSettings,
   accounts,
   onLimits,
+  onPrivacy,
 }: {
   menu: boolean;
   setMenu: (open: boolean) => void;
@@ -112,6 +113,11 @@ export function ProfileSheet({
    * the upgrade screen itself, over the profile.
    */
   onLimits?: () => void;
+  /**
+   * Open Privacy & terms so that back returns to this profile
+   * (app-profile-email-9). Optional: without it the row just navigates.
+   */
+  onPrivacy?: () => void;
 }) {
   const theme = useTheme();
   const [raising, setRaising] = useState(false);
@@ -285,6 +291,7 @@ export function ProfileSheet({
                 {accounts}
               </section>
             ) : null}
+            <ConfirmEmailPrompt phone={user.phone} onConfirm={() => onSettings("email")} />
             <div className="my-3 h-px bg-border" />
             <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <span className="text-sm font-semibold" id="appearance-label">
@@ -450,7 +457,10 @@ export function ProfileSheet({
               <ProfileAction
                 icon={ScrollText}
                 label="Privacy & terms"
-                onClick={() => void navigate({ to: "/privacy" })}
+                onClick={() => {
+                  if (onPrivacy) onPrivacy();
+                  else void navigate({ to: "/privacy" });
+                }}
               />
               <ProfileAction
                 icon={CircleHelp}
@@ -495,6 +505,10 @@ export function ProfileSheet({
         {raising && (
           <Suspense fallback={<SheetSkeleton label="Opening Raise my limit" />}>
             <UpgradeSheet
+              onSupport={() => {
+                setRaising(false);
+                onOpen("support");
+              }}
               onClose={() => {
                 setRaising(false);
                 // A request may have been sent: read the level again.
@@ -506,6 +520,73 @@ export function ProfileSheet({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+const promptKey = (phone: string) => `nella.emailPrompt.${phone.replace(/\D/g, "").slice(-10)}`;
+
+/** Has this account's confirm-your-email prompt been seen on this phone? */
+export function emailPromptSeen(phone: string): boolean {
+  try {
+    return window.localStorage.getItem(promptKey(phone)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markEmailPromptSeen(phone: string): void {
+  try {
+    window.localStorage.setItem(promptKey(phone), "1");
+  } catch {
+    /* storage refused: it may show once more, nothing else */
+  }
+}
+
+/**
+ * One time, in the app only (app-profile-email-7): an email on file that was
+ * never confirmed gets a card at the top of the profile. Tapping it opens the
+ * Email step; either answer retires it. No WhatsApp or email is sent for it.
+ */
+export function ConfirmEmailPrompt({ phone, onConfirm }: { phone: string; onConfirm: () => void }) {
+  const email = useEmailState();
+  const [seen, setSeen] = useState(() => emailPromptSeen(phone));
+  if (seen || !email.available || !email.email || email.verified) return null;
+  const retire = () => {
+    markEmailPromptSeen(phone);
+    setSeen(true);
+  };
+  return (
+    <section
+      aria-label="Confirm your email"
+      className="flex items-start gap-3 rounded-2xl border border-primary/25 bg-primary/10 p-3"
+    >
+      <Mail aria-hidden className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold text-foreground">
+          Confirm {maskEmail(email.email)} to get your monthly wrap
+        </p>
+        <div className="mt-1 flex gap-2">
+          <Button
+            size="none"
+            className="h-11 px-4 text-sm font-semibold"
+            onClick={() => {
+              retire();
+              onConfirm();
+            }}
+          >
+            Confirm email
+          </Button>
+          <Button
+            variant="ghost"
+            size="none"
+            className="h-11 px-3 text-sm text-muted-foreground"
+            onClick={retire}
+          >
+            Not now
+          </Button>
+        </div>
+      </div>
+    </section>
   );
 }
 

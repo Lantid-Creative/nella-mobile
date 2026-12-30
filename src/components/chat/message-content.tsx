@@ -3,7 +3,7 @@ import { Check, Copy, ReceiptText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PaymentPreviewCard } from "@/components/payment-preview-card";
 import { naira, type Card, type ChatMsg } from "@/lib/chat-store";
-import { receiptToken } from "@/lib/bill-items";
+import { groupToken, receiptToken } from "@/lib/bill-items";
 import { Toast, useCopy } from "@/components/cards/parts";
 import { ReceiptImage } from "./receipt-image";
 
@@ -110,16 +110,19 @@ function ReceiptMessage({ card }: { card: Extract<Card, { kind: "receipt" }> }) 
       </div>
       <p className="mt-2 break-all text-2xl font-extrabold tabular-nums">{naira(card.amount)}</p>
       <dl className="mt-3 space-y-2 text-sm">
-        {card.rows.map(([key, value]) => (
-          <Row key={key} k={rowLabel(key, value, token)} v={rowValue(key, value)} />
-        ))}
+        {card.rows
+          // The token is shown once, in its Copy box below (audit 2, app-bills-9).
+          .filter(([, value]) => !token || value !== token.value)
+          .map(([key, value]) => (
+            <Row key={key} k={rowLabel(key, value, token)} v={rowValue(key, value)} />
+          ))}
       </dl>
       {token ? (
         <div className="mt-3 flex items-center gap-2 rounded-2xl bg-secondary px-3 py-2">
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-muted-foreground">{token.label}</p>
             <p className="selectable break-words font-mono text-sm font-bold tracking-wider">
-              {token.value}
+              {groupToken(token.value)}
             </p>
           </div>
           <Button
@@ -156,14 +159,56 @@ function rowLabel(key: string, value: string, token: { value: string } | null): 
 /** The server's own status words, said plainly. */
 function rowValue(key: string, value: string): string {
   if (key !== "Status") return value;
-  return value === "PENDING_TOKEN" ? "Paid — token on its way" : value;
+  return STATUS_WORDS[value.trim().toUpperCase()] ?? value;
 }
+
+/** Status codes a receipt opened from Activity can carry (audit 2, app-bills-10). */
+const STATUS_WORDS: Record<string, string> = {
+  PENDING_TOKEN: "Paid — token on its way",
+  BILL_UNKNOWN: "Being confirmed",
+  SWEEP_UNKNOWN: "Being confirmed",
+  PROCESSING: "Being confirmed",
+  UNCONFIRMED: "Being confirmed",
+  PENDING: "Being confirmed",
+  NEEDS_REFUND: "Money being returned",
+  REFUND_PENDING: "Money being returned",
+  REFUNDED: "Refunded",
+  FAILED: "Failed",
+  SUCCESS: "Successful",
+  SENT: "Successful",
+};
 
 function Row({ k, v }: { k: string; v: string }) {
   return (
     <div className="flex justify-between gap-4">
       <dt className="text-muted-foreground">{k}</dt>
-      <dd className="min-w-0 break-all text-right font-semibold text-foreground">{v}</dd>
+      <dd className="min-w-0 break-words text-right font-semibold text-foreground">
+        <KeepDigits text={v} />
+      </dd>
     </div>
+  );
+}
+
+/**
+ * An account or meter number is never split across lines ("012345678 / 9"
+ * at 360 px): each long run of digits stays on one line, and the words around
+ * it wrap normally.
+ */
+export function KeepDigits({ text }: { text: string }) {
+  const parts = text.split(/(\d{4,})/);
+  if (parts.length === 1) return <>{text}</>;
+  return (
+    <>
+      {parts.map((part, i) =>
+        // A very long run (a 30-digit session ID) may still wrap rather than overflow.
+        i % 2 === 1 && part.length <= 13 ? (
+          <span key={i} className="whitespace-nowrap tabular-nums">
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
+    </>
   );
 }

@@ -53,6 +53,15 @@ export function pickBillItem(items: MobileBillItem[], draft: PaymentDraft): Bill
     return item ? { kind: "item", item } : { kind: "none" };
   }
   if (draft.service === "electricity") {
+    // An option tapped from the provider's own list ("Eko Token Purchase") is
+    // that option: picked by its exact name or code before the meter-type
+    // words, or a provider whose names never say prepaid/postpaid loops on
+    // "Which option?" forever (audit 2, app-bills-1).
+    const tapped = squash(draft.plan);
+    if (tapped) {
+      const exact = items.filter((i) => squash(i.name) === tapped || squash(i.code) === tapped);
+      if (exact.length === 1) return { kind: "item", item: exact[0]! };
+    }
     const want = /post/i.test(draft.plan) ? "postpaid" : "prepaid";
     const matches = items.filter(
       (i) => i.name.toLowerCase().includes(want) || i.code.toLowerCase().includes(want),
@@ -77,6 +86,26 @@ export function pickBillItem(items: MobileBillItem[], draft: PaymentDraft): Bill
   });
   if (matches.length === 1) return { kind: "item", item: matches[0]! };
   return { kind: "choose", items: matches.length ? matches : offer };
+}
+
+/**
+ * The plan a recurring top-up form may pre-select for "1GB every month": one
+ * fixed-price plan whose name has that whole size AND the repeat's period.
+ * Anything less certain is left for the customer to choose (null).
+ */
+export function defaultTopupPlan(
+  items: readonly MobileBillItem[],
+  size: string,
+  repeat: "weekly" | "monthly",
+): MobileBillItem | null {
+  const wanted = planTokens(size).filter((t) => /^\d+(?:\.\d+)?(?:gb|mb|tb)$/.test(t));
+  if (wanted.length !== 1) return null;
+  const fits = items.filter((i) => {
+    if (!i.fixed || i.amountMinor <= 0) return false;
+    const have = new Set(planTokens(i.name));
+    return have.has(wanted[0]!) && have.has(repeat);
+  });
+  return fits.length === 1 ? fits[0]! : null;
 }
 
 /** How a server item is offered in chat: its name and, for fixed plans, its price. */
@@ -121,6 +150,32 @@ const billerWords = (name: string) =>
     .split(/[^a-z0-9]+/)
     .filter((word) => word && !GENERIC_BILLER_WORDS.has(word));
 
+/** The short names Nigerians use for the electricity companies. */
+const BILLER_ALIASES: Record<string, string> = {
+  ikedc: "ikeja",
+  ekedc: "eko",
+  ekedp: "eko",
+  aedc: "abuja",
+  ibedc: "ibadan",
+  phed: "port harcourt",
+  phedc: "port harcourt",
+  eedc: "enugu",
+  kedco: "kano",
+  jed: "jos",
+  jedc: "jos",
+  kaedco: "kaduna",
+  kaedc: "kaduna",
+  bedc: "benin",
+  yedc: "yola",
+};
+
+/** "Pay IKEDC prepaid" → "Pay ikeja prepaid"; "IKEDC_POST" → "ikeja post". */
+export function expandBillerAliases(label: string): string {
+  return label
+    .replace(/_/g, " ")
+    .replace(/\b[a-z]+\b/gi, (word) => BILLER_ALIASES[word.toLowerCase()] ?? word);
+}
+
 /**
  * The biller a typed or tapped name means, or null. "Ikeja Electric" finds
  * "Ikeja Prepaid" / "Ikeja Postpaid" (the live names), and `hint` (the meter
@@ -129,9 +184,15 @@ const billerWords = (name: string) =>
  */
 export function findBiller<T extends { name: string }>(
   billers: readonly T[],
-  label: string,
+  rawLabel: string,
   hint = "",
 ): T | null {
+  // "IKEDC" is Ikeja, "AEDC" Abuja: Nella's own example prompt uses the short
+  // names, and the live list never does (audit 2, app-bills-R2).
+  const typed = squash(rawLabel);
+  const exactTyped = typed ? billers.find((b) => squash(b.name) === typed) : undefined;
+  if (exactTyped) return exactTyped;
+  const label = expandBillerAliases(rawLabel);
   const want = squash(label);
   if (!want) return null;
   const exact = billers.find((b) => squash(b.name) === want);
@@ -168,6 +229,15 @@ export function meterTypeIn(billerName: string): "Prepaid" | "Postpaid" | "" {
 
 // ---------------------------------------------------------------------------
 // The code on a receipt the customer has to type somewhere else.
+
+/**
+ * "12345678901234567890" → "1234 5678 9012 3456 7890": a token is keyed into
+ * the meter four digits at a time. Only for display; Copy copies the raw value.
+ */
+export function groupToken(value: string): string {
+  const raw = value.trim();
+  return /^\d{8,}$/.test(raw) ? raw.replace(/(\d{4})(?=\d)/g, "$1 ") : raw;
+}
 
 /**
  * A prepaid meter token (or an exam PIN) among a receipt's rows. The server

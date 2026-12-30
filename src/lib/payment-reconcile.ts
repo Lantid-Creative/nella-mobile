@@ -58,8 +58,10 @@ export const PENDING_BLOCK_MS = 15 * 60_000;
 
 export const PROCESSING_MESSAGE =
   "Your payment is being confirmed by the bank. Don’t send it again — I’ll update you here, or check Activity & receipts.";
+// Not "Nella can't be reached": the phone is often online and only the
+// answer was lost (audit 2, app-chat-transfers-11).
 export const UNKNOWN_MESSAGE =
-  "I couldn’t confirm that payment yet because Nella can’t be reached. Don’t send it again — I’ll check again when you’re back online, or look in Activity & receipts.";
+  "I couldn’t confirm that payment yet. Don’t send it again — I’ll keep checking and update you here, or look in Activity & receipts.";
 const DONE_MESSAGE = "Your payment went through.";
 const SCHEDULED_MESSAGE = "Your transfer is scheduled. Nothing has been sent yet.";
 const FAILED_MESSAGE = "That payment didn’t go through. No money left your account.";
@@ -117,6 +119,10 @@ export function blockingPending(phone: string, now = Date.now()): PendingPayment
   if (!record || record.phone !== phone) return null;
   return now - record.startedAt < PENDING_BLOCK_MS ? record : null;
 }
+
+/** What a new payment says while `blockingPending` holds it back. */
+export const pendingBlockText = (reference: string): string =>
+  `Your last payment (${reference}) is still being confirmed. To make sure nothing is sent twice, wait for it to settle or check Activity & receipts before paying again.`;
 
 // ---------------------------------------------------------------------------
 // Reading the server's answers
