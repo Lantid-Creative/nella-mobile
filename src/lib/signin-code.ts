@@ -21,6 +21,8 @@ import { secureGet, secureRemove, secureSet } from "./secure-store";
 
 const BASE = "/api/mobile/v1/auth";
 export const SIGNIN_CODE_CAPABILITY = "signin_code";
+/** With it, a PIN typed again while a code is live reuses that code (no new message, no budget). */
+export const SIGNIN_CODE_REUSE_CAPABILITY = "signin_code_reuse";
 export const SIGNIN_CODE_LENGTH = 6;
 
 export type SignInOutcome =
@@ -32,6 +34,8 @@ export type SignInOutcome =
       message: string;
       /** How the code went. The server says "sms" when it did; anything else is WhatsApp. */
       channel: "whatsapp" | "sms";
+      /** No new code was sent: the one already sent still works (`expiresIn` = seconds left). */
+      reused: boolean;
     };
 
 type LoginReply = {
@@ -41,6 +45,7 @@ type LoginReply = {
   expiresIn?: unknown;
   message?: unknown;
   channel?: unknown;
+  reused?: unknown;
   accessToken?: unknown;
   refreshToken?: unknown;
   user?: unknown;
@@ -56,11 +61,22 @@ async function adopt(res: LoginReply): Promise<PublicUser> {
 }
 
 /** PIN sign-in that may stop at the code step. Refusals throw ApiError, as signIn() does. */
-export async function signInWithPin(phone: string, pin: string): Promise<SignInOutcome> {
+export async function signInWithPin(
+  phone: string,
+  pin: string,
+  /** `resend`: only when the customer tapped "Send the code again" (a new code, counted). */
+  options: { resend?: boolean } = {},
+): Promise<SignInOutcome> {
   const deviceId = await currentDeviceId();
   const res = await apiPublic<LoginReply | null>(`${BASE}/login`, {
     method: "POST",
-    body: JSON.stringify({ phone, pin, deviceId, capabilities: [SIGNIN_CODE_CAPABILITY] }),
+    body: JSON.stringify({
+      phone,
+      pin,
+      deviceId,
+      capabilities: [SIGNIN_CODE_CAPABILITY, SIGNIN_CODE_REUSE_CAPABILITY],
+      ...(options.resend ? { resend: true } : {}),
+    }),
   });
   if (res && res.ok === false && res.code === "code_required") {
     if (typeof res.loginToken !== "string" || !res.loginToken)
@@ -72,6 +88,7 @@ export async function signInWithPin(phone: string, pin: string): Promise<SignInO
       expiresIn: Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 600,
       message: typeof res.message === "string" ? res.message : "",
       channel: res.channel === "sms" ? "sms" : "whatsapp",
+      reused: res.reused === true,
     };
   }
   // adoptSession refuses anything that is not a real grant (requireGrant).

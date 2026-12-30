@@ -164,6 +164,8 @@ export interface AuthPhrases {
     newPhoneSaySms: string;
     /** "Send the code again" after the app was reopened: the PIN is never kept, so it is asked again. */
     pinForNewCode: string;
+    /** The server reused the live code: nothing new was sent. */
+    codeStillWorks: string;
     noPin: string;
     getHelp: string;
   };
@@ -214,6 +216,8 @@ export interface AuthPhrases {
     logInNew: string;
     /** The notice on the log-in screen after "Log in with my new PIN". */
     tryNewPin: string;
+    /** The reset did go through (server: already_reset). */
+    wasReset: string;
   };
 }
 
@@ -287,6 +291,8 @@ const en: AuthPhrases = {
     signingIn: "Signing you in…",
     newPhoneSaySms: "This is a new phone for your account. I sent a code to your number by SMS.",
     pinForNewCode: "Enter your PIN again and I will send a new code.",
+    codeStillWorks:
+      "This is a new phone for your account. The code I already sent you still works.",
     noPin: "This account has no PIN yet. Tap Get help and our team will set one up with you.",
     getHelp: "Get help",
   },
@@ -386,6 +392,7 @@ const en: AuthPhrases = {
     logInNew: "Log in with my new PIN",
     tryNewPin:
       "If your PIN was changed, your new PIN works now. If it does not, tap Forgot PIN and reset it again.",
+    wasReset: "Your PIN was reset. Log in with your new PIN.",
   },
 };
 
@@ -456,6 +463,8 @@ const pcm: AuthPhrases = {
     signingIn: "E dey sign you in…",
     newPhoneSaySms: "This phone new for your account. I don send code go your number by SMS.",
     pinForNewCode: "Put your PIN again and I go send new code.",
+    codeStillWorks:
+      "This phone new for your account. The code wey I don send you before still dey work.",
     noPin: "This account never get PIN. Tap Get help and our team go set am with you.",
     getHelp: "Get help",
   },
@@ -547,6 +556,7 @@ const pcm: AuthPhrases = {
     logInNew: "Log in with my new PIN",
     tryNewPin:
       "If your PIN don change, your new PIN go work now. If e no work, tap Forgot PIN and reset am again.",
+    wasReset: "Your PIN don reset. Log in with your new PIN.",
   },
 };
 
@@ -617,6 +627,8 @@ const ha: AuthPhrases = {
     signingIn: "Ana shigar da ku…",
     newPhoneSaySms: "Wannan sabuwar waya ce ga asusunku. Na aiko muku da lamba ta SMS.",
     pinForNewCode: "Ku sake shigar da PIN dinku, zan aiko da sabuwar lamba.",
+    codeStillWorks:
+      "Wannan sabuwar waya ce ga asusunku. Lambar da na riga na aiko muku tana aiki har yanzu.",
     noPin:
       "Wannan asusun ba shi da PIN tukuna. Ku danna Nemi taimako, ma'aikatanmu za su saita shi tare da ku.",
     getHelp: "Nemi taimako",
@@ -713,6 +725,7 @@ const ha: AuthPhrases = {
     logInNew: "Shiga da sabon PIN dina",
     tryNewPin:
       "Idan an canza PIN dinku, sabon PIN dinku zai yi aiki yanzu. Idan bai yi ba, ku danna Kun manta PIN ku sake saita shi.",
+    wasReset: "An sake saita PIN dinku. Ku shiga da sabon PIN dinku.",
   },
 };
 
@@ -783,6 +796,7 @@ const yo: AuthPhrases = {
     newPhoneSaySms:
       "Fóònù tuntun ni èyí fún àkáǹtì yín. Mo ti fi kóòdù ránṣẹ́ sí nọ́ńbà yín nípasẹ̀ SMS.",
     pinForNewCode: "Ẹ tún tẹ PIN yín, màá sì fi kóòdù tuntun ránṣẹ́.",
+    codeStillWorks: "Fóònù tuntun ni èyí fún àkáǹtì yín. Kóòdù tí mo ti fi ránṣẹ́ tẹ́lẹ̀ ṣì ń ṣiṣẹ́.",
     noPin: "Àkáǹtì yìí kò tíì ní PIN. Ẹ tẹ Gba ìrànlọ́wọ́, àwọn òṣìṣẹ́ wa yóò ṣètò rẹ̀ pẹ̀lú yín.",
     getHelp: "Gba ìrànlọ́wọ́",
   },
@@ -878,6 +892,7 @@ const yo: AuthPhrases = {
     logInNew: "Wọlé pẹ̀lú PIN tuntun mi",
     tryNewPin:
       "Tí PIN yín bá ti yí padà, PIN tuntun yín yóò ṣiṣẹ́ báyìí. Tí kò bá ṣiṣẹ́, ẹ tẹ Ẹ gbàgbé PIN kí ẹ sì tún un ṣe.",
+    wasReset: "A ti tún PIN yín ṣe. Ẹ wọlé pẹ̀lú PIN tuntun yín.",
   },
 };
 
@@ -948,6 +963,8 @@ const ig: AuthPhrases = {
     signingIn: "Ana abanye gị…",
     newPhoneSaySms: "Nke a bụ ekwentị ọhụrụ maka akaụntụ gị. Ejirila m SMS zipụ koodu na nọmba gị.",
     pinForNewCode: "Tinye PIN gị ọzọ, m ga-ezipu koodu ọhụrụ.",
+    codeStillWorks:
+      "Nke a bụ ekwentị ọhụrụ maka akaụntụ gị. Koodu m zipụrụ gị na mbụ ka na-arụ ọrụ.",
     noPin: "Akaụntụ a enwebeghị PIN. Pịa Nweta enyemaka, ndị otu anyị ga-eso gị tọọ ya.",
     getHelp: "Nweta enyemaka",
   },
@@ -1040,6 +1057,7 @@ const ig: AuthPhrases = {
     logInNew: "Jiri PIN ọhụrụ m banye",
     tryNewPin:
       "Ọ bụrụ na agbanwere PIN gị, PIN ọhụrụ gị ga-arụ ọrụ ugbu a. Ọ bụrụ na ọ naghị, pịa Ị chefuru PIN wee tọgharịa ya ọzọ.",
+    wasReset: "Atọgharịala PIN gị. Jiri PIN ọhụrụ gị banye.",
   },
 };
 

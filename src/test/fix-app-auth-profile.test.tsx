@@ -177,7 +177,7 @@ describe("sign-up wording", () => {
     const shown = signup.signupProblem("not_opened", 'Reply "support" and we will help.').message;
     expect(shown).not.toMatch(/reply/i);
     expect(shown).toMatch(/try again/i);
-    expect(signup.OPENING_TIMEOUT).toMatch(/may already be open/);
+    expect(signup.OPENING_TIMEOUT).toMatch(/may still be opening/);
     expect(signup.OPENING_TIMEOUT).not.toMatch(/connection/);
   });
 
@@ -190,6 +190,78 @@ describe("sign-up wording", () => {
       expect("openOnWhatsApp" in t.login).toBe(false);
     }
     expect(JSON.stringify(AUTH_PHRASES.ha)).not.toMatch(/[ɓɗƙƴƁƊƘƳ]/);
+  });
+});
+
+describe("server contract (signup S3)", () => {
+  const answer = (body: unknown, status = 200) => {
+    const fetchMock = vi.fn((_url: RequestInfo | URL, _init?: RequestInit) =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+  const details = {
+    signupToken: "t".repeat(32),
+    nin: "12345678901",
+    dob: "1990-03-07",
+    bvn: "22345678901",
+    address: "12 Adeola Odeku Street, Lagos",
+    pin: "1357",
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("waits about 55 s for the bank, and says so while waiting", () => {
+    expect(signup.COMPLETE_TIMEOUT_MS).toBe(55_000);
+    expect(src("src/lib/signup.ts")).toMatch(/COMPLETE_TIMEOUT_MS,\s*\)\.catch/);
+    expect(AUTH_PHRASES.en.signup.openingSlow).toMatch(/up to a minute/);
+  });
+
+  it.each(["bank_pending", "bank_busy", "with_team", "account_on_other_number", "in_progress"])(
+    "shows the server's sentence for %s and stays on the last step",
+    async (code) => {
+      const message = `Server words for ${code}. Try again in 3 minutes.`;
+      answer({ ok: false, code, message, retryAfterSeconds: 180 });
+      const err = await signup.completeSignup(details).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(signup.SignupError);
+      expect((err as InstanceType<typeof signup.SignupError>).message).toBe(message);
+      expect((err as InstanceType<typeof signup.SignupError>).step).toBeNull();
+    },
+  );
+
+  it("tells a wrong code (type it again, tries left) from a code that is finished", async () => {
+    answer({ ok: false, code: "invalid_code", channel: "sms", triesLeft: 3 });
+    const wrong = (await signup
+      .verifySignup("08011110007", "123456")
+      .catch((e: unknown) => e)) as Error;
+    expect(wrong.message).toMatch(/type it again\. 3 tries left/);
+    expect(wrong.message).not.toMatch(/WhatsApp/);
+    answer({ ok: false, code: "code_expired", message: "x" });
+    const over = (await signup
+      .verifySignup("08011110007", "123456")
+      .catch((e: unknown) => e)) as Error;
+    expect(over.message).toMatch(/Send the code again/);
+  });
+
+  it("keeps the server's wait for a rate limit answered as a refusal", async () => {
+    const message = "Too many codes for this number. Try again in 42 minutes.";
+    answer({ ok: false, code: "rate_limited", message, retryAfterSeconds: 2520 });
+    const err = (await signup.startSignup("08011110007").catch((e: unknown) => e)) as Error;
+    expect(err.message).toBe(message);
+  });
+
+  it("log-in screen: a reused code is said to still work, resend only from the button", () => {
+    const auth = src("src/routes/auth.tsx");
+    expect(auth).toContain("void login(heldPin.current, true)");
+    expect(auth).toContain("signInWithPin(normalized, value, { resend })");
+    expect(auth).toContain("t.login.codeStillWorks");
+    for (const t of Object.values(AUTH_PHRASES))
+      expect(t.login.codeStillWorks && t.forgot.wasReset).toBeTruthy();
   });
 });
 
@@ -225,6 +297,18 @@ describe("forgot PIN", () => {
     expect(alert.textContent).toMatch(/may already be changed/);
     press("Log in with my new PIN");
     expect(onUseSignIn).toHaveBeenCalledWith("08011110007", expect.stringMatching(/new PIN/));
+  });
+
+  it("treats already_reset as success: straight to log in, saying the PIN was reset", async () => {
+    pinResetComplete.mockRejectedValue(new ApiError(409, "already_reset", "Already used."));
+    const onUseSignIn = await toLastStep();
+    await waitFor(() =>
+      expect(onUseSignIn).toHaveBeenCalledWith(
+        "08011110007",
+        "Your PIN was reset. Log in with your new PIN.",
+      ),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps a plain refusal as it is (wrong NIN goes back to the NIN)", async () => {

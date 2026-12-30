@@ -270,6 +270,16 @@ export function ForgotPinFlow({
         onUseSignIn?.(normalized, `${message} Log in with your new PIN.`);
       }
     } catch (err) {
+      // The first try went through and its answer was lost (409 already_reset):
+      // that is success. Straight to log in, saying so.
+      if (!signedIn && err instanceof ApiError && err.code === "already_reset" && onUseSignIn) {
+        setPin("");
+        setPinConfirm("");
+        setNin("");
+        setBvn("");
+        onUseSignIn(normalized, t.forgot.wasReset);
+        return;
+      }
       // After a call that got no answer, "your reset timed out" on the retry
       // most likely means the first one went through.
       const spent = unsure && err instanceof ApiError && err.code === "invalid_token";

@@ -113,6 +113,8 @@ function AuthPage() {
   const [challenge, setChallenge] = useState<{
     loginToken: string;
     channel: "whatsapp" | "sms";
+    /** The server sent nothing new: the code already sent still works. */
+    reused?: boolean;
   } | null>(null);
   const heldPin = useRef("");
   const phoneNow = useRef(phone);
@@ -182,7 +184,7 @@ function AuthPage() {
     };
   }, [navigate]);
 
-  const login = async (value: string) => {
+  const login = async (value: string, resend = false) => {
     if (busy) return;
     setError("");
     setNeedsPinHelp(false);
@@ -194,16 +196,17 @@ function AuthPage() {
     setBusy(true);
     markAction("signin_pin");
     try {
-      const res = await signInWithPin(normalized, value);
+      const res = await signInWithPin(normalized, value, { resend });
       if (res.step === "code") {
         // Right PIN, new phone: the code step.
         heldPin.current = value;
         setPin("");
         setCode("");
-        setResendAt(Date.now() + RESEND_AFTER_SEC * 1000);
+        // A reused code was sent a while ago: "Send the code again" is there at once.
+        setResendAt(res.reused && !resend ? 0 : Date.now() + RESEND_AFTER_SEC * 1000);
         setNow(Date.now());
         setNotice("");
-        setChallenge({ loginToken: res.loginToken, channel: res.channel });
+        setChallenge({ loginToken: res.loginToken, channel: res.channel, reused: res.reused });
         void saveSignInHold({
           phone: normalized,
           loginToken: res.loginToken,
@@ -270,7 +273,7 @@ function AuthPage() {
   /** "Send the code again": needs the PIN, which is never kept across a reload. */
   const resendCode = () => {
     if (heldPin.current) {
-      void login(heldPin.current);
+      void login(heldPin.current, true);
       return;
     }
     setError("");
@@ -404,7 +407,11 @@ function AuthPage() {
 
   const name = known?.firstName;
   // Where the code went: WhatsApp, unless the server says it went by SMS.
-  const newPhoneSay = challenge?.channel === "sms" ? t.login.newPhoneSaySms : t.login.newPhoneSay;
+  const newPhoneSay = challenge?.reused
+    ? t.login.codeStillWorks
+    : challenge?.channel === "sms"
+      ? t.login.newPhoneSaySms
+      : t.login.newPhoneSay;
   return (
     <main className="auth-surface flex min-h-dvh flex-col">
       <section className="splash-surface relative overflow-hidden px-6 pb-16 pt-[max(1rem,env(safe-area-inset-top))] text-white">
@@ -457,7 +464,9 @@ function AuthPage() {
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
             {challenge
-              ? `${newPhoneSay} ${t.common.codeExpires}`
+              ? challenge.reused
+                ? newPhoneSay
+                : `${newPhoneSay} ${t.common.codeExpires}`
               : known
                 ? t.login.subKnown
                 : t.login.subNew}

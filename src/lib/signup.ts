@@ -341,7 +341,7 @@ export function toSignupError(err: unknown): SignupError {
   if (err instanceof ApiError) {
     const known = CODES[err.code];
     if (known) {
-      const said = err.code === "rate_limited" && appWords(err.message) ? err.message : "";
+      const said = SERVER_WORDS.has(err.code) ? appWords(err.message) : "";
       return new SignupError(err.code, said || known.message, known.step);
     }
     if (err.status >= 500 || err.status === 0)
@@ -376,13 +376,30 @@ function settle<T>(res: Outcome<T>): T {
       message,
       field,
       sms,
+      triesLeft,
     } = res as {
       code?: string;
       message?: string;
       field?: string;
       sms?: boolean;
+      triesLeft?: unknown;
     };
     const known = CODES[code];
+    if (SERVER_WORDS.has(code))
+      throw new SignupError(
+        code,
+        appWords(message) || known?.message || NOT_OPENED,
+        known?.step ?? null,
+        sms === true,
+      );
+    // A wrong code that can be typed again (the server says how many tries
+    // are left); out of time or tries is `code_expired`.
+    if (code === "invalid_code" && typeof triesLeft === "number" && triesLeft > 0)
+      throw new SignupError(
+        code,
+        `That code isn't right. Check the digits and type it again. ${triesLeft} ${triesLeft === 1 ? "try" : "tries"} left.`,
+        "otp",
+      );
     // The bank refused one answer (`not_opened` + field): straight back to
     // that step, in the app's own words; everything else typed is kept.
     const byField = !known && field ? FIELD_PROBLEM[field] : undefined;
@@ -399,12 +416,32 @@ function settle<T>(res: Outcome<T>): T {
   return res as T;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
+/**
+ * How long the app waits for /signup/complete. The server waits for the bank
+ * up to about 48 s and the proxy cuts at 60 s (contract: "signup (server S3)").
+ */
+export const COMPLETE_TIMEOUT_MS = 55_000;
+
+/**
+ * Codes whose sentence is the server's to write: it knows the wait and the
+ * case (contract: "signup (server S3)"). None of them moves the customer off
+ * the last step, so everything typed is kept.
+ */
+const SERVER_WORDS = new Set([
+  "bank_pending",
+  "bank_busy",
+  "with_team",
+  "account_on_other_number",
+  "in_progress",
+  "rate_limited",
+]);
+
+async function post<T>(path: string, body: unknown, timeoutMs = 30_000): Promise<T> {
   try {
     const res = await apiPublic<Outcome<T>>(`${BASE}${path}`, {
       method: "POST",
       body: JSON.stringify(body),
-      timeoutMs: 30_000,
+      timeoutMs,
     });
     return settle(res);
   } catch (err) {
@@ -636,7 +673,7 @@ export interface SignupDetails {
 
 /** Said when the last step got no answer in time: the account may be open already. */
 export const OPENING_TIMEOUT =
-  "This is taking longer than usual. Your account may already be open. Wait a minute and tap “Open my account” again, or go back and log in with your number and the PIN you just chose.";
+  "This is taking longer than usual. Your account may still be opening. Wait a minute and tap “Open my account” again, or go back and log in with your number and the PIN you just chose.";
 
 /** Validate locally (same rules as the server), then open the account. */
 export async function completeSignup(details: SignupDetails): Promise<SignupSession> {
@@ -654,16 +691,20 @@ export async function completeSignup(details: SignupDetails): Promise<SignupSess
   const referral = details.referral ? cleanReferral(details.referral) : undefined;
   if (referral === null)
     throw new SignupError("invalid_referral", CODES["invalid_referral"]!.message, "referral");
-  const res = await post<Partial<SignupSession>>("/complete", {
-    signupToken: details.signupToken,
-    nin: details.nin,
-    dob: details.dob,
-    bvn: details.bvn,
-    address,
-    pin: details.pin,
-    ...(referral ? { referral } : {}),
-  }).catch((err: unknown) => {
-    // No answer in 30 seconds is not a "no": the bank may still be opening
+  const res = await post<Partial<SignupSession>>(
+    "/complete",
+    {
+      signupToken: details.signupToken,
+      nin: details.nin,
+      dob: details.dob,
+      bvn: details.bvn,
+      address,
+      pin: details.pin,
+      ...(referral ? { referral } : {}),
+    },
+    COMPLETE_TIMEOUT_MS,
+  ).catch((err: unknown) => {
+    // No answer in 55 seconds is not a "no": the bank may still be opening
     // the account, so the customer is told that instead of "check your connection".
     if (err instanceof SignupError && err.code === "timeout")
       throw new SignupError("timeout", OPENING_TIMEOUT, null);

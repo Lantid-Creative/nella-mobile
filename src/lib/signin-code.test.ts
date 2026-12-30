@@ -40,6 +40,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("signInWithPin, code reuse", () => {
+  it("reads a reused code and its time left, and sends resend only when asked", async () => {
+    route(() =>
+      json({
+        ok: false,
+        code: "code_required",
+        loginToken: "hold-2",
+        expiresIn: 412,
+        reused: true,
+      }),
+    );
+    const out = await signInWithPin("08030000901", "1357");
+    expect(out).toMatchObject({ step: "code", loginToken: "hold-2", expiresIn: 412, reused: true });
+    await signInWithPin("08030000901", "1357", { resend: true });
+    expect(bodyOf(1)["resend"]).toBe(true);
+  });
+});
+
 describe("signInWithPin", () => {
   it("tells the server it can show the code step, and signs straight in on a known phone", async () => {
     route(() => json(SESSION));
@@ -49,8 +67,10 @@ describe("signInWithPin", () => {
     expect(bodyOf(0)).toMatchObject({
       phone: "08030000901",
       pin: "1357",
-      capabilities: ["signin_code"],
+      capabilities: ["signin_code", "signin_code_reuse"],
     });
+    // "resend" is sent only when the customer asks for another code.
+    expect("resend" in bodyOf(0)).toBe(false);
     expect(String(bodyOf(0)["deviceId"])).toMatch(/^[0-9a-f]{32}$/);
     expect(currentUser()?.phone).toBe("2348030000901");
   });
@@ -72,6 +92,7 @@ describe("signInWithPin", () => {
       expiresIn: 600,
       message: "We sent a code to your WhatsApp.",
       channel: "whatsapp",
+      reused: false,
     });
     expect(currentUser()).toBeNull();
     // Signing in writes neither the PIN nor the hold token; the log-in screen
