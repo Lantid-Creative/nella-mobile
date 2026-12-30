@@ -35,9 +35,9 @@ function TermsPage() {
       <section>
         <h2>Who we are</h2>
         <p>
-          Nella is a product of Lantid Creative LTD. Your account and the payment services you use
-          through Nella are provided with VFD Microfinance Bank, which is licensed by the Central
-          Bank of Nigeria. Nella is not itself a bank.
+          Nella is a product of Lantid Creative LTD and Harrena Africa Synergy LTD. Your account and
+          the payment services you use through Nella are provided with VFD Microfinance Bank, which
+          is licensed by the Central Bank of Nigeria. Nella is not itself a bank.
         </p>
       </section>
 

@@ -3587,7 +3587,7 @@ function ChatPage() {
                 </Button>
               )}
               <p className="mt-3 text-xs text-muted-foreground">
-                Nella is a product of Lantid Creative LTD
+                Nella is a product of Lantid Creative LTD and Harrena Africa Synergy LTD
               </p>
             </div>
           ) : (

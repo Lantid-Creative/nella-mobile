@@ -37,9 +37,10 @@ function PrivacyPage() {
       <section>
         <h2>Who we are</h2>
         <p>
-          Nella is a product of Lantid Creative LTD. Banking services — the account your money sits
-          in and the transfers and bill payments you make — are provided by VFD Microfinance Bank.
-          We are the data controller for the information described here.
+          Nella is a product of Lantid Creative LTD and Harrena Africa Synergy LTD. Banking services
+          — the account your money sits in and the transfers and bill payments you make — are
+          provided by VFD Microfinance Bank. We are the data controller for the information
+          described here.
         </p>
       </section>
 
