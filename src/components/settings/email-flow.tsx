@@ -3,7 +3,15 @@
 // receipt ("Email me this receipt") when the email isn't confirmed yet, and
 // hands back to the receipt once it is. API: src/lib/customer-email.ts.
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { BadgeCheck, CircleAlert, Mail, MailCheck, PartyPopper, RotateCw } from "lucide-react";
+import {
+  BadgeCheck,
+  CircleAlert,
+  ClipboardPaste,
+  Mail,
+  MailCheck,
+  PartyPopper,
+  RotateCw,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,7 +20,7 @@ import {
   DialogTitle,
   SheetGrabber,
 } from "@/components/ui/dialog";
-import { DigitBoxes } from "@/components/auth-fields";
+import { DigitBoxes, codeFromText } from "@/components/auth-fields";
 import {
   EMAIL_CODE_LENGTH,
   EMAIL_CODE_TRIES,
@@ -223,14 +231,20 @@ export function EmailFlow({
     }
   };
 
-  const resend = async () => {
+  /** Ask the server for a code. `first`: nothing was sent in this sheet yet. */
+  const resend = async (first = false) => {
     setBusy(true);
     setNote(null);
     try {
       const r = await resendEmailCode();
       if (r.ok) {
         codeStarted(r.expiresIn);
-        setNote({ tone: "ok", text: "New code sent. The old one won’t work any more." });
+        setNote({
+          tone: "ok",
+          text: first
+            ? "Code sent. It usually arrives within a minute."
+            : "New code sent. The old one won’t work any more.",
+        });
         window.setTimeout(() => codeRef.current?.focus(), 0);
       } else if (r.code === "already_verified") {
         setStep("done");
@@ -244,6 +258,43 @@ export function EmailFlow({
       setBusy(false);
     }
   };
+
+  // "Paste code": reads the clipboard where the phone allows it; otherwise the
+  // boxes are focused so a long-press offers Paste (the field takes the digits
+  // out of whatever was copied).
+  const pasteCode = async () => {
+    let text = "";
+    try {
+      text = (await navigator.clipboard?.readText?.()) ?? "";
+    } catch {
+      /* not allowed here: fall back to the keyboard's own Paste */
+    }
+    const value = codeFromText(text, EMAIL_CODE_LENGTH);
+    if (value.length === EMAIL_CODE_LENGTH) {
+      setCode(value);
+      void check(value);
+      return;
+    }
+    codeRef.current?.focus();
+    setNote({
+      tone: "info",
+      text: text
+        ? "No 6-digit code in what you copied. Copy just the code from the email and try again."
+        : "Press and hold the boxes, then tap Paste.",
+    });
+  };
+
+  // Opened straight on the code step (a receipt asked for an unconfirmed
+  // email): send a fresh code, since none was sent from this sheet. Before
+  // 30 Dec 2026 the sheet said "we sent" without sending anything.
+  const autoSent = useRef(false);
+  useEffect(() => {
+    if (start !== "code" || autoSent.current || !state.email || state.verified) return;
+    autoSent.current = true;
+    void resend(true);
+    // Once, on open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const noteLine = note && (
     <p
@@ -363,7 +414,9 @@ export function EmailFlow({
           <div className="min-w-0">
             <p className="text-sm font-semibold text-foreground">Check your inbox</p>
             <p className="text-xs leading-snug text-muted-foreground">
-              Enter the 6-digit code we sent to{" "}
+              {busy && expiresAt === null
+                ? "Sending a 6-digit code to"
+                : "Enter the 6-digit code we sent to"}{" "}
               <span className="break-all font-semibold text-foreground">{state.email}</span>. Not
               there? Peek in spam or promotions.
             </p>
@@ -383,6 +436,15 @@ export function EmailFlow({
             if (v.length === EMAIL_CODE_LENGTH) void check(v);
           }}
         />
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 w-full gap-2"
+          disabled={busy || lockedOut || expired}
+          onClick={() => void pasteCode()}
+        >
+          <ClipboardPaste aria-hidden className="h-4 w-4" /> Paste code
+        </Button>
         {expiresIn !== null && expiresIn > 0 && !lockedOut && (
           <p className="text-xs tabular-nums text-muted-foreground" aria-live="off">
             This code works for {clock(expiresIn)} more.
@@ -417,7 +479,7 @@ export function EmailFlow({
               size="none"
               className="h-11 gap-1.5 px-0 font-bold text-primary"
               disabled={busy}
-              onClick={() => void resend()}
+              onClick={() => void resend(expiresAt === null)}
             >
               <RotateCw className="h-4 w-4" /> Send a new code
             </Button>
@@ -459,7 +521,7 @@ export function EmailFlow({
       </div>
       {!state.verified && (
         <p className="text-xs leading-snug text-muted-foreground">
-          Confirm it with the 6-digit code we emailed you. {EMAIL_WHY}
+          Confirm it with a 6-digit code we email you. {EMAIL_WHY}
         </p>
       )}
       {noteLine}
@@ -468,14 +530,17 @@ export function EmailFlow({
           className="h-11 w-full"
           disabled={busy}
           onClick={() => {
+            // A fresh code every time: an older one may have expired, and
+            // "Enter my code" used to open the boxes without sending anything.
             go("code");
             setExpiresAt(null);
             setResendAt(0);
             setTries(0);
             setCode("");
+            void resend(true);
           }}
         >
-          Enter my code
+          {busy ? "Sending code…" : "Send me a code"}
         </Button>
       )}
       {confirmRemove ? (

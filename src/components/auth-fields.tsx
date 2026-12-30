@@ -83,6 +83,20 @@ function NigeriaFlag() {
   );
 }
 
+/**
+ * The code inside copied text: a run of exactly `length` digits first
+ * ("403922 is your Nella email code", " 403922\n"), else every digit in it.
+ * "" when there is none. Pure.
+ */
+export function codeFromText(text: string, length: number): string {
+  const run = String(text || "").match(new RegExp(`(?<!\\d)\\d{${length}}(?!\\d)`));
+  return run
+    ? run[0]
+    : String(text || "")
+        .replace(/\D/g, "")
+        .slice(0, length);
+}
+
 export function DigitBoxes({
   label,
   length,
@@ -133,10 +147,18 @@ export function DigitBoxes({
         autoFocus={autoFocus}
         disabled={disabled && !keepFocus}
         aria-disabled={(disabled && keepFocus) || undefined}
-        maxLength={length}
+        // No maxLength: the browser cuts a paste to that many characters BEFORE
+        // onChange sees it, so " 403922" or "403922 is your code" lost digits.
+        // Digits are picked out and capped here instead.
         value={value}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
+        onPaste={(e) => {
+          e.preventDefault();
+          if (disabled) return;
+          const code = codeFromText(e.clipboardData.getData("text"), length);
+          if (code) onChange(code);
+        }}
         onChange={(e) => {
           if (disabled) return;
           onChange(e.target.value.replace(/\D/g, "").slice(0, length));
