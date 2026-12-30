@@ -126,6 +126,11 @@ export interface AuthPhrases {
     phoneNeeded: string;
     notKept: string;
     offline: string;
+    /** Back from the NIN step: the confirmed number would be thrown away. */
+    changeNumberAsk: string;
+    changeNumberWhy: string;
+    changeNumberYes: string;
+    changeNumberNo: string;
   };
   login: {
     bubbleNew: string;
@@ -146,7 +151,6 @@ export interface AuthPhrases {
     newHere: string;
     openAccount: string;
     openHint: string;
-    openOnWhatsApp: string;
     business: string;
     help: string;
     privacy: string;
@@ -156,6 +160,12 @@ export interface AuthPhrases {
     newPhoneSay: string;
     newPhoneTitle: string;
     signingIn: string;
+    /** The sign-in code went by SMS (only when the server says so). */
+    newPhoneSaySms: string;
+    /** "Send the code again" after the app was reopened: the PIN is never kept, so it is asked again. */
+    pinForNewCode: string;
+    noPin: string;
+    getHelp: string;
   };
   signup: {
     yourNumber: string;
@@ -177,6 +187,8 @@ export interface AuthPhrases {
     referralBad: string;
     open: string;
     opening: string;
+    /** Said under the button when the bank is slow on the last step. */
+    openingSlow: string;
     resumed: string;
     logInInstead: string;
     welcome: (name: string | null) => string;
@@ -197,6 +209,11 @@ export interface AuthPhrases {
     pinConfirm: StepWords;
     resetting: string;
     businessReset: string;
+    /** The last call got no answer: the PIN may or may not have changed. */
+    maybeChanged: string;
+    logInNew: string;
+    /** The notice on the log-in screen after "Log in with my new PIN". */
+    tryNewPin: string;
   };
 }
 
@@ -223,7 +240,7 @@ const en: AuthPhrases = {
     codeAsk: "Enter the 6-digit code",
     codeSent: (phone) => `I just sent a code to ${phone} on WhatsApp.`,
     codeExpires: "It expires in 10 minutes.",
-    codeNeeded: "Enter the 6-digit code from WhatsApp.",
+    codeNeeded: "Enter the 6-digit code.",
     neverAsksPin: "Nella never asks for your PIN in chat",
     pinMismatch: "Those two PINs don't match. Type the same 4 digits again.",
     weakPin: "Choose a PIN that is harder to guess. Avoid 1234, 0000 or your birth year.",
@@ -232,6 +249,11 @@ const en: AuthPhrases = {
     phoneNeeded: "Enter the phone number on your Nella account, e.g. 0803 123 4567.",
     notKept: "We compare it with what’s on your account. It isn’t kept on this phone.",
     offline: "Couldn’t reach Nella. Check your connection and try again.",
+    changeNumberAsk: "Use a different number?",
+    changeNumberWhy:
+      "Your number is already confirmed. Going back means confirming a number again with a new code.",
+    changeNumberYes: "Change number",
+    changeNumberNo: "Stay here",
   },
   login: {
     bubbleNew:
@@ -253,7 +275,6 @@ const en: AuthPhrases = {
     newHere: "New to Nella?",
     openAccount: "Open an account",
     openHint: "Have your NIN and BVN ready",
-    openOnWhatsApp: "or open one on WhatsApp",
     business: "I have a business on Nella",
     help: "Help",
     privacy: "Privacy",
@@ -264,6 +285,10 @@ const en: AuthPhrases = {
     newPhoneSay: "This is a new phone for your account. I sent a code to your WhatsApp.",
     newPhoneTitle: "Confirm it’s you",
     signingIn: "Signing you in…",
+    newPhoneSaySms: "This is a new phone for your account. I sent a code to your number by SMS.",
+    pinForNewCode: "Enter your PIN again and I will send a new code.",
+    noPin: "This account has no PIN yet. Tap Get help and our team will set one up with you.",
+    getHelp: "Get help",
   },
   signup: {
     yourNumber: "Your number",
@@ -313,6 +338,8 @@ const en: AuthPhrases = {
     referralBad: "Referral codes are 3 to 20 letters or digits. Check it, or leave it empty.",
     open: "Open my account",
     opening: "Opening your account…",
+    openingSlow:
+      "Still working. The bank can take up to a minute to open an account. Please keep this screen open.",
     resumed:
       "Welcome back. Your number is still confirmed. For your safety your NIN, BVN and PIN were not saved, so please enter them again.",
     logInInstead: "Log in instead",
@@ -354,6 +381,11 @@ const en: AuthPhrases = {
     },
     resetting: "Resetting your PIN…",
     businessReset: "Reset my business PIN",
+    maybeChanged:
+      "I couldn’t confirm that. Your PIN may already be changed. Try logging in with your new PIN. If it does not work, reset it again.",
+    logInNew: "Log in with my new PIN",
+    tryNewPin:
+      "If your PIN was changed, your new PIN works now. If it does not, tap Forgot PIN and reset it again.",
   },
 };
 
@@ -376,7 +408,7 @@ const pcm: AuthPhrases = {
     codeAsk: "Put the 6-digit code",
     codeSent: (phone) => `I just send code go ${phone} for WhatsApp.`,
     codeExpires: "E go expire for 10 minutes.",
-    codeNeeded: "Put the 6-digit code wey dey your WhatsApp.",
+    codeNeeded: "Put the 6-digit code.",
     neverAsksPin: "Nella no dey ever ask for your PIN for chat",
     pinMismatch: "The two PIN no match. Type the same 4 digits again.",
     weakPin: "Choose PIN wey hard to guess. No use 1234, 0000 or the year dem born you.",
@@ -386,6 +418,11 @@ const pcm: AuthPhrases = {
     phoneNeeded: "Put the phone number wey dey your Nella account, like 0803 123 4567.",
     notKept: "We dey compare am with wetin dey your account. We no dey keep am for this phone.",
     offline: "I no fit reach Nella. Check your network, then try again.",
+    changeNumberAsk: "You wan use another number?",
+    changeNumberWhy:
+      "Your number don confirm already. If you go back, you go confirm number again with new code.",
+    changeNumberYes: "Change number",
+    changeNumberNo: "Stay here",
   },
   login: {
     bubbleNew:
@@ -407,7 +444,6 @@ const pcm: AuthPhrases = {
     newHere: "You new for Nella?",
     openAccount: "Open account",
     openHint: "Carry your NIN and BVN come",
-    openOnWhatsApp: "or open am for WhatsApp",
     business: "I get business for Nella",
     help: "Help",
     privacy: "Privacy",
@@ -418,6 +454,10 @@ const pcm: AuthPhrases = {
     newPhoneSay: "This phone new for your account. I don send code go your WhatsApp.",
     newPhoneTitle: "Confirm say na you",
     signingIn: "E dey sign you in…",
+    newPhoneSaySms: "This phone new for your account. I don send code go your number by SMS.",
+    pinForNewCode: "Put your PIN again and I go send new code.",
+    noPin: "This account never get PIN. Tap Get help and our team go set am with you.",
+    getHelp: "Get help",
   },
   signup: {
     yourNumber: "Your number",
@@ -463,6 +503,8 @@ const pcm: AuthPhrases = {
     referralBad: "Referral code na 3 to 20 letters or digits. Check am, or leave am empty.",
     open: "Open my account",
     opening: "E dey open your account…",
+    openingSlow:
+      "E still dey work. Bank fit take reach one minute to open account. Abeg leave this screen open.",
     resumed:
       "Welcome back. Your number still confirm. For your safety we no save your NIN, BVN and PIN, so abeg put them again.",
     logInInstead: "Log in instead",
@@ -500,6 +542,11 @@ const pcm: AuthPhrases = {
     pinConfirm: { say: "One more time, make we sure.", ask: "Confirm your new PIN", why: "" },
     resetting: "E dey reset your PIN…",
     businessReset: "Reset my business PIN",
+    maybeChanged:
+      "I no fit confirm am. Your PIN fit don change already. Try log in with your new PIN. If e no work, reset am again.",
+    logInNew: "Log in with my new PIN",
+    tryNewPin:
+      "If your PIN don change, your new PIN go work now. If e no work, tap Forgot PIN and reset am again.",
   },
 };
 
@@ -522,7 +569,7 @@ const ha: AuthPhrases = {
     codeAsk: "Ku shigar da lambar mai lambobi 6",
     codeSent: (phone) => `Na aiko muku da lamba zuwa ${phone} a WhatsApp.`,
     codeExpires: "Za ta kare cikin minti 10.",
-    codeNeeded: "Ku shigar da lambar mai lambobi 6 daga WhatsApp.",
+    codeNeeded: "Ku shigar da lambar mai lambobi 6.",
     neverAsksPin: "Nella ba ta taba tambayar PIN dinku a hira",
     pinMismatch: "PIN din biyu ba su yi daidai ba. Ku sake rubuta lambobi 4 iri daya.",
     weakPin: "Ku zabi PIN mai wuyar ganewa. Ku guji 1234, 0000 ko shekarar haihuwarku.",
@@ -532,6 +579,11 @@ const ha: AuthPhrases = {
     phoneNeeded: "Ku shigar da lambar wayar asusunku na Nella, misali 0803 123 4567.",
     notKept: "Muna kwatanta shi da abin da ke kan asusunku. Ba a ajiye shi a wannan wayar.",
     offline: "Ba a samu Nella ba. Ku duba intanet dinku, sai ku sake gwadawa.",
+    changeNumberAsk: "Kuna son amfani da wata lamba?",
+    changeNumberWhy:
+      "An riga an tabbatar da lambarku. Idan kuka koma baya, sai kun sake tabbatar da lamba da sabuwar lamba ta sirri.",
+    changeNumberYes: "Canza lamba",
+    changeNumberNo: "Ku tsaya a nan",
   },
   login: {
     bubbleNew:
@@ -553,7 +605,6 @@ const ha: AuthPhrases = {
     newHere: "Sababbi ne a Nella?",
     openAccount: "Bude asusu",
     openHint: "Ku shirya NIN da BVN dinku",
-    openOnWhatsApp: "ko ku bude a WhatsApp",
     business: "Ina da kasuwanci a Nella",
     help: "Taimako",
     privacy: "Sirri",
@@ -564,6 +615,11 @@ const ha: AuthPhrases = {
     newPhoneSay: "Wannan sabuwar waya ce ga asusunku. Na aiko muku da lamba a WhatsApp.",
     newPhoneTitle: "Ku tabbatar ku ne",
     signingIn: "Ana shigar da ku…",
+    newPhoneSaySms: "Wannan sabuwar waya ce ga asusunku. Na aiko muku da lamba ta SMS.",
+    pinForNewCode: "Ku sake shigar da PIN dinku, zan aiko da sabuwar lamba.",
+    noPin:
+      "Wannan asusun ba shi da PIN tukuna. Ku danna Nemi taimako, ma'aikatanmu za su saita shi tare da ku.",
+    getHelp: "Nemi taimako",
   },
   signup: {
     yourNumber: "Lambarku",
@@ -610,6 +666,8 @@ const ha: AuthPhrases = {
       "Lambar gayyata haruffa ko lambobi 3 zuwa 20 ce. Ku duba ta, ko ku bar ta babu komai.",
     open: "Bude asusuna",
     opening: "Ana bude asusunku…",
+    openingSlow:
+      "Har yanzu ana aiki. Banki na iya daukar har minti daya kafin ya bude asusu. Ku bar wannan shafin a bude.",
     resumed:
       "Barka da dawowa. Har yanzu lambarku a tabbace take. Don tsaronku ba a ajiye NIN, BVN da PIN dinku ba, don haka ku sake shigar da su.",
     logInInstead: "Ku shiga maimakon haka",
@@ -650,6 +708,11 @@ const ha: AuthPhrases = {
     },
     resetting: "Ana sake saita PIN dinku…",
     businessReset: "Sake saita PIN na kasuwancina",
+    maybeChanged:
+      "Ban iya tabbatarwa ba. Mai yiwuwa an riga an canza PIN dinku. Ku gwada shiga da sabon PIN dinku. Idan bai yi aiki ba, ku sake saita shi.",
+    logInNew: "Shiga da sabon PIN dina",
+    tryNewPin:
+      "Idan an canza PIN dinku, sabon PIN dinku zai yi aiki yanzu. Idan bai yi ba, ku danna Kun manta PIN ku sake saita shi.",
   },
 };
 
@@ -672,7 +735,7 @@ const yo: AuthPhrases = {
     codeAsk: "Ẹ tẹ kóòdù oní-nọ́ńbà 6 náà",
     codeSent: (phone) => `Mo ṣẹ̀ṣẹ̀ fi kóòdù ránṣẹ́ sí ${phone} lórí WhatsApp.`,
     codeExpires: "Yóò parí lẹ́yìn ìṣẹ́jú 10.",
-    codeNeeded: "Ẹ tẹ kóòdù oní-nọ́ńbà 6 tó wà lórí WhatsApp.",
+    codeNeeded: "Ẹ tẹ kóòdù oní-nọ́ńbà 6 náà.",
     neverAsksPin: "Nella kì í béèrè PIN yín nínú ìtàkùrọ̀sọ",
     pinMismatch: "PIN méjèèjì kò bára mu. Ẹ tún tẹ nọ́ńbà 4 kan náà.",
     weakPin: "Ẹ yan PIN tó ṣòro láti mọ̀. Ẹ yẹra fún 1234, 0000 tàbí ọdún ìbí yín.",
@@ -681,6 +744,11 @@ const yo: AuthPhrases = {
     phoneNeeded: "Ẹ tẹ nọ́ńbà fóònù àkáǹtì Nella yín, bí àpẹẹrẹ 0803 123 4567.",
     notKept: "A ń fi wé ohun tó wà lórí àkáǹtì yín. A kò tọ́jú rẹ̀ sórí fóònù yìí.",
     offline: "A kò rí Nella bá. Ẹ ṣàyẹ̀wò íńtánẹ́ẹ̀tì yín, kí ẹ sì tún gbìyànjú.",
+    changeNumberAsk: "Ṣé ẹ fẹ́ lo nọ́ńbà mìíràn?",
+    changeNumberWhy:
+      "A ti jẹ́rìí sí nọ́ńbà yín tẹ́lẹ̀. Tí ẹ bá padà sẹ́yìn, ẹ ó tún jẹ́rìí sí nọ́ńbà pẹ̀lú kóòdù tuntun.",
+    changeNumberYes: "Yí nọ́ńbà padà",
+    changeNumberNo: "Ẹ dúró síbí",
   },
   login: {
     bubbleNew:
@@ -702,7 +770,6 @@ const yo: AuthPhrases = {
     newHere: "Ẹ jẹ́ tuntun sí Nella?",
     openAccount: "Ṣí àkáǹtì",
     openHint: "Ẹ mú NIN àti BVN yín sún mọ́",
-    openOnWhatsApp: "tàbí kí ẹ ṣí i lórí WhatsApp",
     business: "Mo ní iṣẹ́ òwò lórí Nella",
     help: "Ìrànlọ́wọ́",
     privacy: "Àṣírí",
@@ -713,6 +780,11 @@ const yo: AuthPhrases = {
     newPhoneSay: "Fóònù tuntun ni èyí fún àkáǹtì yín. Mo ti fi kóòdù ránṣẹ́ sí WhatsApp yín.",
     newPhoneTitle: "Ẹ jẹ́rìí pé ẹ̀yin ni",
     signingIn: "Ó ń mú yín wọlé…",
+    newPhoneSaySms:
+      "Fóònù tuntun ni èyí fún àkáǹtì yín. Mo ti fi kóòdù ránṣẹ́ sí nọ́ńbà yín nípasẹ̀ SMS.",
+    pinForNewCode: "Ẹ tún tẹ PIN yín, màá sì fi kóòdù tuntun ránṣẹ́.",
+    noPin: "Àkáǹtì yìí kò tíì ní PIN. Ẹ tẹ Gba ìrànlọ́wọ́, àwọn òṣìṣẹ́ wa yóò ṣètò rẹ̀ pẹ̀lú yín.",
+    getHelp: "Gba ìrànlọ́wọ́",
   },
   signup: {
     yourNumber: "Nọ́ńbà yín",
@@ -758,6 +830,8 @@ const yo: AuthPhrases = {
     referralBad: "Lẹ́tà tàbí nọ́ńbà 3 sí 20 ni kóòdù ìpè. Ẹ ṣàyẹ̀wò rẹ̀, tàbí kí ẹ fi sílẹ̀ lófo.",
     open: "Ṣí àkáǹtì mi",
     opening: "Ó ń ṣí àkáǹtì yín…",
+    openingSlow:
+      "Ó ṣì ń ṣiṣẹ́. Báńkì lè gba tó ìṣẹ́jú kan láti ṣí àkáǹtì. Ẹ jọ̀wọ́ ẹ fi ojú ìwé yìí sílẹ̀ ní ṣíṣí.",
     resumed:
       "Ẹ káàbọ̀ padà. A ṣì ti jẹ́rìí sí nọ́ńbà yín. Fún ààbò yín a kò tọ́jú NIN, BVN àti PIN yín, nítorí náà ẹ jọ̀wọ́ ẹ tún tẹ̀ wọ́n.",
     logInInstead: "Ẹ wọlé dípò",
@@ -799,6 +873,11 @@ const yo: AuthPhrases = {
     },
     resetting: "Ó ń tún PIN yín ṣe…",
     businessReset: "Tún PIN iṣẹ́ òwò mi ṣe",
+    maybeChanged:
+      "Mi ò lè fìdí rẹ̀ múlẹ̀. Ó ṣeé ṣe kí PIN yín ti yí padà. Ẹ gbìyànjú láti wọlé pẹ̀lú PIN tuntun yín. Tí kò bá ṣiṣẹ́, ẹ tún un ṣe lẹ́ẹ̀kan sí i.",
+    logInNew: "Wọlé pẹ̀lú PIN tuntun mi",
+    tryNewPin:
+      "Tí PIN yín bá ti yí padà, PIN tuntun yín yóò ṣiṣẹ́ báyìí. Tí kò bá ṣiṣẹ́, ẹ tẹ Ẹ gbàgbé PIN kí ẹ sì tún un ṣe.",
   },
 };
 
@@ -821,7 +900,7 @@ const ig: AuthPhrases = {
     codeAsk: "Tinye koodu ọnụọgụ 6 ahụ",
     codeSent: (phone) => `Ezipụla m koodu na ${phone} na WhatsApp.`,
     codeExpires: "Ọ ga-agwụ n'ime nkeji 10.",
-    codeNeeded: "Tinye koodu ọnụọgụ 6 si na WhatsApp.",
+    codeNeeded: "Tinye koodu ọnụọgụ 6 ahụ.",
     neverAsksPin: "Nella anaghị ajụ PIN gị na mkparịta ụka",
     pinMismatch: "PIN abụọ ahụ adabaghị. Tinye otu ọnụọgụ 4 ahụ ọzọ.",
     weakPin: "Họrọ PIN siri ike ịkọ. Zere 1234, 0000 ma ọ bụ afọ a mụrụ gị.",
@@ -831,6 +910,11 @@ const ig: AuthPhrases = {
     phoneNeeded: "Tinye nọmba ekwentị nke akaụntụ Nella gị, dịka 0803 123 4567.",
     notKept: "Anyị na-atụle ya na nke dị na akaụntụ gị. Anaghị edebe ya na ekwentị a.",
     offline: "Enweghị ike iru Nella. Lelee netwọk gị, wee nwaa ọzọ.",
+    changeNumberAsk: "Ị chọrọ iji nọmba ọzọ?",
+    changeNumberWhy:
+      "Akwadolarị nọmba gị. Ọ bụrụ na ị laghachi azụ, ị ga-eji koodu ọhụrụ kwado nọmba ọzọ.",
+    changeNumberYes: "Gbanwee nọmba",
+    changeNumberNo: "Nọrọ ebe a",
   },
   login: {
     bubbleNew:
@@ -852,7 +936,6 @@ const ig: AuthPhrases = {
     newHere: "Ị bụ onye ọhụrụ na Nella?",
     openAccount: "Mepee akaụntụ",
     openHint: "Kwadebe NIN na BVN gị",
-    openOnWhatsApp: "ma ọ bụ mepee ya na WhatsApp",
     business: "Enwere m azụmahịa na Nella",
     help: "Enyemaka",
     privacy: "Nzuzo",
@@ -863,6 +946,10 @@ const ig: AuthPhrases = {
     newPhoneSay: "Nke a bụ ekwentị ọhụrụ maka akaụntụ gị. Ezipụla m koodu na WhatsApp gị.",
     newPhoneTitle: "Kwado na ọ bụ gị",
     signingIn: "Ana abanye gị…",
+    newPhoneSaySms: "Nke a bụ ekwentị ọhụrụ maka akaụntụ gị. Ejirila m SMS zipụ koodu na nọmba gị.",
+    pinForNewCode: "Tinye PIN gị ọzọ, m ga-ezipu koodu ọhụrụ.",
+    noPin: "Akaụntụ a enwebeghị PIN. Pịa Nweta enyemaka, ndị otu anyị ga-eso gị tọọ ya.",
+    getHelp: "Nweta enyemaka",
   },
   signup: {
     yourNumber: "Nọmba gị",
@@ -909,6 +996,8 @@ const ig: AuthPhrases = {
       "Koodu nkwanye bụ mkpụrụedemede ma ọ bụ ọnụọgụ 3 ruo 20. Lelee ya, ma ọ bụ hapụ ya efu.",
     open: "Mepee akaụntụ m",
     opening: "Ana emepe akaụntụ gị…",
+    openingSlow:
+      "Ọ ka na-arụ ọrụ. Ụlọ akụ nwere ike iwe ihe ruru otu nkeji iji mepee akaụntụ. Biko hapụ ihuenyo a ka ọ ghere oghe.",
     resumed:
       "Nnọọ ọzọ. A ka kwadoro nọmba gị. Maka nchekwa gị, echekwaghị NIN, BVN na PIN gị, ya mere biko tinye ha ọzọ.",
     logInInstead: "Banye kama",
@@ -946,6 +1035,11 @@ const ig: AuthPhrases = {
     pinConfirm: { say: "Otu ugboro ọzọ, ka o doo anya.", ask: "Kwado PIN ọhụrụ gị", why: "" },
     resetting: "Ana atọgharị PIN gị…",
     businessReset: "Tọgharịa PIN azụmahịa m",
+    maybeChanged:
+      "Enweghị m ike ikwado ya. PIN gị nwere ike ịbụ na agbanweela. Nwaa iji PIN ọhụrụ gị banye. Ọ bụrụ na ọ naghị arụ ọrụ, tọgharịa ya ọzọ.",
+    logInNew: "Jiri PIN ọhụrụ m banye",
+    tryNewPin:
+      "Ọ bụrụ na agbanwere PIN gị, PIN ọhụrụ gị ga-arụ ọrụ ugbu a. Ọ bụrụ na ọ naghị, pịa Ị chefuru PIN wee tọgharịa ya ọzọ.",
   },
 };
 

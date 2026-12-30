@@ -12,6 +12,8 @@ import { ErrorBoundary, OverlayErrorFallback } from "@/components/error-boundary
 type PhotoReviewProps = {
   url: string;
   busy: boolean;
+  /** Why the last try failed (unreadable photo, offline): shown here, on top of the chat. */
+  error?: string | undefined;
   onSend: (caption: string) => void;
   onRetake: () => void;
   onDiscard: () => void;
@@ -38,7 +40,7 @@ export function PhotoReview(props: PhotoReviewProps) {
   );
 }
 
-function PhotoReviewView({ url, busy, onSend, onRetake, onDiscard }: PhotoReviewProps) {
+function PhotoReviewView({ url, busy, error, onSend, onRetake, onDiscard }: PhotoReviewProps) {
   const [caption, setCaption] = useState("");
   // Android back discards the photo (not while Nella is reading it).
   useBackHandler(true, () => {
@@ -67,7 +69,9 @@ function PhotoReviewView({ url, busy, onSend, onRetake, onDiscard }: PhotoReview
           size="none"
           type="button"
           onClick={onRetake}
-          className="h-11 rounded-full px-4 text-sm font-semibold hover:bg-background/10"
+          // Not while Nella is reading this photo: its answer would land on the next one.
+          disabled={busy}
+          className="h-11 rounded-full px-4 text-sm font-semibold hover:bg-background/10 disabled:opacity-50"
         >
           <Camera className="h-5 w-5" />
           Retake
@@ -81,6 +85,14 @@ function PhotoReviewView({ url, busy, onSend, onRetake, onDiscard }: PhotoReview
           </div>
         )}
       </div>
+      {error && !busy && (
+        <p
+          role="alert"
+          className="mx-3 mb-2 rounded-2xl bg-background px-4 py-3 text-sm font-semibold text-foreground"
+        >
+          {error} Nothing was sent. Tap Retake, or send it again.
+        </p>
+      )}
       <p className="flex items-center justify-center gap-1.5 px-4 pb-1 text-center text-xs text-background/70">
         <ScanLine className="h-3.5 w-3.5" />
         {busy

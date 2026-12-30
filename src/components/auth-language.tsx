@@ -42,9 +42,11 @@ export function LanguagePicker({
         className,
       )}
     >
-      <Languages className="h-4 w-4" aria-hidden />
-      <span aria-hidden>{current.label}</span>
-      <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />
+      <Languages className="h-4 w-4 shrink-0" aria-hidden />
+      <span aria-hidden className="truncate">
+        {current.label}
+      </span>
+      <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden />
       <select
         aria-label={label}
         className="absolute inset-0 h-full w-full cursor-pointer opacity-0"

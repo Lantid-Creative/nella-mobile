@@ -679,7 +679,12 @@ html[data-chat-keyboard] .nella-approval {
     max-width: 100%;
     text-align: left;
   }
-  input:where([type="date"], [type="datetime-local"], [type="time"], [type="month"])::-webkit-date-and-time-value {
+  input:where(
+      [type="date"],
+      [type="datetime-local"],
+      [type="time"],
+      [type="month"]
+    )::-webkit-date-and-time-value {
     text-align: left;
   }
   /* Words people may want to copy keep normal selection. */
@@ -758,6 +763,12 @@ html[data-chat-keyboard] .nella-approval {
   .nella-approval[data-state="closed"] {
     animation: sheet-down 220ms cubic-bezier(0.4, 0, 1, 1) both;
   }
+}
+/* A sheet that takes over from the "getting it ready" sheet is already up:
+   it must not slide in or dim the page a second time. */
+.nella-approval.nella-instant[data-state="open"],
+.nella-instant-overlay[data-state="open"] {
+  animation: none !important;
 }
 @keyframes sheet-up {
   from {

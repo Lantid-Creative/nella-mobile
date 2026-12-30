@@ -15,7 +15,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DigitBoxes } from "@/components/auth-fields";
-import { TryAgain } from "@/components/load-state";
+import { LoadFailed } from "@/components/load-state";
+import { useBackHandler } from "@/hooks/use-back-handler";
 import { ContactButton } from "@/components/contact-button";
 import { ActionButton, Notice, StatusChip, dateTime, money } from "@/components/cards/parts";
 import {
@@ -62,14 +63,29 @@ function PinApprove({
   error,
   onApprove,
   onBack,
+  onBusy,
 }: {
   summary: string;
   busy: boolean;
   error: string;
   onApprove: (pin: string) => void;
   onBack: () => void;
+  /** Told while the approval is with the server: the sheet must not close then. */
+  onBusy?: ((busy: boolean) => void) | undefined;
 }) {
   const [pin, setPin] = useState("");
+  // Hardware back on the PIN step goes back to the form (which is kept), and
+  // does nothing at all while the approval is in flight: closing then left the
+  // customer never told whether the top-up was saved.
+  useBackHandler(true, () => {
+    if (!busy) onBack();
+  });
+  useEffect(() => {
+    onBusy?.(busy);
+    return () => onBusy?.(false);
+    // onBusy is the sheet's stable lock setter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!/^\d{4}$/.test(pin) || busy) return;
@@ -93,6 +109,11 @@ function PinApprove({
         invalid={Boolean(error)}
         onChange={setPin}
       />
+      {busy && (
+        <p role="status" className="text-center text-xs text-muted-foreground">
+          Saving. Keep this open…
+        </p>
+      )}
       {error && <Notice tone="error">{error}</Notice>}
       <div className="flex gap-2">
         <Button
@@ -117,11 +138,13 @@ function TopupForm({
   prefill,
   onSaved,
   onCancel,
+  onBusy,
 }: {
   user: PublicUser;
   prefill: TopupPrefill | null;
   onSaved: (message: string) => void;
   onCancel: () => void;
+  onBusy?: ((busy: boolean) => void) | undefined;
 }) {
   const [category, setCategory] = useState<TopupCategory>(prefill?.category ?? "airtime");
   const [billers, setBillers] = useState<MobileBiller[] | null>(null);
@@ -135,10 +158,16 @@ function TopupForm({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [quote, setQuote] = useState<{ reference: string; summary: string } | null>(null);
+  // The lists this form needs: a load that failed says so and can be tried
+  // again (it used to sit on "Loading plans…" for ever).
+  const [billersFailed, setBillersFailed] = useState(false);
+  const [plansState, setPlansState] = useState<"loading" | "ready" | "failed">("loading");
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let live = true;
     setBillers(null);
+    setBillersFailed(false);
     setBillerId("");
     setItems([]);
     setItemCode("");
@@ -153,22 +182,25 @@ function TopupForm({
       .catch((e: unknown) => {
         if (!live) return;
         setBillers([]);
+        setBillersFailed(true);
         setError(words(e, "The networks could not be loaded right now."));
       });
     return () => {
       live = false;
     };
-  }, [category, prefill?.network]);
+  }, [category, prefill?.network, reload]);
 
   useEffect(() => {
     if (!billerId) return;
     let live = true;
     setItems([]);
     setItemCode("");
+    setPlansState("loading");
     billItems(billerId)
       .then((res) => {
         if (!live) return;
         setItems(res.items);
+        setPlansState("ready");
         if (category === "airtime") {
           const open = res.items.find((i) => !i.fixed || i.amountMinor <= 0) ?? res.items[0];
           setItemCode(open?.code ?? "");
@@ -183,14 +215,20 @@ function TopupForm({
         }
       })
       .catch((e: unknown) => {
-        if (live) setError(words(e, "The plans could not be loaded right now."));
+        if (!live) return;
+        setPlansState("failed");
+        setError(words(e, "The plans could not be loaded right now."));
       });
     return () => {
       live = false;
     };
     // The repeat only picks the default plan once, when the plans arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [billerId, category]);
+  }, [billerId, category, reload]);
+  const retryLists = () => {
+    setError("");
+    setReload((n) => n + 1);
+  };
 
   const plans = items.filter((i) => i.fixed && i.amountMinor > 0);
   const item = items.find((i) => i.code === itemCode);
@@ -254,6 +292,7 @@ function TopupForm({
         busy={busy}
         error={error}
         onApprove={(pin) => void approve(pin)}
+        onBusy={onBusy}
         onBack={() => {
           setQuote(null);
           setError("");
@@ -295,13 +334,24 @@ function TopupForm({
           onChange={(e) => setBillerId(e.target.value)}
           disabled={billers === null}
         >
-          <option value="">{billers === null ? "Loading…" : "Choose the network"}</option>
+          <option value="">
+            {billers === null
+              ? "Loading…"
+              : billersFailed
+                ? "Networks did not load"
+                : "Choose the network"}
+          </option>
           {(billers ?? []).map((b) => (
             <option key={b.id} value={b.id}>
               {b.name}
             </option>
           ))}
         </select>
+        {billersFailed && (
+          <Button type="button" variant="outline" className="mt-2 h-11" onClick={retryLists}>
+            Try again
+          </Button>
+        )}
       </div>
       {category === "data" && billerId && (
         <div>
@@ -314,13 +364,30 @@ function TopupForm({
             value={itemCode}
             onChange={(e) => setItemCode(e.target.value)}
           >
-            <option value="">{plans.length ? "Choose the plan" : "Loading plans…"}</option>
+            <option value="">
+              {plans.length
+                ? "Choose the plan"
+                : plansState === "loading"
+                  ? "Loading plans…"
+                  : plansState === "failed"
+                    ? "Plans did not load"
+                    : "No plans on sale right now"}
+            </option>
             {plans.map((p) => (
               <option key={p.code} value={p.code}>
                 {p.name} — {money(p.amountMinor)}
               </option>
             ))}
           </select>
+          {plansState === "failed" ? (
+            <Button type="button" variant="outline" className="mt-2 h-11" onClick={retryLists}>
+              Try again
+            </Button>
+          ) : plansState === "ready" && !plans.length ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              This network has no data plans to buy right now. Choose another network.
+            </p>
+          ) : null}
         </div>
       )}
       <div>
@@ -408,9 +475,11 @@ function TopupForm({
 function TopupRow({
   t,
   onChanged,
+  onBusy,
 }: {
   t: Topup;
   onChanged: (message: string, item?: Topup) => void;
+  onBusy?: ((busy: boolean) => void) | undefined;
 }) {
   const [busy, setBusy] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -501,6 +570,7 @@ function TopupRow({
             busy={busy === "approve"}
             error={error}
             onApprove={(pin) => void approveResume(pin)}
+            onBusy={onBusy}
             onBack={() => {
               setResume(null);
               setError("");
@@ -553,25 +623,36 @@ function TopupRow({
   );
 }
 
-export function TopupsPanel({ user }: { user: PublicUser }) {
+export function TopupsPanel({
+  user,
+  onBusy,
+}: {
+  user: PublicUser;
+  /** True while an approval is with the server: the host sheet refuses to close. */
+  onBusy?: ((busy: boolean) => void) | undefined;
+}) {
   const [items, setItems] = useState<Topup[] | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [prefill] = useState<TopupPrefill | null>(() => takeTopupPrefill());
   const [adding, setAdding] = useState(prefill !== null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
 
   const load = useCallback(() => {
     let live = true;
+    setRetrying(true);
     listTopups()
       .then((list) => {
         if (!live) return;
+        setRetrying(false);
         setItems(list);
         setError("");
         setLoadFailed(false);
       })
       .catch((e: unknown) => {
         if (!live) return;
+        setRetrying(false);
         setLoadFailed(true);
         setItems((old) => old ?? []);
         setError(words(e, "Your recurring top-ups could not be loaded right now."));
@@ -599,6 +680,7 @@ export function TopupsPanel({ user }: { user: PublicUser }) {
           user={user}
           prefill={prefill}
           onCancel={() => setAdding(false)}
+          onBusy={onBusy}
           onSaved={(message) => {
             setAdding(false);
             setNote(message);
@@ -611,12 +693,16 @@ export function TopupsPanel({ user }: { user: PublicUser }) {
           New recurring top-up
         </Button>
       )}
-      {error && <Notice tone="error">{error}</Notice>}
-      {loadFailed && (
-        <div className="flex justify-center">
-          <TryAgain onRetry={load} />
-        </div>
-      )}
+      {/* A failed load is an error with "Try again": never "you have none". */}
+      {loadFailed ? (
+        <LoadFailed
+          text={error || "Your recurring top-ups could not be loaded right now."}
+          retrying={retrying}
+          onRetry={load}
+        />
+      ) : error ? (
+        <Notice tone="error">{error}</Notice>
+      ) : null}
       {note && <p className="whitespace-pre-line text-sm font-semibold text-primary">{note}</p>}
       {items.length ? (
         <ul className="space-y-3">
@@ -624,6 +710,7 @@ export function TopupsPanel({ user }: { user: PublicUser }) {
             <TopupRow
               key={t.id}
               t={t}
+              onBusy={onBusy}
               onChanged={(message, item) => {
                 setNote(message);
                 if (item && item.status === "cancelled")
@@ -635,7 +722,7 @@ export function TopupsPanel({ user }: { user: PublicUser }) {
             />
           ))}
         </ul>
-      ) : adding ? null : (
+      ) : adding || loadFailed ? null : (
         <p className="rounded-2xl border border-border p-4 text-sm text-muted-foreground">
           No recurring top-ups yet. Set one up and Nella buys your airtime or data every week or
           month — you can pause or cancel any time.

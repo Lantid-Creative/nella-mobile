@@ -166,9 +166,20 @@ const CODES: Record<string, { message: string; step: SignupStep | null }> = {
     message: "The code didn't go out just now. Give it a minute and tap “Send the code again”.",
     step: "otp",
   },
-  invalid_code: { message: "That code isn't right. Check WhatsApp and try again.", step: "otp" },
-  code_invalid: { message: "That code isn't right. Check WhatsApp and try again.", step: "otp" },
-  otp_invalid: { message: "That code isn't right. Check WhatsApp and try again.", step: "otp" },
+  // The server gives one answer for wrong, expired and out of tries, and the
+  // code may have come by SMS: so no "check WhatsApp", and a way out is named.
+  invalid_code: {
+    message: "That code is wrong or has expired. Check the digits, or ask for a new code.",
+    step: "otp",
+  },
+  code_invalid: {
+    message: "That code is wrong or has expired. Check the digits, or ask for a new code.",
+    step: "otp",
+  },
+  otp_invalid: {
+    message: "That code is wrong or has expired. Check the digits, or ask for a new code.",
+    step: "otp",
+  },
   code_expired: {
     message: "That code has expired. Tap “Send the code again” for a fresh one.",
     step: "otp",
@@ -181,8 +192,10 @@ const CODES: Record<string, { message: string; step: SignupStep | null }> = {
     message: "Too many tries for now. Wait a few minutes, then ask for a fresh code.",
     step: "otp",
   },
+  // The wait differs by limit (an hour for codes to one number): the server's
+  // own sentence is shown when it sends one (toSignupError); this is the fallback.
   rate_limited: {
-    message: "Easy — that's a lot of tries. Please wait a minute and try again.",
+    message: "That's a lot of tries. Please wait a while before you try again.",
     step: null,
   },
   signup_expired: {
@@ -203,9 +216,11 @@ const CODES: Record<string, { message: string; step: SignupStep | null }> = {
       "The bank couldn't find that NIN. Check the 11 digits: dial *346# to see your NIN, or look at your NIN slip or the NIMC app.",
     step: "nin",
   },
+  // Stays on the screen it was asked from: after a WhatsApp failure there is
+  // no code at all, so the code step would be a dead end.
   sms_unavailable: {
-    message: "I couldn't send the code by SMS just now. Use the code on WhatsApp.",
-    step: "otp",
+    message: "I couldn't send the code by SMS just now. Please try again in a minute.",
+    step: null,
   },
   bvn_invalid: {
     message:
@@ -227,8 +242,7 @@ const CODES: Record<string, { message: string; step: SignupStep | null }> = {
     step: "dob",
   },
   nin_limit: {
-    message:
-      "That NIN has been checked too many times today. Please try again tomorrow, or open your account on WhatsApp with Nella.",
+    message: "That NIN has been checked too many times today. Please try again tomorrow.",
     step: "nin",
   },
   dob_mismatch: {
@@ -243,7 +257,7 @@ const CODES: Record<string, { message: string; step: SignupStep | null }> = {
   },
   bvn_in_use: {
     message:
-      "That BVN is already linked to another Nella account. Log in with that number, or talk to us on WhatsApp.",
+      "That BVN is already linked to another Nella account. Log in with that number, or go back and tap Help on the log-in screen.",
     step: "bvn",
   },
   invalid_address: {
@@ -273,7 +287,7 @@ const CODES: Record<string, { message: string; step: SignupStep | null }> = {
     step: null,
   },
   signup_closed: {
-    message: "Opening accounts in the app is paused for a moment. You can open one on WhatsApp.",
+    message: "Opening accounts in the app is paused for a moment. Please try again a little later.",
     step: null,
   },
   offline: {
@@ -297,21 +311,48 @@ export function signupProblem(
   const known = CODES[code];
   return known
     ? { message: known.message, step: known.step }
-    : { message: message || "Please check your details and try again.", step: null };
+    : {
+        message:
+          appWords(message) || (message ? NOT_OPENED : "Please check your details and try again."),
+        step: null,
+      };
 }
+
+/**
+ * A server sentence fit for the app, or "" when it was written for the
+ * WhatsApp chat ("reply support", "send your NIN here again", "you'll get a
+ * message here"): someone using the app is never told to do things in WhatsApp.
+ */
+export function appWords(message: string | null | undefined): string {
+  const text = (message ?? "").trim();
+  if (!text) return "";
+  return /whatsapp|\breply\b|\bhere again\b|\bmessage here\b|\bin this chat\b|\btype\b/i.test(text)
+    ? ""
+    : text;
+}
+
+/** The bank said no for a reason the app has no better words for. */
+const NOT_OPENED =
+  "The bank couldn't open your account just now. Nothing is lost. Please try again in a few minutes.";
 
 /** Turn anything the sign-up calls throw into a SignupError the screen can show. */
 export function toSignupError(err: unknown): SignupError {
   if (err instanceof SignupError) return err;
   if (err instanceof ApiError) {
     const known = CODES[err.code];
-    if (known) return new SignupError(err.code, known.message, known.step);
+    if (known) {
+      const said = err.code === "rate_limited" && appWords(err.message) ? err.message : "";
+      return new SignupError(err.code, said || known.message, known.step);
+    }
     if (err.status >= 500 || err.status === 0)
       return new SignupError(
         err.code,
         "Something went wrong on our side. Nothing is lost — please try again.",
       );
-    return new SignupError(err.code, err.message || "Please check your details and try again.");
+    return new SignupError(
+      err.code,
+      appWords(err.message) || "Please check your details and try again.",
+    );
   }
   return new SignupError("unknown", "Couldn’t reach Nella. Check your connection and try again.");
 }
@@ -348,7 +389,9 @@ function settle<T>(res: Outcome<T>): T {
     const fieldStep = FIELD_STEPS.find((s) => s === field) ?? null;
     throw new SignupError(
       code,
-      known?.message ?? byField?.message ?? message ?? "Please check your details and try again.",
+      known?.message ??
+        byField?.message ??
+        (appWords(message) || (message ? NOT_OPENED : "Please check your details and try again.")),
       known?.step ?? byField?.step ?? fieldStep,
       sms === true,
     );
@@ -591,6 +634,10 @@ export interface SignupDetails {
   referral?: string;
 }
 
+/** Said when the last step got no answer in time: the account may be open already. */
+export const OPENING_TIMEOUT =
+  "This is taking longer than usual. Your account may already be open. Wait a minute and tap “Open my account” again, or go back and log in with your number and the PIN you just chose.";
+
 /** Validate locally (same rules as the server), then open the account. */
 export async function completeSignup(details: SignupDetails): Promise<SignupSession> {
   if (!elevenDigits(details.nin))
@@ -615,6 +662,12 @@ export async function completeSignup(details: SignupDetails): Promise<SignupSess
     address,
     pin: details.pin,
     ...(referral ? { referral } : {}),
+  }).catch((err: unknown) => {
+    // No answer in 30 seconds is not a "no": the bank may still be opening
+    // the account, so the customer is told that instead of "check your connection".
+    if (err instanceof SignupError && err.code === "timeout")
+      throw new SignupError("timeout", OPENING_TIMEOUT, null);
+    throw err;
   });
   if (
     typeof res.accessToken !== "string" ||

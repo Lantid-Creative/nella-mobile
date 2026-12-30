@@ -33,31 +33,27 @@ function SplashScreen() {
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
-    // Speed (owner, 27 Dec 2026: "crazily fast"): both next screens start
-    // loading while the session comes out of the Keychain / Keystore, and a
-    // signed-in customer goes straight to the chat with no pause.
-    void router.preloadRoute({ to: "/chat" }).catch(() => undefined);
-    void router.preloadRoute({ to: "/auth" }).catch(() => undefined);
-    void router.preloadRoute({ to: "/business" }).catch(() => undefined);
-    let t: ReturnType<typeof setTimeout> | undefined;
+    // Speed (owner, 27 Dec 2026: "crazily fast"; audit, 29 Dec 2026): once the
+    // session is out of the Keychain / Keystore only the screen that will be
+    // shown is fetched. A signed-in customer no longer pays for the log-in and
+    // business screens at launch (the chat fetches the business side itself
+    // when idle), and a signed-out launch no longer holds the brand for 650 ms:
+    // the splash stays up only until the log-in screen's code has arrived, so
+    // nothing blank shows in between.
     let cancelled = false;
-    const go = () => {
+    void initSession().then(async () => {
+      if (cancelled) return;
       if (currentUser()) {
         // The side used last (business-only sign-ins: always the business).
         takeLaunch();
         void navigate({ to: launchPath(currentUser()), replace: true });
         return;
       }
-      setLeaving(true);
-      setTimeout(() => navigate({ to: "/auth", replace: true }), 200);
-    };
-    void initSession().then(() => {
-      // A new visitor sees the brand for a moment; a customer does not wait.
-      if (!cancelled) t = setTimeout(go, currentUser() ? 0 : 450);
+      await router.preloadRoute({ to: "/auth" }).catch(() => undefined);
+      if (!cancelled) void navigate({ to: "/auth", replace: true });
     });
     return () => {
       cancelled = true;
-      clearTimeout(t);
     };
   }, [navigate, router]);
 

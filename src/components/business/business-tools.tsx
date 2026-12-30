@@ -2,7 +2,7 @@
 // refunds, reports and the invoice book — the website dashboard's own
 // functions (lib/business-tools.ts). Money only leaves on the owner's PIN
 // under "Waiting for your PIN"; the server checks every line and every role.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
@@ -15,12 +15,25 @@ import {
   RotateCcw,
   Send,
   Share2,
+  ShieldCheck,
   Trash2,
   Users,
 } from "lucide-react";
-import { biz, naira, type BizOrder, type BizRole } from "@/lib/business-api";
 import {
+  biz,
+  businessApprovals,
+  naira,
+  type BizApproval,
+  type BizOrder,
+  type BizRole,
+} from "@/lib/business-api";
+import {
+  batchAwaitingPin,
   batchCanSubmit,
+  batchOutcome,
+  batchOutcomeWords,
+  batchRowWords,
+  batchStarted,
   batchStatusWords,
   batchTotals,
   bizTools,
@@ -47,13 +60,14 @@ import {
   type PayLineInput,
   type ReportGroup,
 } from "@/lib/business-tools";
-import { ApiError, banks, type Bank } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { base64Blob } from "@/lib/native-camera";
 import { shareFile } from "@/components/cards/parts";
 import { dayWords, rangeFor } from "@/components/statement-download";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import {
+  BankListError,
   BizButton,
   BizCard,
   BizEmpty,
@@ -64,9 +78,11 @@ import {
   errorWords,
   inputClass,
   phoneWords,
+  useBankList,
+  useSingleFlight,
   whenLagos,
 } from "./business-ui";
-import { Approvals, koboFromTyped } from "./business-money";
+import { ApprovePinSheet, Approvals, koboFromTyped } from "./business-money";
 import { photoDataUrl, pickPhoto } from "./business-products";
 
 const TOOL: Record<BizTool, { label: string; icon: typeof Users; hint: string }> = {
@@ -188,15 +204,21 @@ function Chips<T extends string>({
   );
 }
 
-function useBanks(open: boolean): Bank[] {
-  const [list, setList] = useState<Bank[]>([]);
-  useEffect(() => {
-    if (open && !list.length)
-      void banks()
-        .then(setList)
-        .catch(() => setList([]));
-  }, [open, list.length]);
-  return list;
+/**
+ * A form sheet's content: a tap beside the sheet does not close it once
+ * something is typed (the X, the back button and the sheet's own buttons do).
+ */
+function FormSheet({ dirty, children }: { dirty: boolean; children: ReactNode }) {
+  return (
+    <DialogContent
+      className={sheetClass}
+      onInteractOutside={(e) => {
+        if (dirty) e.preventDefault();
+      }}
+    >
+      {children}
+    </DialogContent>
+  );
 }
 
 function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
@@ -212,7 +234,11 @@ function Row({ label, value, strong }: { label: string; value: string; strong?: 
 
 function PayrollPanel({ businessId, role }: { businessId: string; role: BizRole }) {
   const qc = useQueryClient();
-  const list = useQuery({ queryKey: ["biz", businessId, "batches"], queryFn: bizTools.batches });
+  const list = useQuery({
+    queryKey: ["biz", businessId, "batches"],
+    queryFn: bizTools.batches,
+    retry: 1,
+  });
   const slow = useQuery({
     queryKey: ["biz", businessId, "bankSlow"],
     queryFn: bizTools.bankSlow,
@@ -304,8 +330,12 @@ function PayrollPanel({ businessId, role }: { businessId: string; role: BizRole 
       <section className="space-y-2">
         <h2 className="text-sm font-bold">Runs</h2>
         {list.isLoading ? <BizLoading /> : null}
-        <BizError text={list.error ? errorWords(list.error) : null} />
-        {list.data && !list.data.length ? (
+        <BizError
+          text={list.error ? errorWords(list.error) : null}
+          onRetry={() => void list.refetch()}
+          retrying={list.isFetching}
+        />
+        {list.data && !list.error && !list.data.length ? (
           <BizEmpty title="No runs yet" text="Your payroll and bulk payouts show here." />
         ) : null}
         {(list.data || []).map((b) => (
@@ -319,7 +349,7 @@ function PayrollPanel({ businessId, role }: { businessId: string; role: BizRole 
               <span className="block truncate font-semibold">{b.label}</span>
               <span className="block text-xs text-muted-foreground">
                 {b.lines} {b.lines === 1 ? "person" : "people"} · {whenLagos(b.createdAt)} ·{" "}
-                {batchStatusWords(b.status)}
+                {batchRowWords(b)}
               </span>
             </span>
             <span className="shrink-0 text-right">
@@ -369,7 +399,11 @@ function SavedPayees({
   onCreated: (batchId: string) => void;
 }) {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["biz", businessId, "payees"], queryFn: bizTools.payees });
+  const q = useQuery({
+    queryKey: ["biz", businessId, "payees"],
+    queryFn: bizTools.payees,
+    retry: 1,
+  });
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [label, setLabel] = useState("");
   const [editing, setEditing] = useState<BizPayee | "new" | null>(null);
@@ -386,8 +420,10 @@ function SavedPayees({
   const chosen = Object.entries(picked);
   const amounts = chosen.map(([id, v]) => ({ id, amountMinor: koboFromTyped(v) }));
   const ready = chosen.length > 0 && amounts.every((a) => a.amountMinor >= 10_000);
+  // One run per tap sequence: a second run would wait as a second approval.
+  const payOnce = useSingleFlight(() => bizTools.payPayees(label.trim() || "Payroll", amounts));
   const pay = useMutation({
-    mutationFn: () => bizTools.payPayees(label.trim() || "Payroll", amounts),
+    mutationFn: payOnce,
     onSuccess: (b) => {
       setPicked({});
       setLabel("");
@@ -402,7 +438,7 @@ function SavedPayees({
         <h2 className="text-sm font-bold">Saved people</h2>
         <button
           type="button"
-          className="flex h-9 items-center gap-1 rounded-full px-3 text-sm font-semibold text-primary"
+          className="flex h-11 items-center gap-1 rounded-full px-3 text-sm font-semibold text-primary"
           onClick={() => setEditing("new")}
         >
           <Plus className="size-4" />
@@ -411,17 +447,14 @@ function SavedPayees({
       </div>
       {q.isLoading ? <BizLoading /> : null}
       <BizError
-        text={
-          q.error
-            ? errorWords(q.error)
-            : remove.error
-              ? errorWords(remove.error)
-              : pay.error
-                ? errorWords(pay.error)
-                : null
-        }
+        text={q.error ? errorWords(q.error) : null}
+        onRetry={() => void q.refetch()}
+        retrying={q.isFetching}
       />
-      {q.data && !list.length ? (
+      <BizError
+        text={remove.error ? errorWords(remove.error) : pay.error ? errorWords(pay.error) : null}
+      />
+      {q.data && !q.error && !list.length ? (
         <BizEmpty
           title="No saved people yet"
           text="Save the people you pay every month, then pay them all in a few taps."
@@ -431,22 +464,26 @@ function SavedPayees({
         const on = p.id in picked;
         return (
           <BizCard key={p.id} className="space-y-2 py-3">
-            <div className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                className="mt-1 size-5 shrink-0 accent-primary"
-                aria-label={`Pay ${p.name || p.accountName}`}
-                checked={on}
-                onChange={(e) =>
-                  setPicked((cur) => {
-                    const next = { ...cur };
-                    if (e.target.checked)
-                      next[p.id] = p.defaultAmountMinor ? String(p.defaultAmountMinor / 100) : "";
-                    else delete next[p.id];
-                    return next;
-                  })
-                }
-              />
+            <div className="flex items-start gap-1">
+              {/* The label is the 44px tap target; the box itself stays 20px. */}
+              <label className="-ml-2 -mt-2 flex size-11 shrink-0 cursor-pointer items-center justify-center">
+                <input
+                  type="checkbox"
+                  className="size-5 accent-primary"
+                  aria-label={`Pay ${p.name || p.accountName}`}
+                  checked={on}
+                  disabled={pay.isPending}
+                  onChange={(e) =>
+                    setPicked((cur) => {
+                      const next = { ...cur };
+                      if (e.target.checked)
+                        next[p.id] = p.defaultAmountMinor ? String(p.defaultAmountMinor / 100) : "";
+                      else delete next[p.id];
+                      return next;
+                    })
+                  }
+                />
+              </label>
               <div className="min-w-0 flex-1">
                 <p className="break-words font-semibold">{p.name || p.accountName}</p>
                 <p className="break-words text-xs text-muted-foreground">
@@ -470,14 +507,19 @@ function SavedPayees({
             {removing === p.id ? (
               <div className="grid grid-cols-2 gap-2">
                 <BizButton
-                  className="h-10"
+                  className="h-11"
                   variant="destructive"
                   busy={remove.isPending}
                   onClick={() => remove.mutate(p.id)}
                 >
                   Yes, remove
                 </BizButton>
-                <BizButton className="h-10" variant="outline" onClick={() => setRemoving(null)}>
+                <BizButton
+                  className="h-11"
+                  variant="outline"
+                  disabled={remove.isPending}
+                  onClick={() => setRemoving(null)}
+                >
                   Keep
                 </BizButton>
               </div>
@@ -485,14 +527,14 @@ function SavedPayees({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  className="h-9 rounded-full border border-border px-3 text-xs font-semibold"
+                  className="h-11 rounded-full border border-border px-4 text-xs font-semibold"
                   onClick={() => setEditing(p)}
                 >
                   Edit
                 </button>
                 <button
                   type="button"
-                  className="h-9 rounded-full px-3 text-xs font-semibold text-destructive"
+                  className="h-11 rounded-full px-4 text-xs font-semibold text-destructive"
                   onClick={() => setRemoving(p.id)}
                 >
                   Remove
@@ -545,7 +587,7 @@ function PayeeSheet({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const bankList = useBanks(payee !== null);
+  const bankList = useBankList(payee !== null);
   const [name, setName] = useState("");
   const [account, setAccount] = useState("");
   const [bankCode, setBankCode] = useState("");
@@ -610,16 +652,17 @@ function PayeeSheet({
               value={bankCode}
               onChange={(e) => setBankCode(e.target.value)}
             >
-              <option value="">Choose a bank</option>
-              {current && !bankList.some((b) => b.code === current.bankCode) ? (
+              <option value="">{bankList.loading ? "Loading banks…" : "Choose a bank"}</option>
+              {current && !bankList.list.some((b) => b.code === current.bankCode) ? (
                 <option value={current.bankCode}>{current.bankName}</option>
               ) : null}
-              {bankList.map((b) => (
+              {bankList.list.map((b) => (
                 <option key={b.code} value={b.code}>
                   {b.name}
                 </option>
               ))}
             </select>
+            <BankListError failed={bankList.failed} onRetry={bankList.retry} />
           </BizField>
           <BizField
             label="Usual amount (₦, optional)"
@@ -672,14 +715,16 @@ function NewRunSheet({
   onCreated: (id: string) => void;
 }) {
   const open = start !== null;
-  const bankList = useBanks(open);
+  const bankList = useBankList(open);
   const qc = useQueryClient();
+  const [discarding, setDiscarding] = useState(false);
   const [label, setLabel] = useState("");
   const [mode, setMode] = useState<"type" | "paste">("type");
   const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
   const [pasted, setPasted] = useState("");
   useEffect(() => {
     if (!start) return;
+    setDiscarding(false);
     setLabel("");
     setPasted("");
     setMode("type");
@@ -714,8 +759,10 @@ function NewRunSheet({
     typed.every((l) => /^\d{10}$/.test(l.account) && l.bank && l.amountMinor >= 10_000);
   const ready = mode === "type" ? typedOk : out.length > 0;
   const sum = out.reduce((s, l) => s + l.amountMinor, 0);
+  // One run per tap sequence: a second run would wait as a second approval.
+  const createOnce = useSingleFlight(() => bizTools.batchCreate(label.trim() || "Payroll", out));
   const create = useMutation({
-    mutationFn: () => bizTools.batchCreate(label.trim() || "Payroll", out),
+    mutationFn: createOnce,
     onSuccess: (b) => {
       void qc.invalidateQueries({ queryKey: ["biz", businessId, "batches"] });
       onCreated(b.id);
@@ -723,11 +770,51 @@ function NewRunSheet({
   });
   const set = (i: number, patch: Partial<DraftLine>) =>
     setLines((ls) => ls.map((l, n) => (n === i ? { ...l, ...patch } : l)));
+  // Anything typed is asked about before it is thrown away (a tap beside the
+  // sheet, the X or the back button used to drop every person entered).
+  const dirty =
+    Boolean(label.trim() || pasted.trim()) ||
+    lines.some((l) => l.name.trim() || l.account || l.amount.trim());
+  const tryClose = () => {
+    if (create.isPending) return;
+    if (dirty && !discarding) {
+      setDiscarding(true);
+      return;
+    }
+    setDiscarding(false);
+    onClose();
+  };
+  // Why "Check the run" is still grey, for the first line that is not ready.
+  const lineHint = (l: DraftLine): string => {
+    if (!(l.account || l.amount || l.name)) return "";
+    const kobo = koboFromCell(l.amount) ?? 0;
+    const needs: string[] = [];
+    if (!/^\d{10}$/.test(l.account)) needs.push("a 10-digit account number");
+    if (!l.bank) needs.push("a bank");
+    if (kobo < 10_000) needs.push("an amount of at least ₦100");
+    return needs.length ? `Needs ${needs.join(", ")}.` : "";
+  };
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && !create.isPending && onClose()}>
-      <DialogContent className={sheetClass}>
+    <Dialog open={open} onOpenChange={(o) => !o && tryClose()}>
+      <FormSheet dirty={dirty}>
         <DialogTitle className="break-words pr-10 leading-snug">New payroll run</DialogTitle>
-        <div className="space-y-3">
+        {discarding ? (
+          <div className="space-y-3" role="alertdialog" aria-label="Discard this run?">
+            <p className="text-sm font-semibold">Discard this run?</p>
+            <p className="text-sm text-muted-foreground">
+              What you typed will be lost. Nobody has been paid.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <BizButton className="h-11" variant="outline" onClick={() => setDiscarding(false)}>
+                Keep editing
+              </BizButton>
+              <BizButton className="h-11" variant="destructive" onClick={tryClose}>
+                Discard
+              </BizButton>
+            </div>
+          </div>
+        ) : null}
+        <div className={cn("space-y-3", discarding && "hidden")}>
           <BizField label="Name of this run">
             <input
               className={inputClass}
@@ -763,7 +850,7 @@ function NewRunSheet({
                     {lines.length > 1 ? (
                       <button
                         type="button"
-                        className="flex h-9 items-center gap-1 px-2 text-xs text-destructive"
+                        className="flex h-11 items-center gap-1 px-2 text-xs text-destructive"
                         onClick={() => setLines((ls) => ls.filter((_x, n) => n !== i))}
                       >
                         <Trash2 className="size-3.5" />
@@ -793,11 +880,13 @@ function NewRunSheet({
                     value={l.bank}
                     onChange={(e) => set(i, { bank: e.target.value })}
                   >
-                    <option value="">Choose a bank</option>
-                    {l.bank && !bankList.some((b) => b.name === l.bank) ? (
+                    <option value="">
+                      {bankList.loading ? "Loading banks…" : "Choose a bank"}
+                    </option>
+                    {l.bank && !bankList.list.some((b) => b.name === l.bank) ? (
                       <option value={l.bank}>{l.bank}</option>
                     ) : null}
-                    {bankList.map((b) => (
+                    {bankList.list.map((b) => (
                       <option key={b.code} value={b.name}>
                         {b.name}
                       </option>
@@ -811,8 +900,12 @@ function NewRunSheet({
                     value={l.amount}
                     onChange={(e) => set(i, { amount: e.target.value })}
                   />
+                  {lineHint(l) ? (
+                    <p className="text-xs text-muted-foreground">{lineHint(l)}</p>
+                  ) : null}
                 </BizCard>
               ))}
+              <BankListError failed={bankList.failed} onRetry={bankList.retry} />
               {lines.length < 200 ? (
                 <BizButton variant="outline" onClick={() => setLines((ls) => [...ls, emptyLine()])}>
                   <Plus />
@@ -860,7 +953,7 @@ function NewRunSheet({
             Check the run
           </BizButton>
         </div>
-      </DialogContent>
+      </FormSheet>
     </Dialog>
   );
 }
@@ -891,10 +984,13 @@ function BatchSheet({
   });
   const [cancelling, setCancelling] = useState(false);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["biz", businessId] });
+  // One approval per tap sequence: every submit makes a new approval card.
+  const submitOnce = useSingleFlight(() => bizTools.batchSubmit(id as string));
   const submit = useMutation({
-    mutationFn: () => bizTools.batchSubmit(id as string),
+    mutationFn: submitOnce,
     onSuccess: refresh,
   });
+  const [pinFor, setPinFor] = useState<BizApproval | null>(null);
   const cancel = useMutation({
     mutationFn: () => bizTools.batchCancel(id as string),
     onSuccess: () => {
@@ -906,37 +1002,104 @@ function BatchSheet({
     submit.reset();
     cancel.reset();
     setCancelling(false);
+    setPinFor(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
   const b = q.data;
   const t = b ? batchTotals(b) : null;
+  const o = b && batchStarted(b) ? batchOutcome(b) : null;
   const busy = submit.isPending || cancel.isPending;
+  // Already with the owner: never "Send for approval" again (each send makes
+  // another approval for the same run). The owner approves it from here.
+  const waiting = !!b && (batchAwaitingPin(b) || (!!submit.data && b.status !== "RUNNING"));
+  const isOwner = role === "Owner";
+  const approvals = useQuery({
+    queryKey: ["biz", businessId, "approvals"],
+    queryFn: businessApprovals,
+    enabled: isOwner && waiting && !pinFor,
+  });
+  const approval =
+    b && waiting ? runApproval(approvals.data || [], b, submit.data?.approvalRef) : null;
   return (
-    <Dialog open={id !== null} onOpenChange={(o) => !o && !busy && onClose()}>
+    <Dialog open={id !== null} onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className={sheetClass}>
         <DialogTitle className="break-words pr-10 leading-snug">{b?.label || "Run"}</DialogTitle>
         {q.isLoading ? <BizLoading /> : null}
-        <BizError text={q.error ? errorWords(q.error) : null} />
+        <BizError
+          text={q.error ? errorWords(q.error) : null}
+          onRetry={() => void q.refetch()}
+          retrying={q.isFetching}
+        />
         {b && t ? (
           <div className="space-y-3">
-            <BizCard className="space-y-1.5 p-3">
-              <Row label="Status" value={batchStatusWords(b.status)} />
-              <Row label={`${t.ready} to pay`} value={naira(t.totalMinor)} />
-              <Row label="Fees" value={naira(t.feeMinor)} />
-              <Row label="Total from the account" value={naira(t.totalMinor + t.feeMinor)} strong />
-              {t.problems ? (
-                <p className="pt-1 text-xs text-destructive">
-                  {t.problems} {t.problems === 1 ? "line" : "lines"} cannot be paid and will be left
-                  out.
+            {o ? (
+              // Started or finished: what happened to each line, never "0 to pay ₦0".
+              <BizCard className="space-y-1.5 p-3">
+                <Row label="Status" value={batchRowWords(b)} />
+                {batchOutcomeWords(o) ? (
+                  <p className="text-sm font-semibold">{batchOutcomeWords(o)}</p>
+                ) : null}
+                <Row label={`${o.paid} paid`} value={naira(o.paidMinor)} />
+                {o.paidFeeMinor ? (
+                  <Row label="Fees on those" value={naira(o.paidFeeMinor)} />
+                ) : null}
+                {o.notPaid ? (
+                  <Row
+                    label={`${o.notPaid} not paid (failed or held)`}
+                    value={naira(o.notPaidMinor)}
+                    strong
+                  />
+                ) : null}
+                {o.checking ? (
+                  <p className="pt-1 text-xs text-amber-700 dark:text-amber-400">
+                    {o.checking} {o.checking === 1 ? "payment is" : "payments are"} still being
+                    checked with the bank. Do not pay {o.checking === 1 ? "it" : "them"} again until
+                    this settles.
+                  </p>
+                ) : null}
+              </BizCard>
+            ) : (
+              <BizCard className="space-y-1.5 p-3">
+                <Row label="Status" value={batchStatusWords(b.status)} />
+                <Row label={`${t.ready} to pay`} value={naira(t.totalMinor)} />
+                <Row label="Fees" value={naira(t.feeMinor)} />
+                <Row
+                  label="Total from the account"
+                  value={naira(t.totalMinor + t.feeMinor)}
+                  strong
+                />
+                {t.problems ? (
+                  <p className="pt-1 text-xs text-destructive">
+                    {t.problems} {t.problems === 1 ? "line" : "lines"} cannot be paid and will be
+                    left out.
+                  </p>
+                ) : null}
+              </BizCard>
+            )}
+            {waiting ? (
+              <div className="space-y-2 rounded-xl bg-primary/10 px-3 py-3">
+                <p role="status" className="text-sm text-primary">
+                  {isOwner
+                    ? "Waiting for your PIN. Nothing is paid until you approve."
+                    : submit.data?.message || "Sent. It is waiting for the owner’s PIN."}
                 </p>
-              ) : null}
-            </BizCard>
-            {submit.data ? (
-              <p role="status" className="rounded-xl bg-primary/10 px-3 py-2 text-sm text-primary">
-                {role === "Owner"
-                  ? "Sent for approval. Approve it with your PIN under “Waiting for your PIN” on the Payroll page."
-                  : submit.data.message}
-              </p>
+                {isOwner ? (
+                  approval ? (
+                    <BizButton onClick={() => setPinFor(approval)}>
+                      <ShieldCheck />
+                      Approve now
+                    </BizButton>
+                  ) : approvals.isLoading ? (
+                    <BizButton busy disabled>
+                      Approve now
+                    </BizButton>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      Close this and approve it under “Waiting for your PIN” on the Payroll page.
+                    </p>
+                  )
+                ) : null}
+              </div>
             ) : null}
             <BizError
               text={
@@ -947,10 +1110,19 @@ function BatchSheet({
                     : null
               }
             />
-            {batchCanSubmit(b) && !submit.data ? (
-              <BizButton busy={submit.isPending} disabled={busy} onClick={() => submit.mutate()}>
+            {batchCanSubmit(b) && !submit.data && !waiting ? (
+              <BizButton
+                className="h-auto min-h-12 whitespace-normal py-2 leading-snug"
+                busy={submit.isPending}
+                disabled={busy}
+                onClick={() => submit.mutate()}
+              >
                 <Send />
-                {b.status === "DONE" ? "Approve held and failed lines again" : "Send for approval"}
+                {b.status !== "DONE"
+                  ? "Send for approval"
+                  : o?.notPaid
+                    ? `Send ${o.notPaid} unpaid ${o.notPaid === 1 ? "payment" : "payments"} for approval again`
+                    : "Send unpaid payments for approval again"}
               </BizButton>
             ) : null}
             {(b.status === "DRAFT" || b.status === "AWAITING_APPROVAL") && !cancelling ? (
@@ -1018,9 +1190,40 @@ function BatchSheet({
             </section>
           </div>
         ) : null}
+        {/* Inside this sheet's tree, so the PIN sheet stacks over it. */}
+        <ApprovePinSheet
+          approval={pinFor}
+          onDone={(changed) => {
+            setPinFor(null);
+            if (changed) {
+              submit.reset();
+              refresh();
+            }
+          }}
+        />
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * The approval waiting for one run: the reference the send just returned, or
+ * the newest bulk approval with the run's name and total (an older one for
+ * the same run is spent: the server pays only the run's latest reference).
+ */
+export function runApproval(
+  list: BizApproval[],
+  b: BizBatch,
+  approvalRef?: string | undefined,
+): BizApproval | null {
+  if (approvalRef) {
+    const exact = list.find((a) => a.reference === approvalRef);
+    if (exact) return exact;
+  }
+  const same = list.filter(
+    (a) => a.bulk && a.toName === b.label && a.amountMinor === Number(b.totalMinor),
+  );
+  return same[same.length - 1] ?? null;
 }
 
 // ---------------------------------------------------------------- expenses --
@@ -1048,6 +1251,7 @@ function ExpensesPanel({ businessId }: { businessId: string }) {
   const list = useQuery({
     queryKey: ["biz", businessId, "expenses", month],
     queryFn: () => bizTools.expenses(month),
+    retry: 1,
   });
   const sum = useQuery({
     queryKey: ["biz", businessId, "expensesSummary", month],
@@ -1115,11 +1319,12 @@ function ExpensesPanel({ businessId }: { businessId: string }) {
         <h2 className="text-sm font-bold">{category ? category : "All expenses"}</h2>
         {list.isLoading ? <BizLoading /> : null}
         <BizError
-          text={
-            list.error ? errorWords(list.error) : remove.error ? errorWords(remove.error) : null
-          }
+          text={list.error ? errorWords(list.error) : null}
+          onRetry={() => void list.refetch()}
+          retrying={list.isFetching}
         />
-        {list.data && !rows.length ? (
+        <BizError text={remove.error ? errorWords(remove.error) : null} />
+        {list.data && !list.error && !rows.length ? (
           <BizEmpty
             title="No expenses here"
             text="Record what the business spends to see your real profit."
@@ -1140,14 +1345,14 @@ function ExpensesPanel({ businessId }: { businessId: string }) {
             {deleting === e.id ? (
               <div className="grid grid-cols-2 gap-2">
                 <BizButton
-                  className="h-10"
+                  className="h-11"
                   variant="destructive"
                   busy={remove.isPending}
                   onClick={() => remove.mutate(e.id)}
                 >
                   Yes, delete
                 </BizButton>
-                <BizButton className="h-10" variant="outline" onClick={() => setDeleting(null)}>
+                <BizButton className="h-11" variant="outline" onClick={() => setDeleting(null)}>
                   Keep
                 </BizButton>
               </div>
@@ -1198,17 +1403,19 @@ function ExpenseSheet({
   const [spentOn, setSpentOn] = useState("");
   const [receipt, setReceipt] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const saveOnce = useSingleFlight(() =>
+    bizTools.expenseCreate({
+      amountMinor: koboFromTyped(amount),
+      category,
+      description: description.trim(),
+      vendor: vendor.trim(),
+      method,
+      ...(spentOn ? { spentOn } : {}),
+      ...(receipt ? { receipt } : {}),
+    }),
+  );
   const save = useMutation({
-    mutationFn: () =>
-      bizTools.expenseCreate({
-        amountMinor: koboFromTyped(amount),
-        category,
-        description: description.trim(),
-        vendor: vendor.trim(),
-        method,
-        ...(spentOn ? { spentOn } : {}),
-        ...(receipt ? { receipt } : {}),
-      }),
+    mutationFn: saveOnce,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["biz", businessId] });
       close(true);
@@ -1240,7 +1447,7 @@ function ExpenseSheet({
   const ready = kobo > 0 && (description.trim() || vendor.trim());
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className={sheetClass}>
+      <FormSheet dirty={Boolean(amount.trim() || description.trim() || vendor.trim() || receipt)}>
         <DialogTitle className="break-words pr-10 leading-snug">Record an expense</DialogTitle>
         <div className="space-y-3">
           <BizField label="Amount (₦)" hint={kobo > 0 ? naira(kobo) : undefined}>
@@ -1335,7 +1542,7 @@ function ExpenseSheet({
             Save expense
           </BizButton>
         </div>
-      </DialogContent>
+      </FormSheet>
     </Dialog>
   );
 }
@@ -1364,7 +1571,11 @@ function ReceiptSheet({ id, onClose }: { id: string | null; onClose: () => void 
 // ----------------------------------------------------------------- refunds --
 
 function RefundsPanel({ businessId, role }: { businessId: string; role: BizRole }) {
-  const list = useQuery({ queryKey: ["biz", businessId, "refunds"], queryFn: bizTools.refunds });
+  const list = useQuery({
+    queryKey: ["biz", businessId, "refunds"],
+    queryFn: bizTools.refunds,
+    retry: 1,
+  });
   const [picking, setPicking] = useState(false);
   const [order, setOrder] = useState<BizOrder | null>(null);
   return (
@@ -1385,8 +1596,12 @@ function RefundsPanel({ businessId, role }: { businessId: string; role: BizRole 
       <section className="space-y-2">
         <h2 className="text-sm font-bold">Refunds</h2>
         {list.isLoading ? <BizLoading /> : null}
-        <BizError text={list.error ? errorWords(list.error) : null} />
-        {list.data && !list.data.length ? <BizEmpty title="No refunds yet" /> : null}
+        <BizError
+          text={list.error ? errorWords(list.error) : null}
+          onRetry={() => void list.refetch()}
+          retrying={list.isFetching}
+        />
+        {list.data && !list.error && !list.data.length ? <BizEmpty title="No refunds yet" /> : null}
         {(list.data || []).map((r) => (
           <BizCard key={r.id} className="space-y-1 py-3">
             <div className="flex justify-between gap-3">
@@ -1518,7 +1733,7 @@ export function RefundSheet({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const bankList = useBanks(order !== null);
+  const bankList = useBankList(order !== null);
   const [amount, setAmount] = useState("");
   const [account, setAccount] = useState("");
   const [bank, setBank] = useState("");
@@ -1529,15 +1744,18 @@ export function RefundSheet({
     setBank("");
     setReason("");
   }, [order]);
+  // One refund request per tap sequence: each one waits as its own approval.
+  const startOnce = useSingleFlight(() =>
+    bizTools.refund({
+      orderId: order!.id,
+      amountMinor: koboFromTyped(amount),
+      toAccount: account,
+      toBank: bank,
+      reason: reason.trim(),
+    }),
+  );
   const start = useMutation({
-    mutationFn: () =>
-      bizTools.refund({
-        orderId: order!.id,
-        amountMinor: koboFromTyped(amount),
-        toAccount: account,
-        toBank: bank,
-        reason: reason.trim(),
-      }),
+    mutationFn: startOnce,
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["biz", businessId] }),
   });
   useEffect(() => {
@@ -1558,7 +1776,7 @@ export function RefundSheet({
   };
   return (
     <Dialog open={order !== null} onOpenChange={(o) => !o && close()}>
-      <DialogContent className={sheetClass}>
+      <FormSheet dirty={!start.data && Boolean(account || bank || reason.trim())}>
         <DialogTitle className="break-words pr-10 leading-snug">
           Refund {order?.code ?? ""}
         </DialogTitle>
@@ -1611,13 +1829,14 @@ export function RefundSheet({
             </BizField>
             <BizField label="Their bank">
               <select className={inputClass} value={bank} onChange={(e) => setBank(e.target.value)}>
-                <option value="">Choose a bank</option>
-                {bankList.map((b) => (
+                <option value="">{bankList.loading ? "Loading banks…" : "Choose a bank"}</option>
+                {bankList.list.map((b) => (
                   <option key={b.code} value={b.name}>
                     {b.name}
                   </option>
                 ))}
               </select>
+              <BankListError failed={bankList.failed} onRetry={bankList.retry} />
             </BizField>
             <BizField label="Why">
               <input
@@ -1638,7 +1857,7 @@ export function RefundSheet({
             </BizButton>
           </div>
         ) : null}
-      </DialogContent>
+      </FormSheet>
     </Dialog>
   );
 }
@@ -1668,6 +1887,7 @@ function ReportsPanel({
   const report = useQuery({
     queryKey: ["biz", businessId, "report", days],
     queryFn: () => bizTools.report(Number(days)),
+    retry: 1,
   });
   // Who paid most in the chosen period; an older server without it gives the all-time list.
   const customers = useQuery({
@@ -1711,7 +1931,11 @@ function ReportsPanel({
     <div className="space-y-4">
       <Chips label="Period" value={days} onChange={setDays} options={PERIODS} />
       {report.isLoading ? <BizLoading /> : null}
-      <BizError text={report.error ? errorWords(report.error) : null} />
+      <BizError
+        text={report.error ? errorWords(report.error) : null}
+        onRetry={() => void report.refetch()}
+        retrying={report.isFetching}
+      />
       {r ? (
         <>
           <div className="grid grid-cols-2 gap-3">
@@ -2013,10 +2237,16 @@ function InvoicesPanel({ businessId, role }: { businessId: string; role: BizRole
   const [openId, setOpenId] = useState<string | null>(null);
   const [confirmPaid, setConfirmPaid] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const q = useQuery({ queryKey: ["biz", businessId, "invoices"], queryFn: bizTools.invoices });
+  const q = useQuery({
+    queryKey: ["biz", businessId, "invoices"],
+    queryFn: bizTools.invoices,
+    retry: 1,
+  });
   const refresh = () => void qc.invalidateQueries({ queryKey: ["biz", businessId] });
+  // One WhatsApp send per tap sequence.
+  const sendOnce = useSingleFlight((id: string) => bizTools.invoiceSend(id));
   const send = useMutation({
-    mutationFn: (id: string) => bizTools.invoiceSend(id),
+    mutationFn: sendOnce,
     onSuccess: () => {
       setDone("Sent on WhatsApp.");
       refresh();
@@ -2051,17 +2281,14 @@ function InvoicesPanel({ businessId, role }: { businessId: string; role: BizRole
       ) : null}
       {q.isLoading ? <BizLoading /> : null}
       <BizError
-        text={
-          q.error
-            ? errorWords(q.error)
-            : send.error
-              ? errorWords(send.error)
-              : paid.error
-                ? errorWords(paid.error)
-                : null
-        }
+        text={q.error ? errorWords(q.error) : null}
+        onRetry={() => void q.refetch()}
+        retrying={q.isFetching}
       />
-      {q.data && !rows.length ? (
+      <BizError
+        text={send.error ? errorWords(send.error) : paid.error ? errorWords(paid.error) : null}
+      />
+      {q.data && !q.error && !rows.length ? (
         <BizEmpty title="No invoices here" text="Use “Request payment” on Today to send one." />
       ) : null}
       {rows.map((i) => {
@@ -2120,6 +2347,11 @@ function InvoicesPanel({ businessId, role }: { businessId: string; role: BizRole
                 ) : null}
                 {i.phone ? (
                   <p className="text-xs text-muted-foreground">{phoneWords(i.phone)}</p>
+                ) : null}
+                {unpaid && !i.phone ? (
+                  <p className="text-xs text-muted-foreground">
+                    No WhatsApp number on this invoice, so it cannot be sent from here.
+                  </p>
                 ) : null}
                 {unpaid && confirmPaid === i.id ? (
                   <div className="space-y-2 rounded-xl bg-primary/5 p-3">

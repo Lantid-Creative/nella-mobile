@@ -216,3 +216,21 @@ export function previewReceiptText(receipt: ReceiptPreview): string {
     ...receipt.rows.map(([key, value]) => `${key}: ${value}`),
   ].join("\n");
 }
+
+/**
+ * A scheduled or repeating transfer, said in a sentence at its review so the
+ * customer never approves "send later" believing it is "send now"
+ * (app-transfers #1). Null for an ordinary payment.
+ */
+export function scheduleSentence(
+  draft: Pick<PaymentDraft, "scheduleAt" | "repeat">,
+): string | null {
+  const every = draft.repeat === "weekly" ? "every week" : "every month";
+  if (draft.scheduleAt) {
+    const when = scheduleLabel(draft.scheduleAt);
+    return draft.repeat
+      ? `This is a repeating payment: first on ${when}, then ${every}. Nothing is sent before then.`
+      : `This is a scheduled payment: it goes out on ${when}, not now.`;
+  }
+  return draft.repeat ? `This is a repeating payment: it is sent ${every}.` : null;
+}

@@ -68,7 +68,7 @@ export type ChatMsg = {
   cards?: LiveCard[] | undefined;
   /** What to ask Nella again to redraw this message's cards after a restart. */
   refetch?: string | undefined;
-  /** A customer message Nella never got: tap to send again. This session only. */
+  /** A customer message Nella never got: tap to send again. */
   failed?: boolean | undefined;
   /** Where a message came from: a reply, the inbox (alerts, support), or WhatsApp. */
   source?: "inbox" | "whatsapp" | undefined;
@@ -86,12 +86,47 @@ export const maskNumbers = (text: string): string =>
 export const maskAmounts = (text: string): string =>
   text.replace(/(?:₦|\bNGN\s?)\s?\d[\d,]*(?:\.\d+)?(?:\s?[km]\b)?/gi, "₦•••");
 
+/** Whether money moved, in the words the failure card uses (cards/actions.tsx). */
+const FAILURE_MONEY: Record<"not_moved" | "moved" | "refunded", string> = {
+  not_moved: "No money left your account.",
+  refunded: "The money is back in your account.",
+  moved: "The money left your account.",
+};
+
+/**
+ * A failure card as words, so "did not go through" never survives a restart
+ * without saying what became of the money (app-chat-core #7). A payment still
+ * being confirmed is not written down: it is checked again at launch.
+ */
+function failureWords(text: string | undefined, cards: LiveCard[] | undefined): string | null {
+  const card = cards?.find((c) => c.kind === "failure");
+  if (!card || card.kind !== "failure" || card.money === "checking") return null;
+  const money = FAILURE_MONEY[card.money];
+  const parts: string[] = [];
+  for (const part of [text, card.title, card.what, money]) {
+    const words = (part ?? "").trim();
+    if (!words) continue;
+    const key = words.toLowerCase().replace(/[.!\s]+$/, "");
+    if (parts.some((p) => p.toLowerCase().includes(key))) continue;
+    parts.push(/[.!?…]$/.test(words) ? words : `${words}.`);
+  }
+  if (card.reference) parts.push(`Ref ${card.reference}`);
+  return parts.join(" ");
+}
+
 /** Only plain conversation is written down; see the note at the top. */
 export function persistableMessages(msgs: ChatMsg[]): ChatMsg[] {
   return msgs.flatMap((message) => {
-    if (message.ephemeral || message.card) return [];
-    const { media: originalMedia, cards, failed: _failed, ...rest } = message;
+    const failure = failureWords(message.text, message.cards);
+    if ((message.ephemeral && failure === null) || message.card) return [];
+    const { media: originalMedia, cards, ephemeral: _ephemeral, failed, ...rest } = message;
     const kept: ChatMsg = { ...rest };
+    if (failure !== null) {
+      kept.text = failure;
+      delete kept.refetch;
+    }
+    // A message Nella never got stays marked, so it is not read as unanswered.
+    if (failed && kept.role === "user") kept.failed = true;
     if (cards?.length && !kept.text && !kept.refetch) return [];
     if (kept.text !== undefined) {
       kept.text = maskNumbers(kept.text);
@@ -106,6 +141,34 @@ export function persistableMessages(msgs: ChatMsg[]): ChatMsg[] {
     }
     return [kept];
   });
+}
+
+// A payment being prepared lives in memory only. This flag (no details) says
+// one was open when the app last stopped, so the next launch can say it was
+// not finished instead of leaving its last question hanging (app-chat-core #7).
+const UNFINISHED_PREFIX = "nella.payment.unfinished.";
+
+export const UNFINISHED_NOTE =
+  "That payment was not finished, so nothing was sent. Start it again when you’re ready.";
+
+export function markUnfinishedPayment(phone: string, open: boolean): void {
+  try {
+    if (open) localStorage.setItem(UNFINISHED_PREFIX + phone, "1");
+    else localStorage.removeItem(UNFINISHED_PREFIX + phone);
+  } catch {
+    /* storage unavailable: the next launch simply says nothing */
+  }
+}
+
+/** True once, when a payment was open at the last stop. */
+export function takeUnfinishedPayment(phone: string): boolean {
+  try {
+    const open = localStorage.getItem(UNFINISHED_PREFIX + phone) === "1";
+    if (open) localStorage.removeItem(UNFINISHED_PREFIX + phone);
+    return open;
+  } catch {
+    return false;
+  }
 }
 
 /** Remove every saved transcript on this device (sign-out). */
@@ -169,6 +232,7 @@ const messageSchema = z.object({
     .optional(),
   reactions: z.array(z.string().max(8)).max(5).optional(),
   refetch: z.string().max(200).optional(),
+  failed: z.boolean().optional(),
   source: z.enum(["inbox", "whatsapp"]).optional(),
 });
 

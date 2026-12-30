@@ -15,7 +15,8 @@ import {
 } from "@/components/ui/dialog";
 import { money } from "@/components/cards/parts";
 import { prepareSnap } from "@/components/composer/image-prep";
-import { ApiError } from "@/lib/api";
+import { ApiError, currentUser } from "@/lib/api";
+import { levelName } from "@/lib/limits";
 import { RowsSkeleton, TryAgain } from "@/components/load-state";
 import {
   submitUpgrade,
@@ -29,6 +30,31 @@ const FIELD =
   "mt-1 w-full rounded-xl border border-input bg-card px-4 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 type Doc = { id: string; name: string } | null;
+
+/**
+ * What was typed and uploaded, kept in memory for this launch only and per
+ * account: going back (or the profile closing) used to throw away the address
+ * and both uploads, and every upload again counts toward the daily cap. Never
+ * the BVN, and nothing here is written to the phone.
+ */
+const drafts = new Map<string, { address: string; proof: Doc; idDoc: Doc }>();
+const draftKey = () => currentUser()?.phone ?? "";
+
+/** What still stops "Send for review", in the order the form asks for it. */
+export function upgradeMissing(input: {
+  address: string;
+  proof: boolean;
+  needsBvn: boolean;
+  bvn: string;
+  uploading: boolean;
+}): string {
+  if (input.uploading) return "Wait for the upload to finish.";
+  if (input.needsBvn && !/^\d{11}$/.test(input.bvn)) return "Enter your 11-digit BVN.";
+  if (input.address.trim().length < 10)
+    return "Write your full home address: house number, street, town and state.";
+  if (!input.proof) return "Add your proof of address.";
+  return "";
+}
 const cap = (kobo: number | null) => (kobo === null ? "any amount" : `up to ${money(kobo)}`);
 const failure = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
@@ -36,10 +62,11 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
   const drag = useSheetDrag();
   const [status, setStatus] = useState<UpgradeStatus | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [address, setAddress] = useState("");
+  const [draft] = useState(() => drafts.get(draftKey()));
+  const [address, setAddress] = useState(draft?.address ?? "");
   const [bvn, setBvn] = useState("");
-  const [proof, setProof] = useState<Doc>(null);
-  const [idDoc, setIdDoc] = useState<Doc>(null);
+  const [proof, setProof] = useState<Doc>(draft?.proof ?? null);
+  const [idDoc, setIdDoc] = useState<Doc>(draft?.idDoc ?? null);
   const [uploading, setUploading] = useState<"proof_of_address" | "id_document" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -54,13 +81,27 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
   };
   useEffect(load, []);
 
+  // Keep the draft as it changes (dropped once the request is sent).
+  useEffect(() => {
+    const key = draftKey();
+    if (!key || done) return;
+    if (address || proof || idDoc) drafts.set(key, { address, proof, idDoc });
+    else drafts.delete(key);
+  }, [address, proof, idDoc, done]);
+
   const needs = status?.next?.needs ?? [];
   const needsBvn = needs.some((n) => n.key === "bvn");
-  const ready =
-    address.trim().length >= 10 &&
-    Boolean(proof) &&
-    (!needsBvn || /^\d{11}$/.test(bvn)) &&
-    !uploading;
+  const missing = upgradeMissing({
+    address,
+    proof: Boolean(proof),
+    needsBvn,
+    bvn,
+    uploading: Boolean(uploading),
+  });
+  const ready = !missing;
+  // The level names the menu uses (Basic, Standard, Full), not the server's "Tier 1".
+  const levelNow = status ? levelName(status.perTransferKobo) : "";
+  const levelNext = status?.next ? levelName(status.next.perTransferKobo) : "";
 
   const pick = async (kind: "proof_of_address" | "id_document", file: File | undefined) => {
     if (!file) return;
@@ -97,6 +138,7 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
       });
       if (r.ok) {
         setBvn("");
+        drafts.delete(draftKey());
         setDone(r.message);
       } else setError(r.message);
     } catch (e) {
@@ -129,7 +171,7 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
           </div>
           <DialogDescription>
             {status
-              ? `You’re on ${status.tier}: ${cap(status.perTransferKobo)} per transfer.`
+              ? `You’re on ${levelNow}: ${cap(status.perTransferKobo)} per transfer.`
               : "Your transfer limit."}
           </DialogDescription>
         </div>
@@ -158,7 +200,7 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
           )}
           {status && !done && !status.business && status.top && (
             <p className="rounded-2xl bg-muted p-4 text-sm">
-              You’re on the highest tier. You can send any amount per transfer.
+              You’re on Full, the highest level. You can send any amount per transfer.
             </p>
           )}
           {status && !done && !status.business && !status.top && status.pending && (
@@ -171,7 +213,7 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
             <div className="space-y-4">
               <div className="rounded-2xl border border-primary/30 bg-primary/5 p-4">
                 <p className="text-sm font-bold">
-                  {status.next.tier}: {cap(status.next.perTransferKobo)} per transfer
+                  {levelNext}: {cap(status.next.perTransferKobo)} per transfer
                 </p>
                 <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
                   {needs.map((n) => (
@@ -216,6 +258,10 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
                   onChange={(e) => setAddress(e.target.value)}
                   className={`${FIELD} py-3`}
                 />
+                <span className="mt-1 block font-normal">
+                  {needs.find((n) => n.key === "address")?.hint ||
+                    "House number, street, town and state."}
+                </span>
               </label>
               <FilePick
                 label="Proof of address"
@@ -241,6 +287,11 @@ export function UpgradeSheet({ onClose }: { onClose: () => void }) {
               <Button className="h-12 w-full" disabled={!ready || busy} onClick={() => void send()}>
                 {busy ? "Sending…" : "Send for review"}
               </Button>
+              {missing && !busy && (
+                <p role="status" className="-mt-2 text-center text-xs text-muted-foreground">
+                  {missing}
+                </p>
+              )}
               <p className="text-xs leading-relaxed text-muted-foreground">
                 Our team checks every document by hand. Your documents are kept securely as the law
                 requires and are never shared beyond our bank partner.

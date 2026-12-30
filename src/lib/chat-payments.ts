@@ -1,5 +1,5 @@
 import { offlineReply } from "./replies";
-import { findBank, parsePaymentRequest } from "./payment-request";
+import { findBank, networkName, parsePaymentRequest } from "./payment-request";
 import { WALLET_BANKS } from "./bank-suggest";
 import { normalisePhone } from "./chat-store";
 import type { ConverseIntent } from "./cards";
@@ -312,6 +312,15 @@ export function answerPayment(
       : extracted;
     // A standalone numeric reply belongs to the field currently being asked.
     if (state.field !== "amount" && /^\d+(?:\.\d+)?$/.test(text)) delete details.amount;
+    // A Nella-to-Nella transfer goes by phone number: an account number typed
+    // here is refused below with the right question, not taken as the answer.
+    if (
+      state.field === "destination" &&
+      isNellaTransfer(draft) &&
+      details.destination &&
+      !/^0[789][01]\d{8}$/.test(details.destination)
+    )
+      delete details.destination;
     if (Object.keys(details).length) {
       Object.assign(draft, details);
       const amountError =
@@ -351,7 +360,12 @@ export function answerPayment(
     const number = text.replace(/[\s-]/g, "");
     // The account number is asked before the bank, so a phone number here
     // (11 digits, or +234…) means a free Nella-to-Nella transfer.
-    const nellaByPhone = draft.service === "transfer" && !draft.provider.trim();
+    // "Change number" on a bank transfer invites a Nella phone number too, so
+    // one is taken there as well — except at a wallet bank, whose account
+    // number is the phone without its 0.
+    const changing = draft.service === "transfer" && state.editing === true;
+    const walletBank = WALLET_BANKS.includes(draft.provider.trim());
+    const nellaByPhone = draft.service === "transfer" && (!draft.provider.trim() || changing);
     const phone = isNellaTransfer(draft) || nellaByPhone ? phoneIn(text) : null;
     const valid = isNellaTransfer(draft)
       ? /^0[789][01]\d{8}$/
@@ -360,14 +374,26 @@ export function answerPayment(
         : draft.service === "airtime" || draft.service === "data"
           ? /^0[789][01]\d{8}$/
           : /^\d{6,20}$/;
-    if (phone) {
+    if (phone && walletBank && !isNellaTransfer(draft)) {
+      draft.destination = phone.phone.slice(1);
+    } else if (phone) {
       draft.destination = phone.phone;
       if (nellaByPhone) draft.provider = NELLA_PROVIDER;
     } else if (!valid.test(number)) error = p.errNumber;
     else draft.destination = number;
   } else if (state.field === "plan" && draft.service === "electricity") {
     if (!/^(prepaid|postpaid)$/i.test(text)) error = p.errMeterType;
-    else draft.plan = text;
+    else draft.plan = `${text.charAt(0).toUpperCase()}${text.slice(1).toLowerCase()}`;
+  } else if (
+    state.field === "provider" &&
+    (draft.service === "airtime" || draft.service === "data")
+  ) {
+    // Only a real network is taken ("etisalat" is 9mobile): anything else is
+    // asked again with the four networks, not carried to the PIN step to fail.
+    const network = networkName(text);
+    if (!network)
+      return { state, text: questions(draft, lang)[state.field], choices: choices(state) };
+    draft.provider = network;
   } else if (state.field === "narration")
     draft.narration = /^skip$/i.test(text) ? "" : text.slice(0, 100);
   else draft[state.field] = text.slice(0, 80);
@@ -397,14 +423,6 @@ function slot(slots: Slots, ...names: string[]): string | undefined {
   }
   return undefined;
 }
-
-const NETWORKS: Record<string, string> = {
-  mtn: "MTN",
-  airtel: "Airtel",
-  glo: "Glo",
-  "9mobile": "9mobile",
-  etisalat: "9mobile",
-};
 
 function billService(slots: Slots, raw: string): MoneyService | null {
   const hint = `${slot(slots, "category", "service", "type", "kind") ?? ""} ${slot(slots, "biller", "provider") ?? ""}`;
@@ -523,12 +541,13 @@ export function paymentFromIntent(
       } else if (/^\d{6,20}$/.test(destination.replace(/\s/g, "")))
         draft.destination = destination.replace(/\s/g, "");
     }
-    const provider = slot(slots, "network", "biller", "provider");
-    if (!draft.provider && provider)
-      draft.provider =
-        service === "airtime" || service === "data"
-          ? (NETWORKS[provider.toLowerCase()] ?? "")
-          : provider.slice(0, 60);
+    // A network is only ever the one the customer named: the local parser
+    // above has it when they did. The server's guess (it can read one off the
+    // phone number's prefix, which ported lines make wrong) is never used, so
+    // the app asks "Which network?" instead.
+    const provider = slot(slots, "biller", "provider");
+    if (!draft.provider && provider && service !== "airtime" && service !== "data")
+      draft.provider = provider.slice(0, 60);
     const plan = slot(slots, "plan", "package", "meterType");
     if (!draft.plan && plan) draft.plan = plan.slice(0, 80);
   }

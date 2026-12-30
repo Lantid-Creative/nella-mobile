@@ -137,6 +137,13 @@ export function extraBillAsk(raw: string): ExtraBillAsk | null {
   if (!text || text.length > 160) return null;
   if (text === MORE_BILLS_CHIP) return null;
   if (/^(?:please\s+)?(?:send|transfer)\b/i.test(text) || NEGATION.test(text)) return null;
+  // "How do I get internet banking": a question for Nella, not a purchase —
+  // and internet banking is not an internet subscription (app-chat-core #5).
+  if (
+    /^(?:how|what|why|where|when|who|which|is|are|does)\b/i.test(text) ||
+    /\b(?:internet|online|mobile)\s+banking\b/i.test(text)
+  )
+    return null;
   const chip = (Object.keys(EXTRA_BILL_TITLES) as ExtraBillCategory[]).find(
     (c) => EXTRA_BILL_TITLES[c].toLowerCase() === text.toLowerCase(),
   );

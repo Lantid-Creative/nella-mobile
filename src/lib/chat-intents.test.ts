@@ -87,13 +87,14 @@ describe("next-step chips land where they say", () => {
 });
 
 describe("signInError", () => {
-  it("warns before the lockout and points a PIN-less account to WhatsApp", async () => {
+  it("warns before the lockout and points a PIN-less account to Help, never WhatsApp", async () => {
     const { signInError } = await import("./mobile-ux");
     const { ApiError } = await import("./api");
     expect(
       signInError(new ApiError(401, "invalid_credentials", "Wrong phone number or PIN.")),
     ).toMatch(/30 minutes/);
-    expect(signInError(new ApiError(409, "no_pin", "x"))).toMatch(/WhatsApp/);
+    expect(signInError(new ApiError(409, "no_pin", "x"))).toMatch(/Get help/);
+    expect(signInError(new ApiError(409, "no_pin", "x"))).not.toMatch(/WhatsApp/);
     expect(signInError(new ApiError(429, "rate_limited", "Try again in 5 minutes."))).toBe(
       "Try again in 5 minutes.",
     );

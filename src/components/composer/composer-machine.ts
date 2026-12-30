@@ -40,7 +40,8 @@ export type ComposerEffect = "start" | "stop" | "discard" | null;
 export const HOLD_MS = 180;
 export const CANCEL_DX = 96;
 export const LOCK_DY = 80;
-export const HOLD_HINT = "Hold to talk, release to send to Nella";
+// Releasing only makes a draft ("I heard …") that the customer sends or edits.
+export const HOLD_HINT = "Hold to talk, release to check what Nella heard";
 
 export const initialComposer = (text = ""): ComposerState => ({
   mode: text.trim() ? "typing" : "idle",

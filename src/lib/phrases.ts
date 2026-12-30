@@ -59,7 +59,7 @@ export type FollowUpName =
 export const FOLLOW_UP: Record<Lang, Record<FollowUpName, (a: string) => string>> = {
   en: {
     card_fund: (a) =>
-      `Tap Fund on your card below${a ? ` and enter ${a}` : ""}. You’ll see the fee and approve before any money moves.`,
+      `Tap Fund on your card below${a ? ` and enter ${a}` : ""}. There is no fee, and you approve before any money moves.`,
     card_withdraw: (a) =>
       `Tap Move to wallet on your card below${a ? ` and enter ${a}` : ""}. You approve before any money moves.`,
     card_reveal: () =>

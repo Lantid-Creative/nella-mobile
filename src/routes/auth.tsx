@@ -1,6 +1,14 @@
 import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowRight, Loader2, LockKeyhole, MessageCircle, RotateCw, Store } from "lucide-react";
+import {
+  ArrowRight,
+  LifeBuoy,
+  Loader2,
+  LockKeyhole,
+  MessageCircle,
+  RotateCw,
+  Store,
+} from "lucide-react";
 import {
   currentUser,
   hasPersonalAccount,
@@ -9,7 +17,15 @@ import {
   ApiError,
   type PublicUser,
 } from "@/lib/api";
-import { SIGNIN_CODE_LENGTH, finishSignInWithCode, signInWithPin } from "@/lib/signin-code";
+import {
+  SIGNIN_CODE_LENGTH,
+  clearSignInHold,
+  finishSignInWithCode,
+  loadSignInHold,
+  saveSignInHold,
+  signInWithPin,
+} from "@/lib/signin-code";
+import { useBackHandler } from "@/hooks/use-back-handler";
 import { applyChosenLanguage, resendClock } from "@/lib/auth-phrases";
 import { LanguagePicker, useAuthLang } from "@/components/auth-language";
 import { openExternal } from "@/lib/open-external";
@@ -29,6 +45,7 @@ import { ForgotPinFlow } from "@/components/forgot-pin-flow";
 import { CLOSED_NOTICE_KEY } from "@/lib/account-safety";
 import nellaLogoLight from "@/assets/nella-footer-logo.png";
 
+/** Nella's WhatsApp chat: where a sign-in code arrives (opened only to read the code). */
 const WHATSAPP = "https://wa.me/2348079574994";
 
 export const Route = createFileRoute("/auth")({
@@ -61,8 +78,8 @@ function AuthPage() {
   const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  // Set when the account has no PIN yet: the fix is on WhatsApp, so link it.
-  const [needsWhatsAppPin, setNeedsWhatsAppPin] = useState(false);
+  // Set when the account has no PIN yet: the team sets it, so link Help.
+  const [needsPinHelp, setNeedsPinHelp] = useState(false);
   // "Open an account" swaps the log-in form for the step-by-step sign-up on
   // this same page (no extra route to navigate).
   const [mode, setMode] = useState<"signin" | "signup" | "business" | "forgot">("signin");
@@ -91,9 +108,15 @@ function AuthPage() {
   const { lang, setLang, t } = useAuthLang(known?.phone);
   // A new phone for this account: the server holds the sign-in until the
   // 6-digit WhatsApp code is typed (src/lib/signin-code.ts). The PIN stays in
-  // memory only, for "Send the code again".
-  const [challenge, setChallenge] = useState<{ loginToken: string } | null>(null);
+  // memory only, for "Send the code again"; the hold token is kept for the
+  // code's 10 minutes so a reload or a trip to WhatsApp returns to this step.
+  const [challenge, setChallenge] = useState<{
+    loginToken: string;
+    channel: "whatsapp" | "sms";
+  } | null>(null);
   const heldPin = useRef("");
+  const phoneNow = useRef(phone);
+  phoneNow.current = phone;
   const [code, setCode] = useState("");
   const [resendAt, setResendAt] = useState(0);
   const [now, setNow] = useState(() => Date.now());
@@ -104,12 +127,14 @@ function AuthPage() {
   }, [challenge]);
   const resendIn = Math.max(0, Math.ceil((resendAt - now) / 1000));
   const problem = (err: unknown) => {
+    if (err instanceof ApiError && err.code === "no_pin") return t.login.noPin;
     if (lang === "en") return signInError(err);
     if (!(err instanceof ApiError)) return t.common.offline;
     return err.code === "invalid_credentials" ? t.login.wrongCredentials : signInError(err);
   };
   const signedIn = (normalized: string, user: PublicUser) => {
     heldPin.current = "";
+    void clearSignInHold();
     rememberAccount(normalized, user.fullName, !hasPersonalAccount(user));
     // A language picked on this screen becomes the account's language.
     void applyChosenLanguage(user.phone);
@@ -137,6 +162,20 @@ function AuthPage() {
       // Sent here because the session ran out: say so once.
       const reason = takeSignedOutReason();
       if (reason) setError(reason);
+      // A code step left for WhatsApp (or closed by the phone) inside the
+      // code's lifetime carries on, so no second code is asked for.
+      void loadSignInHold().then((hold) => {
+        if (cancelled || !hold) return;
+        const shown = rememberedAccount();
+        if (shown && normalizePhone(shown.phone) !== hold.phone) return;
+        // Another number typed meanwhile: leave them to it.
+        const typed = phoneNow.current;
+        if (typed && normalizePhone(typed) !== hold.phone) return;
+        setPhone(formatPhone(hold.phone));
+        setCode("");
+        setResendAt(0);
+        setChallenge({ loginToken: hold.loginToken, channel: hold.channel });
+      });
     });
     return () => {
       cancelled = true;
@@ -146,7 +185,7 @@ function AuthPage() {
   const login = async (value: string) => {
     if (busy) return;
     setError("");
-    setNeedsWhatsAppPin(false);
+    setNeedsPinHelp(false);
     const normalized = normalizePhone(phone);
     if (!normalized) {
       setError(t.common.phoneNeeded);
@@ -163,7 +202,14 @@ function AuthPage() {
         setCode("");
         setResendAt(Date.now() + RESEND_AFTER_SEC * 1000);
         setNow(Date.now());
-        setChallenge({ loginToken: res.loginToken });
+        setNotice("");
+        setChallenge({ loginToken: res.loginToken, channel: res.channel });
+        void saveSignInHold({
+          phone: normalized,
+          loginToken: res.loginToken,
+          expiresAt: Date.now() + res.expiresIn * 1000,
+          channel: res.channel,
+        });
         return;
       }
       signedIn(normalized, res.user);
@@ -176,7 +222,7 @@ function AuthPage() {
           .getElementById("auth-error")
           ?.scrollIntoView({ block: "center", behavior: "smooth" }),
       );
-      setNeedsWhatsAppPin(err instanceof ApiError && err.code === "no_pin");
+      setNeedsPinHelp(err instanceof ApiError && err.code === "no_pin");
     } finally {
       setBusy(false);
     }
@@ -196,16 +242,40 @@ function AuthPage() {
       setCode("");
       setError(problem(err));
       // Out of time or tries: back to the PIN, which sends a new code.
-      if (err instanceof ApiError && err.code === "code_expired") leaveCodeStep();
+      if (err instanceof ApiError && err.code === "code_expired") leaveCodeStep(true);
     } finally {
       setBusy(false);
     }
   };
 
-  const leaveCodeStep = () => {
+  /**
+   * Back to the PIN. The hold stays on the phone unless the code is `spent`
+   * (expired, out of tries, another account): reopening the app within its
+   * 10 minutes then returns to the code step without a new code.
+   */
+  const leaveCodeStep = (spent = false) => {
     heldPin.current = "";
     setChallenge(null);
     setCode("");
+    if (spent) void clearSignInHold();
+  };
+
+  // Android back on the code step: back to the PIN, never out of the app.
+  useBackHandler(Boolean(challenge) && mode === "signin", () => {
+    if (busy) return;
+    setError("");
+    leaveCodeStep();
+  });
+
+  /** "Send the code again": needs the PIN, which is never kept across a reload. */
+  const resendCode = () => {
+    if (heldPin.current) {
+      void login(heldPin.current);
+      return;
+    }
+    setError("");
+    leaveCodeStep(true);
+    setNotice(t.login.pinForNewCode);
   };
 
   const submit = async (e: FormEvent) => {
@@ -228,7 +298,7 @@ function AuthPage() {
   };
 
   const notYou = () => {
-    leaveCodeStep();
+    leaveCodeStep(true);
     forgetAccount();
     setKnown(null);
     setPhone("");
@@ -333,6 +403,8 @@ function AuthPage() {
   }
 
   const name = known?.firstName;
+  // Where the code went: WhatsApp, unless the server says it went by SMS.
+  const newPhoneSay = challenge?.channel === "sms" ? t.login.newPhoneSaySms : t.login.newPhoneSay;
   return (
     <main className="auth-surface flex min-h-dvh flex-col">
       <section className="splash-surface relative overflow-hidden px-6 pb-16 pt-[max(1rem,env(safe-area-inset-top))] text-white">
@@ -341,23 +413,35 @@ function AuthPage() {
           className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-orb opacity-50 blur-2xl"
         />
         <header className="relative flex h-12 items-center justify-between">
-          <img src={nellaLogoLight} alt="Nella" width={697} height={178} className="h-7 w-auto" />
-          <div className="flex items-center gap-2">
-            <LanguagePicker lang={lang} onChange={setLang} label={t.common.language} />
-            <a
-              href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I need help logging in.")}`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex h-11 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-white/90 backdrop-blur"
+          <img
+            src={nellaLogoLight}
+            alt="Nella"
+            width={697}
+            height={178}
+            className="h-7 w-auto shrink-0"
+          />
+          {/* Yoruba and Igbo labels are long: the pills shrink instead of running off a 360 px screen. */}
+          <div className="ml-2 flex min-w-0 items-center gap-2">
+            <LanguagePicker
+              lang={lang}
+              onChange={setLang}
+              label={t.common.language}
+              className="min-w-0 shrink"
+            />
+            {/* The in-app Help page: someone using the app is never sent to WhatsApp for help. */}
+            <Link
+              to="/support"
+              className="flex h-11 min-w-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-white/90 backdrop-blur"
             >
-              <MessageCircle className="h-4 w-4" /> {t.login.help}
-            </a>
+              <LifeBuoy className="h-4 w-4 shrink-0" />{" "}
+              <span className="truncate">{t.login.help}</span>
+            </Link>
           </div>
         </header>
         <div className="relative mt-4 flex items-end gap-3 [@media(max-height:620px)]:hidden">
           <NellaMascot className="h-28 w-28 shrink-0 drop-shadow-[0_14px_30px_rgb(0_0_0/35%)]" />
           <p className="step-enter mb-4 rounded-2xl rounded-bl-md bg-white/12 px-4 py-3 text-sm font-medium leading-relaxed text-white backdrop-blur">
-            {challenge ? t.login.newPhoneSay : known ? t.login.bubbleKnown : t.login.bubbleNew}
+            {challenge ? newPhoneSay : known ? t.login.bubbleKnown : t.login.bubbleNew}
           </p>
         </div>
       </section>
@@ -373,7 +457,7 @@ function AuthPage() {
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
             {challenge
-              ? `${t.login.newPhoneSay} ${t.common.codeExpires}`
+              ? `${newPhoneSay} ${t.common.codeExpires}`
               : known
                 ? t.login.subKnown
                 : t.login.subNew}
@@ -429,6 +513,7 @@ function AuthPage() {
                   length={SIGNIN_CODE_LENGTH}
                   autoComplete="one-time-code"
                   disabled={busy}
+                  keepFocus
                   invalid={Boolean(error) && !code}
                   value={code}
                   onChange={(value) => {
@@ -455,14 +540,16 @@ function AuthPage() {
                     {error}
                   </p>
                 )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-12 w-full rounded-2xl text-[15px] font-bold"
-                  onClick={() => void openExternal(WHATSAPP)}
-                >
-                  <MessageCircle className="text-primary" /> {t.common.openWhatsApp}
-                </Button>
+                {challenge.channel !== "sms" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-12 w-full rounded-2xl text-[15px] font-bold"
+                    onClick={() => void openExternal(WHATSAPP)}
+                  >
+                    <MessageCircle className="text-primary" /> {t.common.openWhatsApp}
+                  </Button>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
                   <button
                     type="button"
@@ -486,7 +573,7 @@ function AuthPage() {
                     <button
                       type="button"
                       className="-mr-2 flex min-h-11 items-center gap-1.5 rounded-full px-2 font-bold text-primary"
-                      onClick={() => void login(heldPin.current)}
+                      onClick={resendCode}
                       disabled={busy}
                     >
                       <RotateCw className="h-4 w-4" /> {t.common.resend}
@@ -512,14 +599,20 @@ function AuthPage() {
                   length={4}
                   secret={!showPin}
                   autoFocus={Boolean(known)}
-                  autoComplete="current-password"
+                  // "off": the phone's password manager must never offer to save a banking PIN.
+                  autoComplete="off"
                   disabled={busy}
+                  keepFocus
                   invalid={Boolean(error) && !pin}
                   value={pin}
                   onChange={(value) => {
                     setPin(value);
                     setError("");
-                    if (!busy && loginPinReady(phone, value)) void login(value);
+                    if (busy) return;
+                    if (loginPinReady(phone, value)) void login(value);
+                    // Four digits with no usable number used to do nothing at all.
+                    else if (value.length === 4 && !normalizePhone(phone))
+                      setError(t.common.phoneNeeded);
                   }}
                 />
                 {busy && (
@@ -569,15 +662,9 @@ function AuthPage() {
               </div>
             )}
 
-            {needsWhatsAppPin && !challenge && (
+            {needsPinHelp && !challenge && (
               <Button variant="outline" className="h-12 w-full rounded-2xl" asChild>
-                <a
-                  href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I need to set my PIN.")}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Set my PIN on WhatsApp
-                </a>
+                <Link to="/support">{t.login.getHelp}</Link>
               </Button>
             )}
             <Button
@@ -609,14 +696,6 @@ function AuthPage() {
                 {t.login.openAccount}
               </Button>
               <p className="mt-1.5 text-center text-xs text-muted-foreground">{t.login.openHint}</p>
-              <a
-                href={`${WHATSAPP}?text=${encodeURIComponent("Hi Nella, I'd like to open an account.")}`}
-                target="_blank"
-                rel="noreferrer"
-                className="mx-auto inline-flex h-11 items-center rounded-full px-4 text-sm font-semibold text-muted-foreground"
-              >
-                {t.login.openOnWhatsApp}
-              </a>
               <Button
                 type="button"
                 variant="secondary"

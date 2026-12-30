@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { ApprovalSheet } from "@/components/chat/approval-sheet";
 import { ApiError, type PublicUser } from "@/lib/api";
+import { formatPhone } from "@/lib/mobile-ux";
 import { logout } from "@/lib/logout";
 import { forgetAccount } from "@/lib/remembered-account";
 import {
@@ -226,6 +227,26 @@ export function DeleteAccountSheet({
                   {error}
                 </p>
               )}
+              {/* A failed check (offline, server error) or an answer with nothing to act on
+                  is never a dead end: the blockers block has its own "Check again". */}
+              {!loading &&
+                !busy &&
+                Boolean(error || checks) &&
+                !checks?.pending &&
+                !checks?.canClose &&
+                !checks?.blockers.length && (
+                  <>
+                    {!error && checks && (
+                      <p className="rounded-2xl bg-muted p-3 leading-relaxed">
+                        Your account can’t be closed just yet. Check again in a moment, or write to
+                        us in Help &amp; support.
+                      </p>
+                    )}
+                    <Button variant="outline" className="h-11 w-full" onClick={load}>
+                      Check again
+                    </Button>
+                  </>
+                )}
               <Button variant="outline" className="h-11 w-full" disabled={busy} onClick={onClose}>
                 Keep my account
               </Button>
@@ -241,7 +262,7 @@ export function DeleteAccountSheet({
             reference: "account-close",
             title: "Delete my account",
             lines: [
-              { label: "Account", value: `+234 ${user.phone.slice(-10)}` },
+              { label: "Account", value: `+234 ${formatPhone(user.phone)}` },
               { label: "This can’t be undone", value: "Closes for good" },
             ],
             pinOnly: true,

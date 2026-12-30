@@ -20,7 +20,7 @@ function TermsPage() {
   return (
     <LegalPage
       title="Terms for the app"
-      updated="19 November 2026"
+      updated="30 December 2026"
       intro={
         <>
           These terms cover the Nella app on your phone. Nella’s full terms of service live at{" "}
@@ -70,10 +70,6 @@ function TermsPage() {
           <li>
             A successful transfer cannot be reversed by us. If money reaches the wrong account, we
             will help you ask the receiving bank to return it, but we cannot promise a refund.
-          </li>
-          <li>
-            A first payment to a new recipient, or an unusual payment, may be held for your
-            protection. We will tell you when that happens and when it clears.
           </li>
           <li>
             Limits apply to single transfers and to the value you can hold. Current limits are shown

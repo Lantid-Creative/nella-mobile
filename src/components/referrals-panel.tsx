@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Award, Loader2, Megaphone, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReferralCard } from "@/components/cards/help";
+import { LoadFailed } from "@/components/load-state";
 import { apiRequest, ApiError } from "@/lib/api";
 import { referrals as fetchReferrals } from "@/lib/api-v2";
 import type { CardContext, ReferralCard as ReferralData } from "@/lib/cards";
@@ -87,8 +88,10 @@ export function ReferralsPanel() {
   const [card, setCard] = useState<ReferralData | "none" | null>(null);
   const [cardNote, setCardNote] = useState("");
   const [note, setNote] = useState("");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
+    setCard(null);
     fetchReferrals()
       .then((c) => live && setCard(c))
       .catch((e: unknown) => {
@@ -99,7 +102,7 @@ export function ReferralsPanel() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
   const ctx: CardContext = {
     say: () => undefined,
     post: (text) => setNote(text),
@@ -115,9 +118,11 @@ export function ReferralsPanel() {
           />
         </div>
       ) : card === "none" ? (
-        <p className="rounded-2xl border border-border p-4 text-sm text-muted-foreground">
-          {cardNote}
-        </p>
+        <LoadFailed
+          className="rounded-2xl border border-border px-4"
+          text={cardNote || "Your invite code could not be loaded right now."}
+          onRetry={() => setAttempt((n) => n + 1)}
+        />
       ) : (
         <ReferralCard card={card} ctx={ctx} />
       )}

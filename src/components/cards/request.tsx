@@ -45,7 +45,25 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
     else if (result === "failed") showToast("Couldn’t share — copy the link instead");
   };
 
+  // "Remind unpaid": one message to share with every unpaid link in it. (It
+  // used to send a chat phrase nothing on the server answers.)
+  const remindUnpaid = async () => {
+    const open = requests.filter((r) => r.status === "open");
+    if (!open.length) return;
+    const lines = open.map(
+      (r) => `${r.payerName || r.payerPhone || "Your share"}: ${money(r.amountKobo)} ${r.link}`,
+    );
+    const note = open[0]?.note ? ` for ${open[0].note}` : "";
+    const result = await shareText(
+      `A reminder to pay your share${note} with Nella:\n${lines.join("\n")}`,
+      "Nella payment reminder",
+    );
+    if (result === "copied") showToast("Reminder copied");
+    else if (result === "failed") showToast("Couldn’t share. Share each person’s link instead.");
+  };
+
   const cancel = async (r: PaymentRequest) => {
+    if (busy) return;
     setBusy(r.id);
     setError("");
     try {
@@ -205,11 +223,7 @@ export function RequestCard({ card, ctx }: { card: RequestData; ctx: CardContext
       )}
       {split && requests.some((r) => r.status === "open") && (
         <ActionRow className="mt-3">
-          <ActionButton
-            icon={Share2}
-            variant="primary"
-            onClick={() => ctx.say("remind everyone who hasn’t paid the split")}
-          >
+          <ActionButton icon={Share2} variant="primary" onClick={() => void remindUnpaid()}>
             Remind unpaid
           </ActionButton>
         </ActionRow>

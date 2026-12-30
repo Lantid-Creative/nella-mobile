@@ -23,6 +23,7 @@ import type { Quote } from "@/lib/api-v2";
 import type { CardContext, CryptoCard, CryptoHomeAsk } from "@/lib/cards";
 import {
   addressNetworkHint,
+  appCryptoWords,
   cryptoBuyExecute,
   cryptoBuyQuote,
   cryptoHome,
@@ -34,12 +35,14 @@ import {
   looksLikeBep20,
   parseTokens,
   secondsLeft,
+  shortAddress,
   tokenText,
   type CryptoActivity,
   type CryptoHome,
   type CryptoQuote,
   type CryptoQuoteResult,
 } from "@/lib/crypto-api";
+import { balanceChanged } from "@/lib/money-requests";
 import { cn } from "@/lib/utils";
 import {
   ActionButton,
@@ -60,7 +63,8 @@ import {
 } from "./parts";
 
 type Mode = "buy" | "sell" | "send";
-type Review = { mode: Mode; quote: CryptoQuote; quotedAt: number };
+/** `error`: the quote was refused or is spent; the review offers a fresh one for the same ask. */
+type Review = { mode: Mode; quote: CryptoQuote; quotedAt: number; error?: string };
 
 const ACTIVITY_LABEL: Record<CryptoActivity["kind"], string> = {
   buy: "Bought",
@@ -85,8 +89,16 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
   const [ask, setAsk] = useState<CryptoHomeAsk>(card.home ?? {});
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The approval sheet is up in place of the review. */
+  const [approving, setApproving] = useState(false);
+  const [requoting, setRequoting] = useState(false);
   const [note, setNote] = useState("");
   const opened = useRef(false);
+  /** The last thing priced, so "Get a new price" asks for the same again. */
+  const lastAsk = useRef<{ mode: Mode; run: () => Promise<CryptoQuoteResult> } | null>(null);
+  /** The "I've checked the address" tick, kept while the same send is being reviewed. */
+  const sendChecked = useRef(false);
+  const lastReceive = useRef(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -130,6 +142,9 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
       setNote("Crypto deposits aren’t available on your account right now.");
       return;
     }
+    // Quick repeat taps post one card, not three.
+    if (Date.now() - lastReceive.current < 4000) return;
+    lastReceive.current = Date.now();
     ctx.post("Pick the coin and network you’re sending from. It arrives in your wallet as naira.", [
       {
         kind: "crypto",
@@ -143,13 +158,45 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
       // The one-time NIN check is still to do: the card shows its form.
       if (res.code === "verify_nin" && home) {
         setMode(null);
+        setReview(null);
         setHome({ ...home, needsVerify: true, verifyMessage: res.message });
         return undefined;
       }
-      return res.message;
+      return appCryptoWords(res.message);
     }
     setReview({ mode: m, quote: res, quotedAt: Date.now() });
     return undefined;
+  };
+
+  /** Price one ask, remembering it: the forms re-fill from it and a new price re-asks it. */
+  const askQuote = async (
+    m: Mode,
+    kept: CryptoHomeAsk,
+    run: () => Promise<CryptoQuoteResult>,
+  ): Promise<string | undefined> => {
+    lastAsk.current = { mode: m, run };
+    setAsk(kept);
+    return quoted(m, await run());
+  };
+
+  /** "Get a new price": the same ask, priced again. Never an empty form. */
+  const requote = async () => {
+    const last = lastAsk.current;
+    if (requoting) return;
+    if (!last) {
+      setReview(null);
+      return;
+    }
+    setRequoting(true);
+    try {
+      const message = quoted(last.mode, await last.run());
+      if (message) setReview((r) => (r ? { ...r, error: message } : r));
+    } catch (e: unknown) {
+      const message = errorText(e, "Couldn’t get a new price. Please try again.");
+      setReview((r) => (r ? { ...r, error: message } : r));
+    } finally {
+      setRequoting(false);
+    }
   };
 
   const settle = async (outcome: FlowOutcome, m: Mode, q: CryptoQuote) => {
@@ -171,11 +218,20 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
             },
           },
         ]);
-      } else ctx.post(outcome.message);
+      } else ctx.post(appCryptoWords(outcome.message));
+      balanceChanged();
       await load();
       return;
     }
-    setNote(outcome.message);
+    if (outcome.state === "unknown") {
+      // Not confirmed: said in the chat (it stays there) and the holdings and
+      // recent activity are read again, so a send shows as "Being checked".
+      ctx.post(appCryptoWords(outcome.message));
+      balanceChanged();
+      await load();
+      return;
+    }
+    setNote(appCryptoWords(outcome.message));
   };
 
   const approve = async () => {
@@ -187,9 +243,11 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
       summary: q.summary,
       ...(m === "buy" && typeof q.totalKobo === "number" ? { totalKobo: q.totalKobo } : {}),
     };
-    setReview(null);
-    setMode(null);
+    // The review stays behind the approval sheet: a wrong PIN is asked again
+    // there, and Cancel comes back here with the address, amount and tick kept.
+    setReview({ mode: m, quote: q, quotedAt });
     setBusy(true);
+    setApproving(true);
     setNote("");
     try {
       const outcome = await approveAndExecute({
@@ -202,9 +260,29 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
           m === "buy" ? cryptoBuyExecute : m === "sell" ? cryptoSellExecute : cryptoSendExecute,
         // Coins leaving a wallet: the PIN, always.
         ...(m === "buy" ? {} : { pinOnly: true }),
+        working:
+          m === "buy"
+            ? `Buying your ${q.token}…`
+            : m === "sell"
+              ? `Selling your ${q.token}…`
+              : `Sending your ${q.token}…`,
+        instant: true,
+        what: m === "buy" ? "this purchase" : m === "sell" ? "this sale" : "this send",
       });
+      if (outcome.state === "cancelled") return;
+      if (outcome.state === "failed") {
+        // Refused, nothing moved: said on the review, which offers a fresh price for the same details.
+        setReview({ mode: m, quote: q, quotedAt, error: appCryptoWords(outcome.message) });
+        void load();
+        return;
+      }
+      setMode(null);
+      setReview(null);
+      setAsk({});
+      sendChecked.current = false;
       await settle(outcome, m, q);
     } finally {
+      setApproving(false);
       setBusy(false);
     }
   };
@@ -214,6 +292,8 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
     setMode(null);
     setReview(null);
     setAsk({});
+    sendChecked.current = false;
+    lastAsk.current = null;
   };
 
   if (loading && !home)
@@ -247,7 +327,7 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
         <Button
           variant="ghost"
           size="icon"
-          className="h-9 w-9 rounded-full"
+          className="tap-44 h-9 w-9 rounded-full"
           aria-label="Refresh crypto"
           disabled={loading || busy}
           onClick={() => void load()}
@@ -260,7 +340,10 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
         <div className="rounded-2xl bg-muted px-3.5 py-3">
           <p className="text-xs text-muted-foreground">You hold</p>
           <p className="mt-0.5 text-2xl font-extrabold tabular-nums">
-            {tokenText(usdt?.amount ?? 0, t?.token ?? "USDT")}
+            {/* A balance that could not be read is not a balance of zero. */}
+            {!usdt && home.holdingsError
+              ? `— ${t?.token ?? "USDT"}`
+              : tokenText(usdt?.amount ?? 0, t?.token ?? "USDT")}
           </p>
           {usdt?.nairaKobo ? (
             <p className="text-xs text-muted-foreground">
@@ -278,7 +361,7 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
       )}
       {home.holdingsError && (
         <Notice tone="error" className="mt-2">
-          {home.holdingsError}
+          {home.holdingsError.replace(/Pull to refresh/i, "Tap the refresh button above")}
         </Notice>
       )}
       {t && (
@@ -359,9 +442,13 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
                   <p className="truncate text-sm font-semibold">
                     {ACTIVITY_LABEL[a.kind]}{" "}
                     {a.amount ? tokenText(Number(a.amount), a.token) : a.token}
-                    {a.address ? ` · ${a.address}` : ""}
                   </p>
                   <p className="text-xs text-muted-foreground">
+                    {a.address ? (
+                      <span className="font-mono" title={a.address}>
+                        to {shortAddress(a.address)} ·{" "}
+                      </span>
+                    ) : null}
                     {a.at ? dateTime(a.at) : ""}
                     {a.nairaKobo ? ` · ${money(a.nairaKobo)}` : ""}
                     {a.link ? (
@@ -380,6 +467,7 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
                   </p>
                 </div>
                 <StatusChip
+                  plain
                   status={ACTIVITY_STATUS[a.status].status}
                   label={ACTIVITY_STATUS[a.status].label}
                 />
@@ -398,7 +486,8 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
         <Sheet
           open={mode !== null}
           onClose={closeSheet}
-          locked={busy}
+          locked={busy || requoting}
+          covered={approving}
           title={
             review
               ? "Check and approve"
@@ -418,22 +507,36 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
         >
           {review ? (
             <ReviewStep
+              key={review.quote.reference}
               review={review}
               risk={home.risk}
+              approving={approving}
+              requoting={requoting}
               onApprove={() => void approve()}
-              onRequote={() => setReview(null)}
+              onRequote={() => void requote()}
+              onEdit={() => setReview(null)}
             />
           ) : mode === "buy" ? (
             <BuyForm
               home={home}
               ask={ask}
-              onQuote={async (a) => quoted("buy", await cryptoBuyQuote(a))}
+              onQuote={(a) =>
+                askQuote(
+                  "buy",
+                  "amountKobo" in a ? { nairaKobo: a.amountKobo } : { tokens: a.tokens },
+                  () => cryptoBuyQuote(a),
+                )
+              }
             />
           ) : mode === "sell" ? (
             <SellForm
               home={home}
               ask={ask}
-              onQuote={async (a) => quoted("sell", await cryptoSellQuote(a))}
+              onQuote={(a) =>
+                askQuote("sell", "all" in a ? { all: true } : { tokens: a.tokens }, () =>
+                  cryptoSellQuote(a),
+                )
+              }
               onReceive={() => {
                 closeSheet();
                 receive();
@@ -443,9 +546,15 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
             <SendForm
               home={home}
               ask={ask}
-              onQuote={async (a) =>
-                quoted("send", await cryptoSendQuote({ ...a, network: t.network }))
-              }
+              checked={sendChecked.current}
+              onQuote={(a) => {
+                sendChecked.current = true;
+                return askQuote(
+                  "send",
+                  { address: a.address, ...("all" in a ? { all: true } : { tokens: a.tokens }) },
+                  () => cryptoSendQuote({ ...a, network: t.network }),
+                );
+              }}
             />
           ) : null}
         </Sheet>
@@ -517,7 +626,7 @@ function UnitToggle({
           aria-checked={value === v}
           onClick={() => onChange(v)}
           className={cn(
-            "h-9 rounded-full px-3 text-xs font-semibold",
+            "tap-44 h-9 rounded-full px-3 text-xs font-semibold",
             value === v ? "bg-background shadow-sm" : "text-muted-foreground",
           )}
         >
@@ -555,7 +664,16 @@ function BuyForm({
   });
   return (
     <form onSubmit={(e) => void submit(e)} className="space-y-3">
-      <UnitToggle value={unit} onChange={setUnit} token={t.token} />
+      <UnitToggle
+        value={unit}
+        onChange={(next) => {
+          if (next === unit) return;
+          // 20000 naira must never become 20000 USDT: the number starts again.
+          setUnit(next);
+          setText("");
+        }}
+        token={t.token}
+      />
       <label className="block">
         <span className="sr-only">Amount</span>
         <div className="flex items-baseline gap-1 rounded-2xl bg-muted px-4 py-4">
@@ -601,13 +719,16 @@ function SellForm({
 }) {
   const t = home.trade!;
   const held = home.holdings.find((h) => h.token === t.token)?.amount ?? 0;
-  const [text, setText] = useState(
-    ask.tokens ? String(ask.tokens) : ask.all && held ? String(held) : "",
-  );
-  const value = parseTokens(text);
+  // "Sell all" is a choice, not typed text: a balance with more decimals than
+  // the field takes (12.34567891) is still sold whole, by the server's figure.
+  const [all, setAll] = useState(!!ask.all);
+  const [text, setText] = useState(ask.tokens ? String(ask.tokens) : "");
+  const typed = parseTokens(text);
+  const value = all ? held : typed;
   const { busy, error, submit } = useSubmit(async () => {
-    if (!value) return "Enter how much to sell.";
-    return onQuote(Math.abs(value - held) < 1e-9 ? { all: true } : { tokens: value });
+    if (all) return onQuote({ all: true });
+    if (!typed) return "Enter how much to sell.";
+    return onQuote(Math.abs(typed - held) < 1e-9 ? { all: true } : { tokens: typed });
   });
   if (!held)
     return (
@@ -631,8 +752,9 @@ function SellForm({
           aria-label={`Amount of ${t.token} to sell`}
           inputMode="decimal"
           autoComplete="off"
-          placeholder="0"
-          value={text}
+          placeholder={all ? "All" : "0"}
+          disabled={all}
+          value={all ? "" : text}
           onChange={(e) => setText(e.target.value.replace(/[^\d.,]/g, ""))}
           className="w-full min-w-0 bg-transparent text-3xl font-extrabold tabular-nums outline-none"
         />
@@ -642,22 +764,26 @@ function SellForm({
         <span>You hold {tokenText(held, t.token)}</span>
         <button
           type="button"
-          className="font-semibold text-primary"
-          onClick={() => setText(String(held))}
+          className="tap-44 -mr-2 min-h-9 rounded-full px-2 font-semibold text-primary"
+          onClick={() => setAll((v) => !v)}
         >
-          Sell all
+          {all ? "Enter an amount" : "Sell all"}
         </button>
       </div>
-      {value && t.sellRate ? (
-        <p className="text-xs text-muted-foreground">
-          ≈ {money(Math.floor(value * t.sellRate) * 100)} at {naira(t.sellRate)} per {t.token}.
-        </p>
-      ) : null}
-      {value !== null && value > held + 1e-9 && (
+      <p className="text-xs text-muted-foreground">
+        {value && t.sellRate
+          ? `≈ ${money(Math.floor(value * t.sellRate) * 100)} at ${naira(t.sellRate)} per ${t.token}. `
+          : ""}
+        {t.sellMinTokens > 0 ? `Minimum sale ${tokenText(t.sellMinTokens, t.token)}.` : ""}
+      </p>
+      {!all && typed !== null && typed > held + 1e-9 && (
         <Notice tone="error">That’s more than you hold.</Notice>
       )}
+      {!all && text.trim() !== "" && typed === null && (
+        <Notice tone="error">Enter an amount with up to 6 decimal places.</Notice>
+      )}
       {error && <Notice tone="error">{error}</Notice>}
-      <SubmitButton busy={busy} disabled={!value || value > held + 1e-9}>
+      <SubmitButton busy={busy} disabled={!all && (!typed || typed > held + 1e-9)}>
         See the price
       </SubmitButton>
     </form>
@@ -667,10 +793,13 @@ function SellForm({
 function SendForm({
   home,
   ask,
+  checked,
   onQuote,
 }: {
   home: CryptoHome;
   ask: CryptoHomeAsk;
+  /** The tick was already given for these details (coming back from the review). */
+  checked: boolean;
   onQuote: (
     a: { address: string } & ({ tokens: number } | { all: true }),
   ) => Promise<string | undefined>;
@@ -680,7 +809,7 @@ function SendForm({
   const [address, setAddress] = useState(ask.address ?? "");
   const [all, setAll] = useState(!!ask.all);
   const [text, setText] = useState(ask.tokens ? String(ask.tokens) : "");
-  const [understood, setUnderstood] = useState(false);
+  const [understood, setUnderstood] = useState(checked);
   const value = parseTokens(text);
   const addr = address.trim();
   const other = addr ? addressNetworkHint(addr) : null;
@@ -702,7 +831,11 @@ function SendForm({
           spellCheck={false}
           placeholder="0x…"
           value={address}
-          onChange={(e) => setAddress(e.target.value.replace(/\s/g, ""))}
+          onChange={(e) => {
+            setAddress(e.target.value.replace(/\s/g, ""));
+            // A different address has not been checked yet.
+            setUnderstood(false);
+          }}
         />
       </label>
       {other && (
@@ -732,7 +865,7 @@ function SendForm({
         <span>You hold {tokenText(held, t.token)}</span>
         <button
           type="button"
-          className="font-semibold text-primary"
+          className="tap-44 -mr-2 min-h-9 rounded-full px-2 font-semibold text-primary"
           onClick={() => setAll((v) => !v)}
         >
           {all ? "Enter an amount" : "Send all"}
@@ -742,10 +875,10 @@ function SendForm({
         Check the wallet accepts {t.token} on {t.networkLabel}. Crypto sent to a wrong address or
         network cannot be recovered. Sending somewhere new? Send a small test first.
       </Notice>
-      <label className="flex items-start gap-2 text-xs">
+      <label className="flex min-h-11 items-center gap-3 text-xs">
         <input
           type="checkbox"
-          className="mt-0.5 h-4 w-4"
+          className="h-5 w-5 shrink-0"
           checked={understood}
           onChange={(e) => setUnderstood(e.target.checked)}
         />
@@ -762,13 +895,22 @@ function SendForm({
 function ReviewStep({
   review,
   risk,
+  approving,
+  requoting,
   onApprove,
   onRequote,
+  onEdit,
 }: {
   review: Review;
   risk: string;
+  /** The approval sheet is opening or up: the button shows it at once. */
+  approving: boolean;
+  requoting: boolean;
   onApprove: () => void;
+  /** The same ask, priced again. */
   onRequote: () => void;
+  /** Back to the form, with what was typed. */
+  onEdit: () => void;
 }) {
   const { quote: q, quotedAt, mode } = review;
   const [left, setLeft] = useState(() => secondsLeft(quotedAt, q.expiresIn));
@@ -776,7 +918,9 @@ function ReviewStep({
     const id = window.setInterval(() => setLeft(secondsLeft(quotedAt, q.expiresIn)), 1000);
     return () => window.clearInterval(id);
   }, [quotedAt, q.expiresIn]);
-  const expired = left <= 0;
+  // A refused quote is spent, like one that ran out.
+  const expired = left <= 0 || !!review.error;
+  const send = mode === "send";
   const mm = Math.floor(left / 60);
   const ss = String(left % 60).padStart(2, "0");
   return (
@@ -798,8 +942,17 @@ function ReviewStep({
           expired ? "text-destructive" : "text-muted-foreground",
         )}
       >
-        {expired ? "This price has expired." : `Price held for ${mm}:${ss}`}
+        {review.error
+          ? ""
+          : expired
+            ? send
+              ? "This review has expired, so nothing was sent."
+              : "This price has expired."
+            : send
+              ? `Approve within ${mm}:${ss}`
+              : `Price held for ${mm}:${ss}`}
       </p>
+      {review.error && <Notice tone="error">{review.error}</Notice>}
       {q.note && <p className="text-xs text-muted-foreground">{q.note}</p>}
       {q.duplicateWarn && <Notice>{q.duplicateWarn}</Notice>}
       {q.testSuggestion && <Notice>{q.testSuggestion}</Notice>}
@@ -811,14 +964,34 @@ function ReviewStep({
       )}
       {mode === "buy" && <Notice>{q.risk ?? risk}</Notice>}
       {expired ? (
-        <Button className="h-12 w-full rounded-xl text-sm font-bold" onClick={onRequote}>
-          Get a new price
+        <Button
+          className="h-12 w-full rounded-xl text-sm font-bold"
+          disabled={requoting}
+          onClick={onRequote}
+        >
+          {requoting && <Loader2 className="animate-spin" />}
+          {requoting ? "Getting a quote…" : send ? "Review it again" : "Get a new price"}
         </Button>
       ) : (
-        <Button className="h-12 w-full rounded-xl text-sm font-bold" onClick={onApprove}>
+        <Button
+          className="h-12 w-full rounded-xl text-sm font-bold"
+          disabled={approving}
+          aria-busy={approving || undefined}
+          onClick={onApprove}
+        >
+          {approving && <Loader2 className="animate-spin" />}
           {mode === "buy" ? "Approve purchase" : mode === "sell" ? "Approve sale" : "Approve send"}
         </Button>
       )}
+      <Button
+        type="button"
+        variant="ghost"
+        className="h-11 w-full rounded-xl text-sm font-semibold text-primary"
+        disabled={approving || requoting}
+        onClick={onEdit}
+      >
+        Change the details
+      </Button>
       <p className="text-center text-xs text-muted-foreground">
         {mode === "buy" ? "Approve with your PIN or biometrics." : "Approve with your PIN."}
       </p>

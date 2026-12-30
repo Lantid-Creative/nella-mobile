@@ -388,5 +388,38 @@ export function secondsLeft(quotedAt: number, expiresIn: number, now = Date.now(
   return Math.max(0, Math.ceil((quotedAt + expiresIn * 1000 - now) / 1000));
 }
 
-export const tokenText = (v: number, token: string) =>
-  `${v.toLocaleString("en-NG", { maximumFractionDigits: 6 })} ${token}`;
+/**
+ * A coin amount for display, rounded DOWN to 6 decimals: a holding of
+ * 12.34567891 is shown as 12.345678, never as more than is held.
+ */
+export const tokenText = (v: number, token: string) => {
+  const down = Number.isFinite(v) ? Math.floor(v * 1e6 + 1e-6) / 1e6 : 0;
+  return `${down.toLocaleString("en-NG", { maximumFractionDigits: 6 })} ${token}`;
+};
+
+/** "0x1234…cdef" for a list row; the full address is shown where it is approved. */
+export const shortAddress = (address: string) => {
+  const a = address.trim();
+  return a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
+};
+
+/**
+ * Crypto refusals are written once on the server, some of them for WhatsApp
+ * ('Say e.g. "buy 2 usdt".', 'Reply "support" if you need help.'). In the app
+ * the forms and the menu do that, so those instructions are taken out.
+ */
+export function appCryptoWords(message: string): string {
+  return message
+    .replace(/\s*\bSay (?:e\.g\.\s*)?["“”'*]?[A-Za-z0-9 ]+["“”'*]?\./g, "")
+    .replace(/\breply\s+["“”']support["“”']/gi, (m) =>
+      m.startsWith("R") ? "Tap Get help in the menu" : "tap Get help in the menu",
+    )
+    .trim();
+}
+
+/** "1 USDT" stays "1 USDT"; a bare "1" gets its coin. Never "1 USDT USDT". */
+export function withToken(amount: string, token: string): string {
+  const a = amount.trim();
+  if (!a || !token) return a;
+  return a.toUpperCase().includes(token.toUpperCase()) ? a : `${a} ${token}`;
+}

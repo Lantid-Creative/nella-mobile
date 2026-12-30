@@ -9,6 +9,7 @@
 // objects. A card that cannot be drawn at all returns null and is skipped.
 
 import type {
+  AccountAsk,
   ActionItem,
   ActionsCard,
   AppScreen,
@@ -19,6 +20,7 @@ import type {
   CardKind,
   FailureAction,
   FailureCard,
+  CardIssueState,
   CardTransactionsCard,
   CardTxn,
   CryptoCard,
@@ -140,8 +142,29 @@ export function readVirtualCardInfo(v: unknown): VirtualCardInfo | null {
     holder: str(v["holder"]),
     status: oneOf(v["status"], ["active", "frozen", "terminated", "pending"] as const, "pending"),
     balanceKobo: num(v["balanceKobo"]),
+    // The bank could not give the balance: said as null (or balanceKnown false), never as 0.
+    ...(v["balanceKobo"] === null || v["balanceKnown"] === false ? { balanceKnown: false } : {}),
     design: str(v["design"]) || "nella",
     currency: "NGN",
+  };
+}
+
+const ISSUE_STATES = ["creating", "confirming", "with_team", "finishing"] as const;
+
+/**
+ * A creation still running, being confirmed, with the team or being finished
+ * (server: GET /card `issue`). A state this build does not know is read as
+ * "confirming": the safe reading, because it never offers another approval.
+ */
+export function readCardIssueState(v: unknown): CardIssueState | undefined {
+  if (!isObj(v)) return undefined;
+  const raw = str(v["state"]);
+  if (!raw) return undefined;
+  const state = oneOf(raw === "in_progress" ? "creating" : raw, ISSUE_STATES, "confirming");
+  return {
+    state,
+    ...opt("message", optStr(v["message"])?.slice(0, 400)),
+    ...opt("caseRef", optStr(v["caseRef"])?.slice(0, 24)),
   };
 }
 
@@ -376,6 +399,7 @@ const READERS: { [K in CardKind]: Reader<K> } = {
       ...(Array.isArray(v["checks"]) && v["checks"].length
         ? { checks: list(v["checks"], readCardCheck) }
         : {}),
+      ...opt("issue", readCardIssueState(v["issue"])),
     };
   },
   card_transactions: (v): CardTransactionsCard => ({
@@ -582,4 +606,36 @@ export function cardFromBody<K extends CardKind>(
     isObj(body) && isObj(body["card"]) && kind !== "virtual_card" ? body["card"] : body;
   const card = normalizeCard(isObj(source) ? source : {}, kind);
   return (card ?? normalizeCard({}, kind)) as Extract<Card, { kind: K }>;
+}
+
+const ASK_ACTION: Record<string, AccountAsk["action"]> = {
+  card_fund: "fund",
+  card_withdraw: "withdraw",
+  savings_deposit: "deposit",
+  savings_withdraw: "withdraw",
+  savings_lock: "lock",
+};
+
+/**
+ * The card or savings shown after "fund my card 5000" / "save 5k": it carries
+ * the amount the customer said, so the card's own amount sheet opens with it
+ * filled in. `hint` replaces the usual "tap this button" line when that line
+ * would be wrong: asking for a card they already have, or to fund, empty or
+ * show a card they do not have. Pure; nothing here prices or approves.
+ */
+export function withAccountAsk<T extends VirtualCardCard | SavingsCard>(
+  card: T,
+  intent: string,
+  amountNaira: number | null,
+): { card: T; hint?: string } {
+  const action = ASK_ACTION[intent];
+  const amount = amountNaira && Number.isFinite(amountNaira) && amountNaira > 0 ? amountNaira : 0;
+  if (card.kind === "virtual_card") {
+    const has = !!card.card && card.card.status !== "terminated";
+    if (intent === "card_issue" && has)
+      return { card, hint: "You already have a Nella card. Here it is." };
+    if (intent !== "card_issue" && !has)
+      return { card, hint: "You don’t have a Nella card yet. You can get one below." };
+  }
+  return action && amount ? { card: { ...card, ask: { action, amountNaira: amount } } } : { card };
 }

@@ -88,3 +88,103 @@ export function planChoiceLabel(item: MobileBillItem): string {
   });
   return `${item.name} · ₦${price}`;
 }
+
+// ---------------------------------------------------------------------------
+// Finding the provider the customer means on the server's live list.
+
+/** Words every provider of a kind shares: they never tell two billers apart. */
+const GENERIC_BILLER_WORDS = new Set([
+  "electric",
+  "electricity",
+  "disco",
+  "distribution",
+  "company",
+  "plc",
+  "prepaid",
+  "postpaid",
+  "subscription",
+  "payment",
+  "payments",
+  "bill",
+  "bills",
+  "tv",
+  "cable",
+  "data",
+  "airtime",
+  "vtu",
+  "nigeria",
+]);
+
+const billerWords = (name: string) =>
+  name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word && !GENERIC_BILLER_WORDS.has(word));
+
+/**
+ * The biller a typed or tapped name means, or null. "Ikeja Electric" finds
+ * "Ikeja Prepaid" / "Ikeja Postpaid" (the live names), and `hint` (the meter
+ * type) picks between them. Null when nothing fits: the caller then shows the
+ * live list instead of guessing.
+ */
+export function findBiller<T extends { name: string }>(
+  billers: readonly T[],
+  label: string,
+  hint = "",
+): T | null {
+  const want = squash(label);
+  if (!want) return null;
+  const exact = billers.find((b) => squash(b.name) === want);
+  if (exact) return exact;
+  const kind = /post/i.test(hint) ? "postpaid" : /pre/i.test(hint) ? "prepaid" : "";
+  const best = (matches: T[]): T | null =>
+    (kind ? matches.find((b) => b.name.toLowerCase().includes(kind)) : undefined) ??
+    matches[0] ??
+    null;
+  // "electricity" alone names no one: it is in every provider's name.
+  const wanted = billerWords(label);
+  if (!wanted.length) return null;
+  const contained = billers.filter((b) => {
+    const name = squash(b.name);
+    return name.includes(want) || want.includes(name);
+  });
+  if (contained.length) return best(contained);
+  return best(
+    billers.filter((b) => {
+      const have = new Set(billerWords(b.name));
+      return have.size > 0 && wanted.every((word) => have.has(word));
+    }),
+  );
+}
+
+/** "Ikeja Prepaid" already says the meter type: no need to ask for it again. */
+export function meterTypeIn(billerName: string): "Prepaid" | "Postpaid" | "" {
+  return /post\s*paid/i.test(billerName)
+    ? "Postpaid"
+    : /pre\s*paid/i.test(billerName)
+      ? "Prepaid"
+      : "";
+}
+
+// ---------------------------------------------------------------------------
+// The code on a receipt the customer has to type somewhere else.
+
+/**
+ * A prepaid meter token (or an exam PIN) among a receipt's rows. The server
+ * labels the row "Token" (30 Dec 2026); before that an electricity token came
+ * as "Session ID", which on a transfer is the bank's session and never a token.
+ */
+export function receiptToken(
+  rows: readonly (readonly [string, string])[],
+): { label: string; value: string } | null {
+  const named = rows.find(([key, value]) => /token/i.test(key) && value.trim());
+  if (named) return { label: "Meter token", value: named[1] };
+  const pin = rows.find(([key, value]) => /^pin$/i.test(key.trim()) && value.trim());
+  if (pin) return { label: "PIN", value: pin[1] };
+  const service = rows.find(([key]) => key === "Service")?.[1] ?? "";
+  if (/electric/i.test(service)) {
+    const legacy = rows.find(([key, value]) => key === "Session ID" && value.trim());
+    if (legacy) return { label: "Meter token", value: legacy[1] };
+  }
+  return null;
+}

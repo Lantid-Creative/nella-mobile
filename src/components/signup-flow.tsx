@@ -54,6 +54,7 @@ import {
 import type { Lang } from "@/lib/phrases";
 import { Button } from "@/components/ui/button";
 import { useBackHandler } from "@/hooks/use-back-handler";
+import { useBusyFeedback } from "@/hooks/use-busy-feedback";
 import { externalClick, openExternal } from "@/lib/open-external";
 import { PRIVACY_URL, TERMS_URL } from "@/lib/store-links";
 import { NellaMascot } from "@/components/nella-mascot";
@@ -118,6 +119,11 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
   // The bank refused one answer on the last step: once it is fixed, go
   // straight back there instead of through every step in between.
   const [fixing, setFixing] = useState(false);
+  // Back from the NIN step would throw the confirmed number away (and the
+  // next try costs another code, three an hour): ask first.
+  const [confirmRestart, setConfirmRestart] = useState(false);
+  // The bank can take most of a minute on the last step: say so after 4 s.
+  const openingSlow = useBusyFeedback(busy && step === "pinConfirm", "signup_open", 4_000);
   // Nothing typed yet: a sign-up left half-way may still take this screen over.
   const untouched = useRef(true);
 
@@ -223,16 +229,23 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
       return;
     }
     const prev = ORDER[index - 1]!;
-    // A verified code cannot be re-entered; going back from NIN restarts the phone check.
+    // A verified code cannot be re-entered; going back from NIN restarts the
+    // phone check, so it is confirmed first (a second press is "stay").
     if (step === "nin") {
-      setCode("");
-      setToken("");
-      setTokenExpiresAt(0);
-      go("phone");
+      setConfirmRestart((open) => !open);
       return;
     }
     if (step === "pinConfirm") setPinConfirm("");
     go(prev);
+  };
+
+  const changeNumber = () => {
+    setConfirmRestart(false);
+    setCode("");
+    setToken("");
+    setTokenExpiresAt(0);
+    setNin("");
+    go("phone");
   };
 
   // Android back: the previous step (back to log in from the first), or into
@@ -502,6 +515,38 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
           </p>
         )}
 
+        {confirmRestart && step === "nin" && (
+          <div
+            role="alertdialog"
+            aria-labelledby="change-number-ask"
+            className="step-enter mt-4 rounded-2xl border border-border bg-card p-4"
+          >
+            <p id="change-number-ask" className="text-base font-bold">
+              {t.common.changeNumberAsk}
+            </p>
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+              {t.common.changeNumberWhy}
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-12 rounded-2xl font-bold"
+                onClick={changeNumber}
+              >
+                {t.common.changeNumberYes}
+              </Button>
+              <Button
+                type="button"
+                className="h-12 rounded-2xl font-bold"
+                onClick={() => setConfirmRestart(false)}
+              >
+                {t.common.changeNumberNo}
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="mt-6">
           {step === "phone" && (
             <PhoneField
@@ -523,6 +568,7 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
                 value={code}
                 autoComplete="one-time-code"
                 disabled={busy}
+                keepFocus
                 onChange={(v) => {
                   setCode(v);
                   setError("");
@@ -588,8 +634,9 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
             <DobFields
               value={dob}
               onChange={(v) => {
+                // Only a real change clears a refusal (the bank's reason must stay readable).
+                if (v !== dob) setError("");
                 setDob(v);
-                setError("");
               }}
             />
           )}
@@ -714,6 +761,14 @@ export function SignupFlow({ onCancel, onDone, onUseSignIn, lang = "en", onLang 
             {cta}
             {!busy && <ArrowRight />}
           </Button>
+          {openingSlow && (
+            <p
+              role="status"
+              className="mt-3 text-center text-sm leading-relaxed text-muted-foreground"
+            >
+              {t.signup.openingSlow}
+            </p>
+          )}
           {(step === "pin" || step === "pinConfirm") && (
             <p className="mt-3 flex items-center justify-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <LockKeyhole className="h-3.5 w-3.5" /> {t.common.neverAsksPin}

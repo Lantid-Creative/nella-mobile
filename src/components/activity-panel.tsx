@@ -83,6 +83,8 @@ export function ActivityPanel({
   const [opened, setOpened] = useState<Transaction | null>(null);
   const [receipt, setReceipt] = useState<ApiReceipt | null>(null);
   const [receiptError, setReceiptError] = useState("");
+  // Which row the receipt error belongs to: it is shown under that row.
+  const [receiptErrorRef, setReceiptErrorRef] = useState("");
   const [loadingRef, setLoadingRef] = useState("");
   const [copied, setCopied] = useState(false);
   const topRef = useRef<HTMLDivElement>(null);
@@ -149,14 +151,17 @@ export function ActivityPanel({
   }, [hasMore, moreError, loadMore]);
 
   const open = async (t: Transaction) => {
+    if (loadingRef) return;
     setLoadingRef(t.reference);
     setReceiptError("");
+    setReceiptErrorRef("");
     try {
       setReceipt(await fetchReceipt(t.reference));
       setOpened(t);
       requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: "start" }));
     } catch (e: unknown) {
       setReceiptError(errorText(e, "That receipt could not be loaded."));
+      setReceiptErrorRef(t.id);
     } finally {
       setLoadingRef("");
     }
@@ -333,7 +338,6 @@ export function ActivityPanel({
           </button>
         ))}
       </div>
-      {receiptError && <p className="text-sm text-destructive">{receiptError}</p>}
       {error ? (
         <Empty
           icon={ReceiptText}
@@ -360,40 +364,47 @@ export function ActivityPanel({
           {shown.map((t) => {
             const chip = statusChip(t.status);
             return (
-              <Button
-                key={t.id}
-                variant="plain"
-                size="none"
-                className="flex min-h-14 w-full items-center justify-between gap-3 rounded-none py-3 text-left"
-                onClick={() => void open(t)}
-              >
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold">{t.description}</span>
-                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                    {new Date(t.createdAt).toLocaleDateString([], {
-                      day: "numeric",
-                      month: "short",
-                      year: "numeric",
-                    })}{" "}
-                    · {t.reference}
-                  </span>
-                </span>
-                <span className="flex shrink-0 flex-col items-end gap-0.5 text-right">
-                  <span
-                    className={`block text-sm font-bold tabular-nums ${t.type === "credit" ? "text-primary" : ""}`}
-                  >
-                    {t.type === "credit" ? "+" : "−"}
-                    {naira(t.amountMinor / 100)}
-                  </span>
-                  {chip ? (
-                    <StatusChip status={chip.tone} label={chip.label} />
-                  ) : (
-                    <span className="text-xs text-muted-foreground">
-                      {loadingRef === t.reference ? "Opening…" : "Details"}
+              <div key={t.id}>
+                <Button
+                  variant="plain"
+                  size="none"
+                  className="flex min-h-14 w-full items-center justify-between gap-3 rounded-none py-3 text-left"
+                  aria-busy={loadingRef === t.reference || undefined}
+                  onClick={() => void open(t)}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold">{t.description}</span>
+                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                      {new Date(t.createdAt).toLocaleDateString([], {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })}{" "}
+                      · {t.reference}
                     </span>
-                  )}
-                </span>
-              </Button>
+                  </span>
+                  <span className="flex shrink-0 flex-col items-end gap-0.5 text-right">
+                    <span
+                      className={`block text-sm font-bold tabular-nums ${t.type === "credit" ? "text-primary" : ""}`}
+                    >
+                      {t.type === "credit" ? "+" : "−"}
+                      {naira(t.amountMinor / 100)}
+                    </span>
+                    {loadingRef === t.reference ? (
+                      <span className="text-xs text-muted-foreground">Opening…</span>
+                    ) : chip ? (
+                      <StatusChip status={chip.tone} label={chip.label} />
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Details</span>
+                    )}
+                  </span>
+                </Button>
+                {receiptError && receiptErrorRef === t.id ? (
+                  <p role="alert" className="pb-3 text-sm text-destructive">
+                    {receiptError} Tap the payment to try again.
+                  </p>
+                ) : null}
+              </div>
             );
           })}
         </div>

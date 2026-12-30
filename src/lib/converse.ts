@@ -395,3 +395,18 @@ export function takeSignupWelcome(now = Date.now()): { name: string } | null {
     return null;
   }
 }
+
+/**
+ * The phone is online but Nella did not answer (a server fault or a timeout):
+ * that is never "You're offline" (app-chat-core #8).
+ */
+export function isServerFault(error: unknown, online: boolean): boolean {
+  if (!online || !(error instanceof ApiError)) return false;
+  return error.status >= 500 || error.code === "timeout";
+}
+
+/** What the customer is told when a message got no answer. */
+export const NOT_SENT_OFFLINE =
+  "You’re offline. Your message wasn’t sent — tap Retry when you reconnect.";
+export const NOT_SENT_FAULT =
+  "Nella couldn’t answer just now. Your message wasn’t sent — tap to retry.";

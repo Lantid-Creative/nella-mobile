@@ -98,7 +98,8 @@ describe("live cards in the saved transcript", () => {
       refetch: "balance",
       at: 2,
     });
-    expect(saved[2]).not.toHaveProperty("failed");
+    // A message Nella never got stays marked after a restart (fix round, Dec 2026).
+    expect(saved[2]).toHaveProperty("failed", true);
     expect(JSON.stringify(saved)).not.toContain("1250000");
   });
 

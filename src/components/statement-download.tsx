@@ -72,6 +72,12 @@ export function StatementDownload({ kind = "account" }: { kind?: StatementKind }
     /^\d{4}-\d{2}-\d{2}$/.test(range.from) &&
     /^\d{4}-\d{2}-\d{2}$/.test(range.to) &&
     range.from <= range.to;
+  // Why the button is grey, said in words (it used to just go grey).
+  const dateProblem = valid
+    ? ""
+    : range.from && range.to && range.from > range.to
+      ? "The From date is after the To date. Pick an earlier From, or a later To."
+      : "Pick both dates.";
 
   const download = async () => {
     if (!valid || busy) return;
@@ -124,7 +130,10 @@ export function StatementDownload({ kind = "account" }: { kind?: StatementKind }
             aria-checked={key === k}
             variant="plain"
             size="none"
-            onClick={() => setKey(k)}
+            onClick={() => {
+              setKey(k);
+              setNote("");
+            }}
             className={`h-10 rounded-full border px-4 text-xs font-semibold ${key === k ? "border-primary bg-primary text-primary-foreground" : "border-border text-foreground hover:bg-accent"}`}
           >
             {label}
@@ -141,7 +150,10 @@ export function StatementDownload({ kind = "account" }: { kind?: StatementKind }
               type="date"
               value={from}
               max={to || lagosDay(new Date())}
-              onChange={(e) => setFrom(e.target.value)}
+              onChange={(e) => {
+                setFrom(e.target.value);
+                setNote("");
+              }}
               className="mt-1 block h-11 w-full min-w-0 max-w-full appearance-none rounded-xl border border-border bg-background px-3 text-left text-base text-foreground [&::-webkit-date-and-time-value]:text-left"
             />
           </label>
@@ -152,7 +164,10 @@ export function StatementDownload({ kind = "account" }: { kind?: StatementKind }
               value={to}
               min={from}
               max={lagosDay(new Date())}
-              onChange={(e) => setTo(e.target.value)}
+              onChange={(e) => {
+                setTo(e.target.value);
+                setNote("");
+              }}
               className="mt-1 block h-11 w-full min-w-0 max-w-full appearance-none rounded-xl border border-border bg-background px-3 text-left text-base text-foreground [&::-webkit-date-and-time-value]:text-left"
             />
           </label>
@@ -170,7 +185,12 @@ export function StatementDownload({ kind = "account" }: { kind?: StatementKind }
         {busy ? <Loader2 className="animate-spin" /> : <FileDown />}
         {busy ? "Preparing your PDF…" : "Download PDF"}
       </Button>
-      {note && <p className="text-xs text-destructive">{note}</p>}
+      {dateProblem && (
+        <p role="alert" className="text-xs text-destructive">
+          {dateProblem}
+        </p>
+      )}
+      {note && !dateProblem && <p className="text-xs text-destructive">{note}</p>}
     </section>
   );
 }

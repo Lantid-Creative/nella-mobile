@@ -36,6 +36,7 @@ import { BUSINESS_RETURN_EVENT } from "@/lib/deep-links";
 import { APP_RESUME_EVENT, isNativeShell } from "@/lib/native";
 import { ElevenDigits } from "@/components/signup-flow";
 import { cn } from "@/lib/utils";
+import { CopyButton, copyText } from "@/components/cards/parts";
 import {
   BizButton,
   BizCard,
@@ -297,8 +298,12 @@ function StepPanel({
 function useAction(onDone: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A ref, not the rendered `busy`: two taps inside one frame must not both
+  // start (paying a plan from the account twice makes two approvals).
+  const flying = useRef(false);
   const run = async (fn: () => Promise<unknown>) => {
-    if (busy) return;
+    if (flying.current) return;
+    flying.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -307,6 +312,7 @@ function useAction(onDone: () => void) {
     } catch (e) {
       setError(errorWords(e));
     } finally {
+      flying.current = false;
       setBusy(false);
     }
   };
@@ -427,12 +433,27 @@ function ChoosePlan({
             Waiting for your transfer: {t.planName}, 1 {t.cycle}
           </p>
           <dl className="space-y-1">
-            <KV label="Amount" value={naira(t.amountMinor)} />
             <KV
-              label="To"
-              value={`${t.bank.accountName} · ${t.bank.accountNo} · ${t.bank.bankName}`}
+              label="Amount"
+              value={naira(t.amountMinor)}
+              copy={String(t.amountMinor / 100)}
+              copyLabel="Copy the amount"
             />
-            <KV label="Narration (must include)" value={t.code} mono />
+            <KV label="To" value={`${t.bank.accountName} · ${t.bank.bankName}`} />
+            <KV
+              label="Account number"
+              value={t.bank.accountNo}
+              mono
+              copy={t.bank.accountNo}
+              copyLabel="Copy the account number"
+            />
+            <KV
+              label="Narration (must include)"
+              value={t.code}
+              mono
+              copy={t.code}
+              copyLabel="Copy the narration code"
+            />
             <KV label="Code expires" value={whenLagos(t.expiresAt)} />
           </dl>
           <p className="text-xs text-muted-foreground">
@@ -512,10 +533,17 @@ function ChoosePlan({
             })}
           </div>
           <BizError text={a.error} />
+          {offer && !price ? (
+            <p className="text-sm text-muted-foreground">
+              {offer.name} is not sold by the {cycle === "year" ? "year" : "month"}. Choose{" "}
+              {cycle === "year" ? "Monthly" : "Yearly"} above, or another plan.
+            </p>
+          ) : null}
           {offer && price ? (
             <div className="space-y-2">
               {p.payFromAccount ? (
                 <BizButton
+                  className="h-auto min-h-12 whitespace-normal py-2 leading-snug"
                   busy={a.busy && paying === "account"}
                   disabled={a.busy}
                   onClick={() =>
@@ -556,12 +584,48 @@ function ChoosePlan({
 const quota = (n: number | null, what: string) =>
   n === null ? `Unlimited ${what}` : `${n.toLocaleString("en-NG")} ${what}`;
 
-function KV({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+function KV({
+  label,
+  value,
+  mono,
+  copy,
+  copyLabel,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  /** The exact text to copy (an account number or narration code retyped by hand goes wrong). */
+  copy?: string;
+  copyLabel?: string;
+}) {
+  const [copied, setCopied] = useState<"" | "yes" | "no">("");
   return (
-    <div className="flex justify-between gap-3">
+    <div className="flex items-center justify-between gap-3">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      <dd className={cn("min-w-0 break-words text-right font-semibold", mono && "font-mono")}>
-        {value}
+      <dd
+        className={cn(
+          "flex min-w-0 items-center gap-1 break-words text-right font-semibold",
+          mono && "font-mono",
+        )}
+      >
+        <span className="min-w-0 select-text break-words">{value}</span>
+        {copy ? (
+          <CopyButton
+            copied={copied === "yes"}
+            label={copyLabel || `Copy ${label}`}
+            onCopy={() =>
+              void copyText(copy).then((ok) => {
+                setCopied(ok ? "yes" : "no");
+                setTimeout(() => setCopied(""), 1800);
+              })
+            }
+          />
+        ) : null}
+        {copied === "no" ? (
+          <span role="status" className="sr-only">
+            Could not copy. Long-press to select.
+          </span>
+        ) : null}
       </dd>
     </div>
   );

@@ -1,8 +1,9 @@
 // The shared "nothing here" / "could not load" state for the menu screens.
 // A screen that failed to load is never a dead end: pass `onRetry` and it
 // shows a Try again button.
-import { RotateCw, type LucideIcon } from "lucide-react";
+import { Loader2, RotateCw, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
 export function Empty({
   icon: Icon,
@@ -64,5 +65,58 @@ export function RowsSkeleton({ label }: { label: string }) {
         </div>
       ))}
     </div>
+  );
+}
+
+/**
+ * A failed load, said as a failure: the reason and "Try again". Never the
+ * screen's "nothing here yet" words, which would read as "you have none".
+ */
+export function LoadFailed({
+  text,
+  onRetry,
+  retrying = false,
+  className = "",
+}: {
+  text: string;
+  onRetry: () => void;
+  retrying?: boolean;
+  className?: string;
+}) {
+  return (
+    <div role="alert" className={`py-6 text-center ${className}`}>
+      <p className="mx-auto max-w-xs text-sm font-semibold leading-relaxed text-destructive">
+        {text}
+      </p>
+      <TryAgain onRetry={onRetry} busy={retrying} className="mt-3" />
+    </div>
+  );
+}
+
+/**
+ * "Working on it" as a bottom sheet, for the moment between a tap and the
+ * approval sheet (looking a payment request up). It answers the tap at once,
+ * cannot be dismissed, asks for nothing, and the approval sheet that follows
+ * takes its place without sliding in again (`instant`).
+ */
+export function BusySheet({ text, note }: { text: string; note?: string }) {
+  return (
+    <Dialog open>
+      <DialogContent
+        showCloseButton={false}
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onPointerDownOutside={(event) => event.preventDefault()}
+        onInteractOutside={(event) => event.preventDefault()}
+        className="nella-approval left-0 top-auto bottom-0 translate-x-0 translate-y-0 rounded-t-3xl px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl"
+      >
+        <DialogTitle className="flex items-center gap-2 text-base">
+          <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" aria-hidden />
+          <span role="status">{text}</span>
+        </DialogTitle>
+        <DialogDescription>
+          {note || "Nothing has been paid. Your PIN comes next."}
+        </DialogDescription>
+      </DialogContent>
+    </Dialog>
   );
 }

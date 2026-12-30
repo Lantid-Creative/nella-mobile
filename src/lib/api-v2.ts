@@ -437,8 +437,11 @@ export async function savingsProducts(): Promise<SavingsProduct[]> {
 export function savingsQuote(input: {
   action: "deposit" | "withdraw" | "lock";
   amountNaira: number;
+  /** The product CODE ("NS001"), never a plan's card id. */
   product?: string;
   days?: number;
+  /** A goal's id: money goes to or comes from that goal. */
+  goalId?: string;
 }): Promise<QuoteResult> {
   return post("/savings/quote", input);
 }

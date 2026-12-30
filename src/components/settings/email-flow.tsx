@@ -201,7 +201,11 @@ export function EmailFlow({
       else if (used >= EMAIL_CODE_TRIES)
         setNote({
           tone: "error",
-          text: "Too many tries on that code. Ask for a new one below.",
+          // "Below" is a countdown until the minute is up: say so, so nobody hunts for a button.
+          text:
+            resendAt > Date.now()
+              ? "Too many tries on that code. You can ask for a new one when the timer below ends."
+              : "Too many tries on that code. Tap “Send a new code” below.",
         });
       else {
         const left = EMAIL_CODE_TRIES - used;

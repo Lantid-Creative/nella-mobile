@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowLeft,
   Bell,
@@ -546,13 +546,15 @@ function ChangePin({ onChanged }: { onChanged: () => void }) {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const nextRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLInputElement>(null);
+  const [changed, setChanged] = useState(false);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const weak = weakPin(next);
     if (oldPin.length !== 4) return setMessage({ ok: false, text: "Enter your current PIN." });
     if (weak) return setMessage({ ok: false, text: weak });
     if (next !== confirm) return setMessage({ ok: false, text: "The new PINs don’t match." });
-    if (next === oldPin) return setMessage({ ok: false, text: "Pick a PIN you haven’t used." });
+    if (next === oldPin)
+      return setMessage({ ok: false, text: "Choose a PIN different from your current one." });
     setBusy(true);
     setMessage(null);
     void changePin(oldPin, next)
@@ -562,7 +564,8 @@ function ChangePin({ onChanged }: { onChanged: () => void }) {
           setOld("");
           setNext("");
           setConfirm("");
-          window.setTimeout(onChanged, 1200);
+          // The confirmation stays on screen until "Done" (it used to vanish after 1.2 s).
+          setChanged(true);
         }
       })
       .catch((e: unknown) =>
@@ -570,6 +573,18 @@ function ChangePin({ onChanged }: { onChanged: () => void }) {
       )
       .finally(() => setBusy(false));
   };
+  if (changed)
+    return (
+      <div className="space-y-3">
+        <p role="status" className="rounded-2xl bg-primary/10 p-3 text-sm font-semibold">
+          Your PIN is changed. Use the new PIN to log in and approve payments. Biometric approvals
+          are off on every phone until you turn them on again.
+        </p>
+        <Button type="button" variant="outline" className="h-11 w-full" onClick={onChanged}>
+          Done
+        </Button>
+      </div>
+    );
   return (
     <form onSubmit={submit} className="space-y-4">
       {/* The same digit boxes as log-in and payments; each one hands on to the next. */}
@@ -680,6 +695,9 @@ function NotificationSettings({ onEmail }: { onEmail: () => void }) {
   const email = useEmailState();
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [error, setError] = useState("");
+  // Which switch the error belongs to: it is shown under that row (it used to
+  // sit below every group, off the screen, so the switch just flipped back).
+  const [failed, setFailed] = useState<keyof NotificationPrefs | null>(null);
   const [saving, setSaving] = useState(false);
   // A failed load shows "Try again", never the default switches: saving one
   // of those would overwrite the customer's real choices.
@@ -698,6 +716,7 @@ function NotificationSettings({ onEmail }: { onEmail: () => void }) {
     setPrefs(next);
     setSaving(true);
     setError("");
+    setFailed(key);
     void saveNotificationPrefs(next)
       .then((r) => {
         if (!r.ok) {
@@ -726,14 +745,20 @@ function NotificationSettings({ onEmail }: { onEmail: () => void }) {
       <PhoneNotifications />
       <Group title="Tell me about" icon={<Bell className="h-3.5 w-3.5" />}>
         {PREF_ROWS.map((row) => (
-          <ToggleRow
-            key={row.key}
-            label={row.label}
-            description={row.description}
-            checked={prefs[row.key]}
-            disabled={saving}
-            onChange={(v) => update(row.key, v)}
-          />
+          <Fragment key={row.key}>
+            <ToggleRow
+              label={row.label}
+              description={row.description}
+              checked={prefs[row.key]}
+              disabled={saving}
+              onChange={(v) => update(row.key, v)}
+            />
+            {failed === row.key && error && (
+              <p role="alert" className="px-2 pb-2 text-sm text-destructive">
+                {error}
+              </p>
+            )}
+          </Fragment>
         ))}
       </Group>
       <Group title="Privacy" icon={<ShieldCheck className="h-3.5 w-3.5" />}>
@@ -744,6 +769,11 @@ function NotificationSettings({ onEmail }: { onEmail: () => void }) {
           disabled={saving}
           onChange={(v) => update("showAmounts", v)}
         />
+        {failed === "showAmounts" && error && (
+          <p role="alert" className="px-2 pb-2 text-sm text-destructive">
+            {error}
+          </p>
+        )}
       </Group>
       {email.available && (
         <Group title="By email" icon={<Mail className="h-3.5 w-3.5" />}>
@@ -760,6 +790,11 @@ function NotificationSettings({ onEmail }: { onEmail: () => void }) {
             disabled={saving || !email.verified}
             onChange={(v) => update("emailStatements", v)}
           />
+          {failed === "emailStatements" && error && (
+            <p role="alert" className="px-2 pb-2 text-sm text-destructive">
+              {error}
+            </p>
+          )}
           {!email.verified && (
             <Button
               variant="plain"
@@ -774,11 +809,6 @@ function NotificationSettings({ onEmail }: { onEmail: () => void }) {
         </Group>
       )}
       <NewsAndOffers emailVerified={email.available && email.verified} />
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
       <p className="px-2 text-xs text-muted-foreground">
         Alerts also stay in your chat with Nella. To stop all alerts, turn notifications off for
         Nella in your phone’s settings.

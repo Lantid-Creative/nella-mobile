@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { shouldSendOnEnter } from "@/hooks/use-chat-behavior";
+import { useBackHandler } from "@/hooks/use-back-handler";
 import { haptic } from "@/lib/chat-ux";
 import { ApiError } from "@/lib/api";
 import { AttachSheet, type Shortcut } from "./attach-sheet";
@@ -30,6 +31,10 @@ import {
 import { MAX_RECORDING_S, useRecorder } from "./use-recorder";
 
 export type { Shortcut } from "./attach-sheet";
+
+/** A phone or tablet keyboard: Enter is a new line there, never Send. */
+const touchKeyboard = () =>
+  typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 
 /**
  * Nella's composer: one rounded bar at the bottom of the chat.
@@ -64,7 +69,8 @@ export function Composer({
 }: {
   value: string;
   onChange: (value: string) => void;
-  onSend: (text: string) => void;
+  /** `via` is "voice" when the words came from a voice note the customer approved. */
+  onSend: (text: string, via?: "voice") => void;
   /** Nella is answering: sending waits. */
   busy: boolean;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -85,6 +91,8 @@ export function Composer({
   const stateRef = useRef(state);
   const [attachOpen, setAttachOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
+  // Android back puts the "I heard" draft away before anything behind it.
+  useBackHandler(draft !== null, () => setDraft(null));
   const holdTimer = useRef<number | null>(null);
   const origin = useRef<{ x: number; y: number } | null>(null);
   const attachId = useId();
@@ -189,13 +197,17 @@ export function Composer({
   // A hint fades after a moment.
   useEffect(() => {
     if (!state.hint) return;
-    const timer = window.setTimeout(() => {
-      const current = stateRef.current;
-      if (current.hint) {
-        stateRef.current = { ...current, hint: null };
-        setState(stateRef.current);
-      }
-    }, 2600);
+    const timer = window.setTimeout(
+      () => {
+        const current = stateRef.current;
+        if (current.hint) {
+          stateRef.current = { ...current, hint: null };
+          setState(stateRef.current);
+        }
+        // A long hint (the microphone-permission sentence) stays long enough to read.
+      },
+      Math.max(2600, state.hint.length * 70),
+    );
     return () => window.clearTimeout(timer);
   }, [state.hint]);
 
@@ -289,7 +301,7 @@ export function Composer({
                 const text = draft;
                 setDraft(null);
                 haptic(8);
-                onSend(text);
+                onSend(text, "voice");
               }}
               className="h-11 rounded-full px-5 text-sm font-bold"
             >
@@ -418,7 +430,7 @@ export function Composer({
                     shiftKey: event.shiftKey,
                     isComposing: event.nativeEvent.isComposing,
                   },
-                  window.matchMedia("(pointer: coarse)").matches,
+                  touchKeyboard(),
                 )
               ) {
                 event.preventDefault();
@@ -427,7 +439,9 @@ export function Composer({
             }}
             placeholder={placeholder}
             aria-label="Message Nella"
-            enterKeyHint="send"
+            // On a phone keyboard Enter makes a new line (the Send button
+            // sends), so the key must not be drawn as "Send".
+            enterKeyHint={touchKeyboard() ? "enter" : "send"}
             autoComplete="off"
             className="nc-input min-w-0 flex-1 resize-none bg-transparent px-1 text-base text-foreground placeholder:text-muted-foreground outline-none"
           />

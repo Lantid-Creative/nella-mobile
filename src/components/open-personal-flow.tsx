@@ -395,8 +395,9 @@ export function OpenPersonalFlow({
             <DobFields
               value={dob}
               onChange={(v) => {
+                // Only a real change clears a refusal (the bank's reason must stay readable).
+                if (v !== dob) setError("");
                 setDob(v);
-                setError("");
               }}
             />
           )}

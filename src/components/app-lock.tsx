@@ -169,6 +169,10 @@ export function AppLock() {
       >
         Sign in with phone number and PIN instead
       </Button>
+      <p className="mt-2 max-w-xs text-center text-xs leading-relaxed text-sidebar-foreground/60">
+        This logs you out and turns app lock off on this phone. You can turn it on again under
+        Security, PIN &amp; app lock.
+      </p>
     </div>
   );
 }
@@ -263,7 +267,7 @@ export function AppLockOffer() {
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
             {done
               ? "Nella asks for your phone’s biometrics or screen lock when it opens and after 5 minutes away."
-              : "Nella can ask for your phone’s biometrics or screen lock when it opens. Payments still need your Nella PIN."}
+              : "Nella can ask for your phone’s biometrics or screen lock when it opens. Payments are still approved one by one."}
           </p>
           {message && (
             <p role="status" className="mt-2 text-xs leading-relaxed text-foreground">

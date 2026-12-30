@@ -152,7 +152,7 @@ export function CardShell({
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <h3 id={id} className="truncate text-sm font-bold leading-tight">
+          <h3 id={id} className="line-clamp-2 text-sm font-bold leading-tight">
             {title}
           </h3>
           {subtitle && (
@@ -243,12 +243,22 @@ const STATUS_TONE: Record<string, keyof typeof CHIP_TONES> = {
   terminated: "muted",
 };
 
-export function StatusChip({ status, label }: { status: string; label?: string }) {
+export function StatusChip({
+  status,
+  label,
+  plain,
+}: {
+  status: string;
+  label?: string;
+  /** The label is already written as it should read ("Being checked"). */
+  plain?: boolean;
+}) {
   const tone = STATUS_TONE[status] ?? "muted";
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-semibold capitalize",
+        "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-semibold",
+        !plain && "capitalize",
         CHIP_TONES[tone],
       )}
     >
@@ -478,6 +488,7 @@ export function Sheet({
   description,
   children,
   locked,
+  covered,
 }: {
   open: boolean;
   onClose: () => void;
@@ -486,18 +497,26 @@ export function Sheet({
   children: ReactNode;
   /** While true (a request in flight) the sheet can't be dismissed. */
   locked?: boolean;
+  /**
+   * The approval sheet is up in its place. The sheet stays mounted, with what
+   * the customer typed, so Cancel or a refused PIN brings them back to it.
+   */
+  covered?: boolean;
 }) {
   const drag = useSheetDrag();
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next && !locked) onClose();
+        if (!next && !locked && !covered) onClose();
       }}
     >
       <DialogContent
         showCloseButton={false}
-        className="nella-sheet left-0 top-auto flex max-h-[calc(var(--app-height,100dvh)-1rem)] flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-3xl p-0 sm:left-1/2 sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl"
+        className={cn(
+          "nella-sheet left-0 top-auto flex max-h-[calc(var(--app-height,100dvh)-1rem)] flex-col gap-0 overflow-hidden translate-x-0 translate-y-0 rounded-t-3xl p-0 sm:left-1/2 sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl",
+          covered && "invisible",
+        )}
       >
         <SheetGrabber />
         <header {...drag} className="flex items-start gap-3 px-5 pb-2 pt-2 sm:pt-4">
@@ -547,6 +566,8 @@ export function AmountSheet({
   onSubmit,
   children,
   onAmountChange,
+  initialNaira,
+  covered,
 }: {
   open: boolean;
   onClose: () => void;
@@ -559,6 +580,10 @@ export function AmountSheet({
   onSubmit: (amountNaira: number) => Promise<string | undefined>;
   children?: ReactNode;
   onAmountChange?: (amountNaira: number | null) => void;
+  /** The amount the customer already said ("fund my card 5000"): filled in, still theirs to change. */
+  initialNaira?: number | null | undefined;
+  /** The approval sheet is up in this sheet's place (see `Sheet`). */
+  covered?: boolean;
 }) {
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -566,10 +591,12 @@ export function AmountSheet({
   const inputId = useId();
   useEffect(() => {
     if (open) {
-      setText("");
+      setText(initialNaira && initialNaira > 0 ? initialNaira.toLocaleString("en-NG") : "");
       setError("");
       setBusy(false);
     }
+    // Only when the sheet opens: a later change of the prop never overwrites typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const amount = parseNaira(text);
   const over = amount !== null && maxNaira !== undefined && amount > maxNaira;
@@ -593,7 +620,14 @@ export function AmountSheet({
   };
 
   return (
-    <Sheet open={open} onClose={onClose} title={title} description={description} locked={busy}>
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={title}
+      description={description}
+      locked={busy}
+      {...(covered ? { covered: true } : {})}
+    >
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
         <label htmlFor={inputId} className="sr-only">
           Amount in Naira
@@ -770,8 +804,9 @@ export type FlowOutcome =
   | { state: "done"; message: string }
   | { state: "cancelled" }
   /** `failure`: the server's own failure card (what happened, did money move, what to do). */
-  | { state: "failed"; message: string; failure?: FailureCard }
-  | { state: "unknown"; message: string };
+  | { state: "failed"; message: string; failure?: FailureCard; code?: string }
+  /** `answered`: the server itself said "still being confirmed" (not a lost connection). */
+  | { state: "unknown"; message: string; answered?: boolean };
 
 /** The failure card a refusal carries, when the server sent one this build can draw. */
 function failureOf(res: unknown): { failure?: FailureCard } {
@@ -781,16 +816,40 @@ function failureOf(res: unknown): { failure?: FailureCard } {
 }
 
 export const UNCONFIRMED =
-  "We couldn’t confirm this yet. Check your balance in a minute before trying again — don’t repeat it.";
+  "We couldn’t confirm this yet, so please don’t send it again. Check your balance and activity in a minute: if it went through, you’ll see it there.";
 
+/** The same, naming the money: "the ₦5,000 for your card". */
+export const unconfirmedFor = (what: string) =>
+  `We couldn’t confirm ${what} yet, so please don’t send it again. Check your balance and activity in a minute: if it went through, you’ll see it there.`;
+
+/**
+ * The server's summary as rows. Text arrives as lines ("Fee: none", "From
+ * your Nella wallet."): a short "Label: value" line becomes a row, a sentence
+ * stays a sentence (empty label; the sheet shows it left-aligned).
+ */
 export function quoteLines(quote: Quote): { label: string; value: string }[] {
-  const lines = Array.isArray(quote.summary)
-    ? quote.summary.slice()
-    : quote.summary
-      ? [{ label: "Details", value: quote.summary }]
-      : [];
+  const lines: { label: string; value: string }[] = [];
+  if (Array.isArray(quote.summary)) lines.push(...quote.summary);
+  else if (quote.summary) {
+    for (const raw of quote.summary.split(/\r?\n/)) {
+      const text = raw.trim();
+      if (!text) continue;
+      const row = /^([^:]{2,28}):\s+(\S.*)$/.exec(text);
+      if (row && !lines.some((l) => l.label === row[1]))
+        lines.push({ label: row[1] ?? "", value: row[2] ?? "" });
+      else lines.push({ label: "", value: text });
+    }
+  }
   if (typeof quote.totalKobo === "number" && !lines.some((l) => /total/i.test(l.label)))
     lines.push({ label: "Total", value: money(quote.totalKobo) });
+  else if (typeof quote.amountKobo === "number" && quote.amountKobo > 0) {
+    // An amount row, unless the server's own words already state the figure.
+    const figure = Math.floor(quote.amountKobo / 100).toLocaleString("en-NG");
+    if (
+      !lines.some((l) => /amount|total/i.test(l.label) || `${l.label} ${l.value}`.includes(figure))
+    )
+      lines.unshift({ label: "Amount", value: money(quote.amountKobo) });
+  }
   return lines;
 }
 
@@ -804,6 +863,12 @@ export async function getQuote(
     if (!res.reference) return { error: "Nella couldn’t prepare that. Please try again." };
     return { quote: res };
   } catch (e: unknown) {
+    // A server fault is said in words, with the one thing that matters: nothing was charged.
+    if (e instanceof ApiError && e.status >= 500)
+      return {
+        error:
+          "Nella couldn’t prepare that just now, so nothing was charged. Please try again in a moment.",
+      };
     return { error: errorText(e, "Nella couldn’t prepare that. Please try again.") };
   }
 }
@@ -815,9 +880,67 @@ export async function approveAndExecute(opts: {
   title: string;
   execute: (reference: string, approval: Approval) => Promise<ExecuteResult>;
   pinOnly?: boolean;
+  /** What the approval sheet says while the server works: "Funding your card…". */
+  working?: string;
+  /** The approval sheet takes over from a sheet that is already up. */
+  instant?: boolean;
+  /** Names the money in the "couldn't confirm" words: "the ₦5,000 for your card". */
+  what?: string;
 }): Promise<FlowOutcome> {
   const { ctx, quote, purpose, title, execute } = opts;
   const amountKobo = quote.totalKobo ?? quote.amountKobo;
+  const unconfirmed = opts.what ? unconfirmedFor(opts.what) : UNCONFIRMED;
+  type Again = { again: string; pinOnly?: boolean };
+
+  /** One execute call for this quote, read. Never repeated on its own. */
+  const attempt = async (approval: Approval): Promise<FlowOutcome | Again> => {
+    let res: ExecuteResult;
+    try {
+      res = await execute(quote.reference, approval);
+    } catch (e: unknown) {
+      if (e instanceof ApiError && (e.status === 0 || e.status >= 500))
+        return { state: "unknown", message: unconfirmed };
+      return { state: "failed", message: errorText(e, "That didn’t go through.") };
+    }
+    if (res.ok) return { state: "done", message: res.message || "Done." };
+    const byPin = "pin" in approval;
+    // Above the biometric limit: the same quote, approved with the PIN.
+    if (res.code === "pin_required" && !byPin) return { again: res.message || "", pinOnly: true };
+    // A wrong PIN: the server keeps the quote, so the same reference is asked again.
+    if (res.code === "wrong_pin" || res.code === "invalid_approval")
+      return {
+        again: res.message || "That PIN is not correct. Please try again.",
+        ...(byPin ? {} : { pinOnly: true }),
+      };
+    const status = (res.status || "").toUpperCase();
+    if (res.code === "already_processed") {
+      if (status === "SENT" || status === "SUCCESS")
+        return { state: "done", message: res.message || "Done." };
+      if (status === "FAILED" || status === "REFUNDED")
+        return { state: "failed", message: res.message };
+      return { state: "unknown", message: res.message || unconfirmed, answered: true };
+    }
+    // The server itself says the outcome is not known yet: never shown as failed.
+    if (
+      status === "UNKNOWN" ||
+      status === "PROCESSING" ||
+      res.code === "unknown" ||
+      res.code === "processing" ||
+      res.code === "in_progress" ||
+      res.code === "issue_in_progress"
+    )
+      return { state: "unknown", message: res.message || unconfirmed, answered: true };
+    return {
+      state: "failed",
+      message: res.message || "That didn’t go through.",
+      ...(res.code ? { code: res.code } : {}),
+      ...failureOf(res),
+    };
+  };
+
+  // The approval sheet sends it and stays open meanwhile (`run`). A chat that
+  // only hands back the approval (older sheet, tests) is sent from here.
+  const box: { ran: boolean; outcome: FlowOutcome | null } = { ran: false, outcome: null };
   const ask = (pinOnly: boolean) =>
     ctx.approve({
       purpose,
@@ -826,37 +949,30 @@ export async function approveAndExecute(opts: {
       title,
       lines: quoteLines(quote),
       ...(pinOnly ? { pinOnly: true } : {}),
+      ...(opts.working ? { working: opts.working } : {}),
+      ...(opts.instant ? { instant: true } : {}),
+      run: async (approval) => {
+        box.ran = true;
+        const result = await attempt(approval);
+        if ("again" in result) return result;
+        box.outcome = result;
+        return undefined;
+      },
     });
   let pinOnly = !!opts.pinOnly;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let round = 0; round < 2; round += 1) {
     const approval = await ask(pinOnly);
+    if (box.outcome) return box.outcome;
     if (!approval) return { state: "cancelled" };
-    let res: ExecuteResult;
-    try {
-      res = await execute(quote.reference, approval);
-    } catch (e: unknown) {
-      if (e instanceof ApiError && (e.status === 0 || e.status >= 500))
-        return { state: "unknown", message: UNCONFIRMED };
-      return { state: "failed", message: errorText(e, "That didn’t go through.") };
-    }
-    if (res.ok) return { state: "done", message: res.message || "Done." };
-    if (res.code === "pin_required" && !pinOnly) {
-      // Above the biometric limit: the same quote, approved with the PIN.
+    // Sent by the sheet but no answer recorded: say "not confirmed", never send twice.
+    if (box.ran) return { state: "unknown", message: unconfirmed };
+    const result = await attempt(approval);
+    if (!("again" in result)) return result;
+    if (result.pinOnly && !pinOnly) {
       pinOnly = true;
       continue;
     }
-    if (res.code === "already_processed") {
-      const status = (res.status || "").toUpperCase();
-      if (status === "SENT" || status === "SUCCESS")
-        return { state: "done", message: res.message || "Done." };
-      if (status === "FAILED") return { state: "failed", message: res.message };
-      return { state: "unknown", message: res.message || UNCONFIRMED };
-    }
-    return {
-      state: "failed",
-      message: res.message || "That didn’t go through.",
-      ...failureOf(res),
-    };
+    return { state: "failed", message: result.again || "That didn’t go through." };
   }
   return { state: "failed", message: "That didn’t go through." };
 }

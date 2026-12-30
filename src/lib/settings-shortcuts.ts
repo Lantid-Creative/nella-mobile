@@ -9,10 +9,21 @@ export type SettingsShortcut = "alerts" | "freeze" | "delete_account" | "upgrade
 
 const ALERTS =
   /\b(?:turn|switch|shut)\s+(?:off|on)\s+(?:my\s+|the\s+)?(?:morning\s+|daily\s+)?insights?(?:\s+(?:alerts?|notifications?|messages?))?\b|\b(?:turn|switch)\s+(?:my\s+|the\s+)?(?:morning\s+|daily\s+)?insights?(?:\s+(?:alerts?|notifications?|messages?))?\s+(?:back\s+)?(?:off|on)\b|\b(?:stop|disable|mute|pause)\s+(?:my\s+|the\s+)?(?:morning\s+|daily\s+)?insights?\b|\bno\s+more\s+(?:morning\s+|daily\s+)?insights?\b|^(?:my\s+)?(?:alert|notification)\s+settings$/i;
-const FREEZE =
-  /\b(?:freeze|block|lock)\s+(?:my\s+|the\s+)?(?:nella\s+)?(?:account|wallet|money)\b|\bfreeze\s+(?:everything|it\s+all)\b/i;
-const DELETE =
-  /\b(?:delete|close|deactivate|remove|cancel)\s+(?:my\s+|the\s+)?(?:nella\s+)?account\b|\bdelete\s+my\s+data\b/i;
+// Freeze and delete open a screen that acts on the whole account, so the WHOLE
+// line must be the command (app-chat-core #5): "lock my money for 6 months" is
+// a savings ask and "delete the account of chidi" is about a payee — both go
+// to Nella. "Lock … money" is never a freeze.
+const LEAD =
+  "(?:please\\s+|pls\\s+|abeg\\s+)?(?:(?:i\\s+(?:want|need|wan|would\\s+like)\\s+(?:to\\s+)?|can\\s+(?:i|you)\\s+|help\\s+me\\s+(?:to\\s+)?)(?:please\\s+)?)?";
+const TAIL = "(?:\\s+(?:now|please|pls|abeg|immediately|right\\s+now))?\\s*[.!?]*";
+const FREEZE = new RegExp(
+  `^${LEAD}(?:(?:freeze|block|lock)\\s+(?:my\\s+|the\\s+)?(?:nella\\s+)?(?:account|wallet)|freeze\\s+(?:my\\s+)?money|freeze\\s+(?:everything|it\\s+all))${TAIL}$`,
+  "i",
+);
+const DELETE = new RegExp(
+  `^${LEAD}(?:(?:delete|close|deactivate|remove|cancel)\\s+(?:my\\s+|the\\s+)?(?:nella\\s+)?account|delete\\s+my\\s+data)(?:\\s+(?:permanently|for\\s+good))?${TAIL}$`,
+  "i",
+);
 const UPGRADE =
   /^(?:please\s+|pls\s+|abeg\s+)?(?:(?:i\s+want\s+to\s+)?upgrade(?:\s+my)?(?:\s+(?:account|tier|limits?))?|raise\s+my\s+(?:transfer\s+)?limits?|increase\s+my\s+(?:transfer\s+)?limits?|(?:i\s+want\s+(?:a\s+)?)?higher\s+limits?|move\s+to\s+tier\s*2)\s*[.!?]*$/i;
 

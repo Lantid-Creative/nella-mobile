@@ -69,8 +69,23 @@ export interface VirtualCardInfo {
   holder: string;
   status: "active" | "frozen" | "terminated" | "pending";
   balanceKobo: number;
+  /** False when the bank could not give the balance just now: show "unavailable", never ₦0. */
+  balanceKnown?: boolean;
   design: string;
   currency: "NGN";
+}
+
+/** Where a card creation stands when it is neither done nor plainly refused (server: GET /card `issue`). */
+export interface CardIssueState {
+  /**
+   * creating: being made right now, re-read the card. confirming: the bank
+   * gave no clear answer, the team is checking. with_team: refused more than
+   * once, a case is open. finishing: made at the bank, setup unfinished (the
+   * card is there with status "pending"). None of them offers "Get my card".
+   */
+  state: "creating" | "confirming" | "with_team" | "finishing";
+  message?: string;
+  caseRef?: string;
 }
 
 export interface VirtualCardCard {
@@ -81,6 +96,16 @@ export interface VirtualCardCard {
   reason?: string; // why not eligible, in plain words
   /** What a new card needs and where the customer stands, shown before the approval step. */
   checks?: CardCheck[];
+  /** A creation that is still being confirmed, finished or looked at by the team. */
+  issue?: CardIssueState;
+  /** What the customer asked for in words ("fund my card 5000"): set by the chat, never by the server. */
+  ask?: AccountAsk;
+}
+
+/** An amount the customer already said, so the card's sheet opens with it filled in. */
+export interface AccountAsk {
+  action: "fund" | "withdraw" | "deposit" | "lock";
+  amountNaira: number;
 }
 
 export interface CardCheck {
@@ -126,6 +151,8 @@ export interface SavingsCard {
   autosave?: { amountKobo: number; frequency: "daily" | "weekly" | "monthly"; active: boolean };
   /** The server says interest is switched on. Until then no rate or "earn more" copy is shown. */
   interestLive?: boolean;
+  /** What the customer asked for in words ("save 5k"): set by the chat, never by the server. */
+  ask?: AccountAsk;
 }
 
 export interface SpendingCategory {
@@ -450,5 +477,20 @@ export interface CardContext {
     title: string;
     lines: { label: string; value: string }[];
     pinOnly?: boolean;
+    /**
+     * Send the approval while the sheet stays open ("Funding your card…"). A
+     * wrong PIN comes back as `again`: the sheet shows the words and asks
+     * again for the same reference. Anything else closes the sheet.
+     */
+    run?: (approval: Approval) => Promise<{ again: string; pinOnly?: boolean } | undefined>;
+    /** What the sheet says while `run` works. */
+    working?: string;
+    /** The sheet takes over from one that is already up: no second slide-in. */
+    instant?: boolean;
   }) => Promise<Approval | null>;
+  /**
+   * Money moved (or may have): read the wallet balance in the header again.
+   * Optional: `balanceChanged()` (money-requests.ts) does the same by event.
+   */
+  moneyMoved?: () => void;
 }

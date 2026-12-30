@@ -25,6 +25,7 @@ import {
   supportThread,
   withdrawReferral,
 } from "@/lib/api-v2";
+import { withToken } from "@/lib/crypto-api";
 import type {
   CardContext,
   CryptoCard as CryptoData,
@@ -35,6 +36,7 @@ import type {
   SupportThread,
 } from "@/lib/cards";
 import { cn } from "@/lib/utils";
+import { balanceChanged } from "@/lib/money-requests";
 import { Button } from "@/components/ui/button";
 import { UpgradeSheet } from "@/components/upgrade-sheet";
 import {
@@ -75,6 +77,7 @@ export function ReferralCard({ card, ctx }: { card: ReferralData; ctx: CardConte
   };
 
   const withdraw = async () => {
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -82,6 +85,9 @@ export function ReferralCard({ card, ctx }: { card: ReferralData; ctx: CardConte
       if (!res.ok) throw new Error(res.message || "That didn’t go through.");
       ctx.post(res.message || `${money(balance)} moved to your wallet.`);
       setBalance(0);
+      // The wallet just grew: the header balance is read again.
+      ctx.moneyMoved?.();
+      balanceChanged();
     } catch (e: unknown) {
       setError(
         e instanceof Error && e.message ? e.message : errorText(e, "That didn’t go through."),
@@ -477,9 +483,9 @@ export function CryptoCard({ card, ctx }: { card: CryptoData; ctx: CardContext }
           </div>
         )}
         <dl className="mt-2">
-          <Row label="Minimum">
-            {deposit.minimum} {deposit.token}
-          </Row>
+          {deposit.minimum && (
+            <Row label="Minimum">{withToken(deposit.minimum, deposit.token)}</Row>
+          )}
           {deposit.rate && <Row label="Rate">{deposit.rate}</Row>}
         </dl>
         <Toast message={toast} />

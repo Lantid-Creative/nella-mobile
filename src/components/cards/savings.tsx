@@ -25,6 +25,7 @@ import {
   type SavingsProduct,
 } from "@/lib/api-v2";
 import type { CardContext, SavingsCard as SavingsData, SavingsPlan } from "@/lib/cards";
+import { balanceChanged } from "@/lib/money-requests";
 import { cn } from "@/lib/utils";
 import {
   ActionButton,
@@ -47,8 +48,24 @@ import {
 
 type Mode = "deposit" | "withdraw" | "lock" | "goal" | "autosave" | null;
 
-const LOCK_DAYS = [30, 90, 180, 365];
+/** The server's lock periods, used only when its list could not be loaded. */
+const LOCK_DAYS = [90, 180, 270, 365];
 const QUOTE_FRESH_MS = 150_000;
+
+/**
+ * What a plan on the card is called in a quote. The card lists plans under
+ * its own ids ("acct:NS001", or a goal's id); the quote wants the product
+ * CODE, or `goalId` for a goal. Sending the card id was refused with "That
+ * savings plan does not exist".
+ */
+export function savingsTarget(plan: Pick<SavingsPlan, "id" | "kind"> | undefined): {
+  product?: string;
+  goalId?: string;
+} {
+  if (!plan?.id) return {};
+  if (plan.kind === "goal") return { goalId: plan.id };
+  return { product: plan.id.replace(/^acct:/i, "") };
+}
 
 function PlanIcon({ plan }: { plan: SavingsPlan }) {
   if (plan.kind === "goal" && plan.targetKobo) {
@@ -78,10 +95,17 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
   const [data, setData] = useState(initial);
   const [mode, setMode] = useState<Mode>(null);
   const [busy, setBusy] = useState(false);
+  /** The approval sheet is up in place of the amount sheet. */
+  const [approving, setApproving] = useState(false);
   const [error, setError] = useState("");
   const [toast, showToast] = useToast();
   const [products, setProducts] = useState<SavingsProduct[]>([]);
   const [target, setTarget] = useState<string>("");
+  /** A goal waiting for "Delete?" to be answered, and the one being deleted. */
+  const [confirmDelete, setConfirmDelete] = useState("");
+  const [deleting, setDeleting] = useState("");
+  /** The amount the customer said in chat ("save 5k"), used once. */
+  const [asked, setAsked] = useState(initial.ask ?? null);
   useEffect(() => setData(initial), [initial]);
 
   const refresh = async () => {
@@ -107,9 +131,14 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
     };
   }, [mode]);
 
-  const run = async (quote: Quote, title: string) => {
-    setMode(null);
+  /**
+   * Approve and send one quote. The amount sheet stays behind the approval
+   * sheet, so Cancel returns to it with the amount still there; the approval
+   * sheet itself re-asks a wrong PIN and shows the progress.
+   */
+  const run = async (quote: Quote, title: string, working: string): Promise<string | undefined> => {
     setBusy(true);
+    setApproving(true);
     setError("");
     try {
       const outcome = await approveAndExecute({
@@ -118,18 +147,49 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
         purpose: "savings",
         title,
         execute: savingsExecute,
+        working,
+        instant: true,
+        what: "this savings move",
       });
-      if (outcome.state === "done") {
-        ctx.post(outcome.message);
-        await refresh();
-      } else if (outcome.state !== "cancelled") setError(outcome.message);
+      if (outcome.state === "cancelled") return undefined;
+      if (outcome.state === "failed") {
+        // Refused, nothing moved: said in the sheet, with the amount kept.
+        void refresh();
+        return outcome.message;
+      }
+      setMode(null);
+      setAsked(null);
+      // Done, or still being confirmed: both are said in the chat, neither as a failure.
+      ctx.post(outcome.message);
+      balanceChanged();
+      await refresh();
+      return undefined;
     } finally {
+      setApproving(false);
       setBusy(false);
     }
   };
 
+  const removeGoal = (plan: SavingsPlan) => {
+    if (deleting) return;
+    setDeleting(plan.id);
+    setConfirmDelete("");
+    setError("");
+    deleteGoal(plan.id)
+      .then((res) => {
+        if (!res.ok) throw new Error(res.message || "Couldn’t delete that goal.");
+        showToast("Goal deleted");
+        return refresh();
+      })
+      .catch((e: unknown) =>
+        setError(e instanceof Error && e.message ? e.message : "Couldn’t delete that goal."),
+      )
+      .finally(() => setDeleting(""));
+  };
+
   const goals = data.plans.filter((p) => p.kind === "goal");
-  const withdrawable = data.plans.filter((p) => p.kind !== "locked");
+  // Only plans with money in them can be withdrawn from.
+  const withdrawable = data.plans.filter((p) => p.kind !== "locked" && p.balanceKobo > 0);
   const interest = data.plans.reduce((sum, p) => sum + (p.interestKobo || 0), 0);
 
   return (
@@ -155,7 +215,10 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
           {data.plans.map((plan) => (
             <li
               key={plan.id}
-              className="flex items-center gap-3 rounded-xl bg-muted/60 px-3 py-2.5"
+              className={cn(
+                "flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-xl bg-muted/60 px-3 py-2.5",
+                deleting === plan.id && "opacity-60",
+              )}
             >
               <PlanIcon plan={plan} />
               <div className="min-w-0 flex-1">
@@ -183,25 +246,49 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
                 <button
                   type="button"
                   aria-label={`Delete goal ${plan.product}`}
+                  disabled={!!deleting || busy}
                   onClick={() => {
                     if (plan.balanceKobo > 0) {
-                      setError("Withdraw the money in this goal before deleting it.");
+                      setConfirmDelete("");
+                      setError(
+                        "This goal still has money in it. Tap Withdraw, choose the goal and move the money to your wallet, then delete it.",
+                      );
                       return;
                     }
-                    deleteGoal(plan.id)
-                      .then((res) => {
-                        if (!res.ok) throw new Error(res.message || "Couldn’t delete that goal.");
-                        showToast("Goal deleted");
-                        return refresh();
-                      })
-                      .catch((e: unknown) =>
-                        setError(e instanceof Error ? e.message : "Couldn’t delete that goal."),
-                      );
+                    setError("");
+                    setConfirmDelete((id) => (id === plan.id ? "" : plan.id));
                   }}
-                  className="tap-44 grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-destructive"
+                  className="tap-44 -mr-1 grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-destructive disabled:opacity-50"
                 >
                   <Trash2 aria-hidden className="h-3.5 w-3.5" />
                 </button>
+              )}
+              {confirmDelete === plan.id && (
+                <div
+                  role="group"
+                  aria-label={`Delete goal ${plan.product}?`}
+                  className="flex w-full items-center justify-between gap-2 border-t border-border pt-2"
+                >
+                  <p className="min-w-0 text-xs font-semibold">Delete this goal for good?</p>
+                  <div className="flex shrink-0 gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-11 rounded-xl px-4 text-xs font-semibold"
+                      onClick={() => setConfirmDelete("")}
+                    >
+                      Keep it
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      className="h-11 rounded-xl px-4 text-xs font-semibold"
+                      onClick={() => removeGoal(plan)}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </div>
               )}
             </li>
           ))}
@@ -215,7 +302,6 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
       )}
 
       <Toast message={toast} />
-      {busy && <Notice className="mt-2">Waiting for your approval…</Notice>}
       {error && (
         <Notice tone="error" className="mt-2">
           {error}
@@ -236,9 +322,9 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
         </ActionButton>
         <ActionButton
           icon={ArrowUpFromLine}
-          disabled={busy || !withdrawable.some((p) => p.balanceKobo > 0)}
+          disabled={busy || withdrawable.length === 0}
           onClick={() => {
-            setTarget(withdrawable.find((p) => p.balanceKobo > 0)?.id ?? "");
+            setTarget(withdrawable[0]?.id ?? "");
             setMode("withdraw");
           }}
         >
@@ -270,14 +356,26 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
             : undefined
         }
         submitLabel="Continue"
+        covered={approving}
+        initialNaira={
+          asked && asked.action === (mode === "withdraw" ? "withdraw" : "deposit")
+            ? asked.amountNaira
+            : null
+        }
         onSubmit={async (amountNaira) => {
           const action = mode === "withdraw" ? "withdraw" : "deposit";
+          // The plan's product code, or the goal's id: never the card's own id.
+          const plan = data.plans.find((p) => p.id === target);
+          if (action === "withdraw" && !plan) return "Choose which savings to withdraw from.";
           const q = await getQuote(() =>
-            savingsQuote({ action, amountNaira, ...(target ? { product: target } : {}) }),
+            savingsQuote({ action, amountNaira, ...savingsTarget(plan) }),
           );
           if ("error" in q) return q.error;
-          await run(q.quote, action === "withdraw" ? "Withdraw savings" : "Add to savings");
-          return undefined;
+          return run(
+            q.quote,
+            action === "withdraw" ? "Withdraw savings" : "Add to savings",
+            action === "withdraw" ? "Moving it to your wallet…" : "Saving your money…",
+          );
         }}
       >
         {(mode === "withdraw" ? withdrawable : goals).length > 0 && (
@@ -295,7 +393,9 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
         onClose={() => setMode(null)}
         products={products}
         interestLive={data.interestLive === true}
-        onConfirm={(quote) => run(quote, "Lock savings")}
+        covered={approving}
+        initialNaira={asked?.action === "lock" ? asked.amountNaira : null}
+        onConfirm={(quote) => run(quote, "Lock savings", "Locking your savings…")}
       />
 
       <GoalSheet
@@ -347,7 +447,7 @@ function PlanPicker({
           aria-checked={value === o.id}
           onClick={() => onChange(o.id)}
           className={cn(
-            "tap-44 rounded-full border px-3 py-1.5 text-xs font-semibold",
+            "tap-44 min-h-9 max-w-full rounded-full border px-3 py-1.5 text-left text-xs font-semibold [overflow-wrap:anywhere]",
             value === o.id ? "border-primary bg-primary/10 text-primary" : "border-border",
           )}
         >
@@ -363,6 +463,8 @@ function LockSheet({
   onClose,
   products,
   interestLive,
+  covered,
+  initialNaira,
   onConfirm,
 }: {
   open: boolean;
@@ -370,7 +472,10 @@ function LockSheet({
   products: SavingsProduct[];
   /** Rates and "you'll earn" only while the server says interest is on. */
   interestLive: boolean;
-  onConfirm: (quote: Quote) => Promise<void>;
+  covered: boolean;
+  initialNaira: number | null;
+  /** Resolves to the refusal's words when it was not done (the sheet stays, amount kept). */
+  onConfirm: (quote: Quote) => Promise<string | undefined>;
 }) {
   const options = products.length
     ? products.map((p) => ({
@@ -459,6 +564,8 @@ function LockSheet({
           : "Locked money can’t be withdrawn until the date you choose. Locked plans don’t pay interest yet."
       }
       submitLabel="Lock it"
+      covered={covered}
+      initialNaira={initialNaira}
       quick={[5000, 20000, 50000, 100000]}
       onAmountChange={onAmountChange}
       hint={
@@ -503,8 +610,10 @@ function LockSheet({
           if ("error" in q) return q.error;
           quote = { quote: q.quote, at: Date.now() };
         }
-        await onConfirm(quote.quote);
-        return undefined;
+        const refused = await onConfirm(quote.quote);
+        // A refused quote is spent: the next try asks for a fresh one.
+        if (refused) setPreview(null);
+        return refused;
       }}
     >
       <div role="radiogroup" aria-label="Lock period" className="grid grid-cols-2 gap-2">
@@ -516,7 +625,7 @@ function LockSheet({
             aria-checked={i === choice}
             onClick={() => setChoice(i)}
             className={cn(
-              "rounded-xl border px-3 py-2 text-left",
+              "min-h-11 rounded-xl border px-3 py-2 text-left",
               i === choice ? "border-primary bg-primary/10" : "border-border",
             )}
           >

@@ -6,9 +6,26 @@
 import type { Bank } from "./api";
 import { FOLLOW_UP, type FollowUpName, type Lang } from "./phrases";
 
-/** A message about a payment that went wrong, not a request for a new one. */
+/**
+ * "I no get airtime, buy 500 airtime for me", "send 5k to mum": the line asks
+ * for a new payment in so many words (a verb followed by an amount or by what
+ * to buy), whatever else it says. Never a complaint.
+ */
+export function asksNewPayment(text: string): boolean {
+  return /\b(?:buy|recharge|top\s?up|send|transfer|pay)\s+(?:me\s+|am\s+|us\s+)?(?:(?:₦|ngn\s?)?\d|(?:some\s+)?(?:airtime|data|credit|light|token)\b)/i.test(
+    text,
+  );
+}
+
+/**
+ * A message about a payment that went wrong, not a request for a new one.
+ * The chat only answers this by itself when Nella cannot be reached; online,
+ * the message goes to the server like any other (app-chat-core #1) and this
+ * only stops a complaint from being turned into a new payment.
+ */
 export function isPaymentProblem(text: string): boolean {
   const t = text.toLowerCase();
+  if (asksNewPayment(t)) return false;
   return (
     /\b(?:never|not|didn'?t|did not|hasn'?t|has not|haven'?t|have not|no)\s+(?:yet\s+)?(?:get|got|gotten|receive|received|arrive|arrived|reach|reached|credit|credited|come|came|deliver|delivered|see|seen)\b/.test(
       t,
@@ -128,3 +145,89 @@ const FOLLOW_UP_SHOWS: Record<FollowUpName, "card" | "savings"> = {
   savings_withdraw: "savings",
   savings_lock: "savings",
 };
+
+// ---------------------------------------------------------------------------
+// At the review of a payment (app-transfers #5, app-chat-core #6)
+
+/**
+ * "send", "send now", "transfer it", "yes", "go ahead" typed while the review
+ * is on screen: the customer means Approve. It only ever opens the approval
+ * sheet, where the server's quote and the PIN (or biometrics) still decide.
+ */
+export const isApproveAsk = (raw: string): boolean =>
+  /^(?:please\s+|pls\s+|abeg\s+)?(?:(?:yes[,\s]+)?(?:approve|confirm)(?:\s+(?:payment|it|am))?|pay(?:\s+(?:now|it|am))?|(?:send|transfer)(?:\s+(?:it|am))?(?:\s+now)?|yes|yeah|yep|ok(?:ay)?|sure|go\s+ahead|proceed|continue|do\s+it)(?:\s+(?:please|pls|abeg))?[.!]*$/i.test(
+    raw.trim(),
+  );
+
+/** A question, not an answer: "what is the fee?", "how long will it take". */
+export const isQuestion = (raw: string): boolean => {
+  const t = raw.trim();
+  return (
+    /\?\s*$/.test(t) ||
+    /^(?:what|why|how|when|where|who|which|is|are|does|do|did|can|could|will|would|should)\b/i.test(
+      t,
+    )
+  );
+};
+
+/** WhatsApp marks (*bold*, _italic_) out of words the app shows as plain text. */
+export const plainWords = (text: string): string =>
+  text.replace(/\*([^*\n]+)\*/g, "$1").replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s).,!?:;])/g, "$1$2");
+
+// ---------------------------------------------------------------------------
+// Menu lines answered at once (app-speed #3)
+
+/** What the chat already knows to ask for a fixed menu line. */
+export type InstantPrompt = "transfer" | "services";
+
+/**
+ * "Send money", "Pay a bill" and "All money services" always start with the
+ * same question, so it is shown at the tap. The line still goes to /converse
+ * and the server's answer wins when it says something else (`sameAsInstant`).
+ */
+export function instantPrompt(raw: string): InstantPrompt | null {
+  const t = raw.trim().toLowerCase();
+  if (t === "send money") return "transfer";
+  if (t === "pay a bill" || t === "all money services") return "services";
+  return null;
+}
+
+/** What the server's answer came to, as far as `sameAsInstant` needs to know. */
+export type AnswerShape =
+  | { kind: "payment"; service: string; filled: boolean }
+  | { kind: "services" }
+  | { kind: "request" }
+  | null;
+
+/**
+ * Did the server answer the menu line with the question already on screen?
+ * `plan` is what its money intent became; `cardKinds` the cards it sent.
+ */
+export function sameAsInstant(
+  shown: InstantPrompt,
+  plan: AnswerShape,
+  cardKinds: readonly string[],
+): boolean {
+  if (shown === "transfer")
+    return plan?.kind === "payment" && plan.service === "transfer" && !plan.filled;
+  if (plan) return plan.kind === "services";
+  // No money intent: a menu or plain words say nothing the list does not.
+  return cardKinds.every((kind) => kind === "actions");
+}
+
+/**
+ * "mama" typed at "Who are you sending to?": the one saved payee by that name
+ * (full name or first name). More than one match, or none, is no answer.
+ */
+export function payeeNamed<T extends { name: string; account: string }>(
+  payees: readonly T[],
+  raw: string,
+): T | undefined {
+  const q = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  if (q.length < 3 || /\d/.test(q)) return undefined;
+  const hits = payees.filter((p) => {
+    const name = p.name.trim().toLowerCase().replace(/\s+/g, " ");
+    return /^\d{10}$/.test(p.account) && (name === q || name.split(" ")[0] === q);
+  });
+  return hits.length === 1 ? hits[0] : undefined;
+}

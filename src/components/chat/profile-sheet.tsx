@@ -16,6 +16,7 @@ import {
   Moon,
   ReceiptText,
   RotateCcw,
+  ScrollText,
   Shield,
   Smartphone,
   Sun,
@@ -25,7 +26,12 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
+import { SheetSkeleton } from "@/components/chat/sheet-skeleton";
+import { useBackHandler } from "@/hooks/use-back-handler";
+import { storedLang } from "@/lib/converse";
+import { LANGUAGES } from "@/lib/phrases";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { PublicUser } from "@/lib/api";
@@ -38,10 +44,10 @@ import { useEmailState } from "@/lib/customer-email";
 import { cryptoOfferedNow, knownCryptoOffer } from "@/lib/crypto-api";
 import { clearLimits, levelName, myLimits, nairaLimit } from "@/lib/limits";
 
-// "Limits" opens the upgrade screen; its code is fetched on the first tap.
-const UpgradeSheet = lazy(() =>
-  import("@/components/upgrade-sheet").then((m) => ({ default: m.UpgradeSheet })),
-);
+// "Limits" opens the upgrade screen; its code is fetched when the profile
+// opens (below), so the first tap does not wait for it.
+const loadUpgrade = () => import("@/components/upgrade-sheet");
+const UpgradeSheet = lazy(() => loadUpgrade().then((m) => ({ default: m.UpgradeSheet })));
 
 /** "Basic · ₦30,000" / "Standard · ₦100,000" / "Full": the level in customers' words. */
 export function limitHint(perTransferKobo: number | null): string {
@@ -113,6 +119,29 @@ export function ProfileSheet({
   const [limitsSeen, setLimitsSeen] = useState(0);
   const openLimits = onLimits ?? (() => setRaising(true));
   const cryptoOpen = useCryptoOpen(user.phone);
+  const navigate = useNavigate();
+  const language = LANGUAGES.find((l) => l.code === storedLang(user.phone))?.label;
+
+  // The sheets a row opens are separate chunks: fetch them once the profile
+  // is up and idle, so Security, Alerts and Limits open on the first tap.
+  useEffect(() => {
+    if (!menu) return;
+    const id = window.setTimeout(() => {
+      void loadUpgrade().catch(() => undefined);
+      void import("@/components/settings/settings-sheet").catch(() => undefined);
+    }, 400);
+    return () => window.clearTimeout(id);
+  }, [menu]);
+
+  // "Log out" is the last row: its confirmation opened below the screen edge,
+  // so it looked as if nothing had happened. Bring the buttons into view.
+  const logoutConfirm = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (confirmLogout) logoutConfirm.current?.scrollIntoView?.({ block: "end" });
+  }, [confirmLogout]);
+  // Android back with a confirmation open closes the confirmation, not the whole profile.
+  useBackHandler(menu && confirmLogout && !loggingOut, () => setConfirmLogout(false));
+  useBackHandler(menu && confirmClear, () => setConfirmClear(false));
   const dragStart = useRef<number | null>(null);
   const draggedProfile = useRef(false);
   // Pull the sheet down from its content, like a native sheet: only while the
@@ -281,7 +310,7 @@ export function ProfileSheet({
                     role="radio"
                     aria-checked={theme.choice === value}
                     onClick={() => theme.setChoice(value)}
-                    className={`flex h-10 items-center gap-1 rounded-full px-3 text-xs font-semibold ${theme.choice === value ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                    className={`flex h-11 items-center gap-1 rounded-full px-3 text-xs font-semibold ${theme.choice === value ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
                   >
                     <Icon className="h-3.5 w-3.5" />
                     {label}
@@ -360,8 +389,15 @@ export function ProfileSheet({
               />
               <ProfileAction
                 icon={Languages}
-                label="Language · English, Pidgin, Hausa, Yorùbá, Igbo"
+                label="Language"
                 onClick={() => onSettings("language")}
+                hint={
+                  language ? (
+                    <span className="shrink-0 text-xs font-semibold text-muted-foreground">
+                      {language}
+                    </span>
+                  ) : undefined
+                }
               />
               <EmailAction onClick={() => onSettings("email")} />
               {accounts ? null : (
@@ -410,6 +446,12 @@ export function ProfileSheet({
               )}
             </MenuGroup>
             <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+              {/* The only way to read these once signed in (the log-in footer has the same links). */}
+              <ProfileAction
+                icon={ScrollText}
+                label="Privacy & terms"
+                onClick={() => void navigate({ to: "/privacy" })}
+              />
               <ProfileAction
                 icon={CircleHelp}
                 label="Help & support"
@@ -422,7 +464,7 @@ export function ProfileSheet({
                   onClick={() => setConfirmLogout(true)}
                 />
               ) : (
-                <div className="bg-muted p-3">
+                <div ref={logoutConfirm} className="bg-muted p-3">
                   <p className="text-sm font-semibold">Log out of Nella?</p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     Your chat stays on this phone. Log back in with your phone number and PIN to
@@ -451,7 +493,7 @@ export function ProfileSheet({
           </div>
         </ErrorBoundary>
         {raising && (
-          <Suspense fallback={null}>
+          <Suspense fallback={<SheetSkeleton label="Opening Raise my limit" />}>
             <UpgradeSheet
               onClose={() => {
                 setRaising(false);
@@ -561,7 +603,9 @@ function ProfileAction({
       variant="plain"
       size="none"
       onClick={onClick}
-      className="flex min-h-12 w-full items-center justify-start gap-3 rounded-none px-3 py-2 text-left text-[15px] text-foreground hover:bg-accent"
+      // `active:` is the pressed state: the row answers the finger at once,
+      // before the screen it opens has mounted.
+      className="flex min-h-12 w-full items-center justify-start gap-3 rounded-none px-3 py-2 text-left text-[15px] text-foreground transition-colors duration-75 hover:bg-accent active:bg-accent"
     >
       <Icon className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1">{label}</span>

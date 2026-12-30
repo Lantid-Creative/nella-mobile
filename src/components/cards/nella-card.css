@@ -332,7 +332,9 @@
   inset: calc(4.6 * var(--nc-u)) calc(6 * var(--nc-u)) auto calc(6.6 * var(--nc-u));
   display: flex;
   justify-content: space-between;
-  font-size: calc(2.6 * var(--nc-u));
+  /* Small phones: the card is about 290px wide, so 1u is under 3px. Nothing
+     on the back may fall below about 8px. */
+  font-size: calc(2.9 * var(--nc-u));
   font-weight: 600;
 }
 .nc-stripe {
@@ -350,6 +352,9 @@
   display: flex;
   gap: calc(4 * var(--nc-u));
 }
+.nc-back-details .nc-field span {
+  font-size: calc(2.8 * var(--nc-u));
+}
 .nc-back-foot {
   position: absolute;
   left: calc(6.6 * var(--nc-u));
@@ -365,8 +370,8 @@
   margin: 0;
   padding-left: calc(4.4 * var(--nc-u));
   border-left: 1px solid oklch(1 0 0 / 0.4);
-  font-size: calc(2.4 * var(--nc-u));
-  line-height: 1.6;
+  font-size: calc(2.9 * var(--nc-u));
+  line-height: 1.4;
 }
 .nc-back-foot b {
   font-weight: 700;

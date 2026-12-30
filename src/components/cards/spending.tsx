@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { BarChart3, Check, ChevronRight, Pencil, Plus, Tag, Target, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,6 +50,17 @@ export const CATEGORIES = [
   "Savings",
   "Other",
 ];
+
+/**
+ * Listing the payments behind one category needs a category filter on the
+ * server's history, and it has none: the only search is free text (names,
+ * amounts, dates, bill types), which knows nothing of "Food" or "Family". A
+ * row that opened "No payments left in Food" under a figure of 12 payments was
+ * simply untrue, so the rows are not tappable until the server can answer
+ * (GET /history?category=…; see the contract notes). The card says where the
+ * payments are instead.
+ */
+export const CATEGORY_DRILLDOWN: boolean = false;
 
 const PERIOD_WORDS: Record<SpendingData["period"], string> = {
   week: "this week",
@@ -124,22 +135,24 @@ export function SpendingCard({ card: initial, ctx }: { card: SpendingData; ctx: 
               const share = data.totalOutKobo > 0 ? c.amountKobo / data.totalOutKobo : 0;
               return (
                 <li key={c.name}>
-                  <button
-                    type="button"
-                    aria-expanded={open}
-                    onClick={() => setOpenCategory(open ? null : c.name)}
-                    className="group w-full rounded-lg px-1 py-1.5 text-left hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  <CategoryRow
+                    open={open}
+                    onToggle={
+                      CATEGORY_DRILLDOWN ? () => setOpenCategory(open ? null : c.name) : undefined
+                    }
                     title={`${c.name}: ${money(c.amountKobo)}, ${c.count} payment${c.count === 1 ? "" : "s"}`}
                   >
                     <span className="flex items-baseline justify-between gap-2 text-xs">
                       <span className="flex min-w-0 items-center gap-1 font-semibold">
-                        <ChevronRight
-                          aria-hidden
-                          className={cn(
-                            "h-3 w-3 shrink-0 text-muted-foreground transition-transform",
-                            open && "rotate-90",
-                          )}
-                        />
+                        {CATEGORY_DRILLDOWN ? (
+                          <ChevronRight
+                            aria-hidden
+                            className={cn(
+                              "h-3 w-3 shrink-0 text-muted-foreground transition-transform",
+                              open && "rotate-90",
+                            )}
+                          />
+                        ) : null}
                         <span className="truncate">{c.name}</span>
                         <span className="font-normal text-muted-foreground">· {c.count}</span>
                       </span>
@@ -157,8 +170,8 @@ export function SpendingCard({ card: initial, ctx }: { card: SpendingData; ctx: 
                         style={{ width: `${Math.max(2, (c.amountKobo / max) * 100)}%` }}
                       />
                     </span>
-                  </button>
-                  {open && (
+                  </CategoryRow>
+                  {CATEGORY_DRILLDOWN && open && (
                     <CategoryPayments
                       category={c.name}
                       period={data.period}
@@ -172,6 +185,20 @@ export function SpendingCard({ card: initial, ctx }: { card: SpendingData; ctx: 
         ) : (
           <Notice className="mt-3">No spending in this period yet.</Notice>
         )}
+        {data.categories.length && !CATEGORY_DRILLDOWN ? (
+          <p className="mt-2 text-xs text-muted-foreground">
+            These are totals. Each payment, with its receipt, is in Activity.{" "}
+            <button
+              type="button"
+              className="tap-44 font-semibold text-primary underline underline-offset-2"
+              onClick={() => {
+                if (!ctx.open?.("activity")) ctx.say("show my activity");
+              }}
+            >
+              Open Activity
+            </button>
+          </p>
+        ) : null}
 
         {data.topRecipients.length > 0 && (
           <div className="mt-3">
@@ -214,6 +241,37 @@ export function SpendingCard({ card: initial, ctx }: { card: SpendingData; ctx: 
       .then(setData)
       .catch(() => {});
   }
+}
+
+/** One category line: a button only when its payments can really be listed. */
+function CategoryRow({
+  open,
+  onToggle,
+  title,
+  children,
+}: {
+  open: boolean;
+  onToggle?: (() => void) | undefined;
+  title: string;
+  children: ReactNode;
+}) {
+  if (!onToggle)
+    return (
+      <div className="group w-full px-1 py-1.5 text-left" title={title}>
+        {children}
+      </div>
+    );
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="group w-full rounded-lg px-1 py-1.5 text-left hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      title={title}
+    >
+      {children}
+    </button>
+  );
 }
 
 function CategoryPayments({
@@ -318,6 +376,8 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
   const [newCategory, setNewCategory] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  // Removing a budget asks first ("Remove? Keep / Remove"), on that row.
+  const [removing, setRemoving] = useState<string | null>(null);
   const [toast, showToast] = useToast();
   useEffect(() => setItems(initial.items), [initial]);
 
@@ -358,6 +418,7 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
       const res = await deleteBudget(category);
       if (!res.ok) throw new Error(res.message || "Couldn’t remove that budget.");
       setItems((list) => list.filter((i) => i.category !== category));
+      setRemoving(null);
       showToast(`${category} budget removed`);
     } catch (e: unknown) {
       setError(e instanceof Error && e.message ? e.message : "Couldn’t remove that budget.");
@@ -403,29 +464,52 @@ export function BudgetsCard({ card: initial }: { card: BudgetsData; ctx: CardCon
                 >
                   {left >= 0 ? `${money(left)} left` : `${money(-left)} over`}
                 </span>
-                <span className="flex gap-1">
+                {/* 44px buttons side by side: their tap areas no longer overlap. */}
+                <span className="-my-2 flex">
                   <button
                     type="button"
                     aria-label={`Edit ${b.category} budget`}
                     onClick={() => {
+                      setRemoving(null);
                       setEditing(b.category);
                       setValue(String(b.limitKobo / 100));
                     }}
-                    className="tap-44 grid h-7 w-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"
+                    className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-accent"
                   >
-                    <Pencil aria-hidden className="h-3.5 w-3.5" />
+                    <Pencil aria-hidden className="h-4 w-4" />
                   </button>
                   <button
                     type="button"
                     aria-label={`Delete ${b.category} budget`}
                     disabled={busy === b.category}
-                    onClick={() => void remove(b.category)}
-                    className="tap-44 grid h-7 w-7 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-destructive"
+                    onClick={() => {
+                      setEditing(null);
+                      setError("");
+                      setRemoving(b.category);
+                    }}
+                    className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-destructive"
                   >
-                    <Trash2 aria-hidden className="h-3.5 w-3.5" />
+                    <Trash2 aria-hidden className="h-4 w-4" />
                   </button>
                 </span>
               </div>
+              {removing === b.category && (
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-destructive/5 px-3 py-2 text-xs">
+                  <span>Remove the {b.category} budget?</span>
+                  <span className="flex shrink-0 gap-1">
+                    <ActionButton variant="ghost" onClick={() => setRemoving(null)}>
+                      Keep
+                    </ActionButton>
+                    <ActionButton
+                      variant="danger"
+                      busy={busy === b.category}
+                      onClick={() => void remove(b.category)}
+                    >
+                      Remove
+                    </ActionButton>
+                  </span>
+                </div>
+              )}
               {editing === b.category && (
                 <LimitEditor
                   value={value}

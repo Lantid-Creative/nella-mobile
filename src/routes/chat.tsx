@@ -34,7 +34,13 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { naira, type ChatMsg } from "@/lib/chat-store";
+import {
+  UNFINISHED_NOTE,
+  markUnfinishedPayment,
+  naira,
+  takeUnfinishedPayment,
+  type ChatMsg,
+} from "@/lib/chat-store";
 import { offlineReply } from "@/lib/replies";
 import {
   ApiError,
@@ -66,7 +72,11 @@ import { greeting, paymentSteps } from "@/lib/chat-ux";
 import { quoteText } from "@/components/message-gestures";
 import { hasNativeCamera, takeNativePhoto } from "@/lib/native-camera";
 import { draftFromPreview } from "@/lib/preview-workspace";
-import { PaymentApproval, type BiometricOutcome } from "@/components/payment-approval";
+import {
+  PaymentApproval,
+  PaymentPreparing,
+  type BiometricOutcome,
+} from "@/components/payment-approval";
 import { MORE_BILLS_CHIP, extraBillAsk, serviceChoices, setBillPrefill } from "@/lib/bills-extra";
 import { cryptoChoice } from "@/lib/crypto-api";
 import { panelForMessage, type AppPanel } from "@/lib/app-provisions";
@@ -94,6 +104,7 @@ import {
   isNellaTransfer,
   recipientKeyOf,
   scheduleLabel,
+  scheduleSentence,
   verifiedRecipient,
   type PaymentDraft,
 } from "@/lib/app-provisions";
@@ -101,22 +112,32 @@ import {
   PROBLEM_REPLY,
   accountFollowUp,
   PROBLEM_STEPS,
+  instantPrompt,
+  isApproveAsk,
   isNo,
   isPaymentProblem,
+  isQuestion,
   isSideQuestion,
   isYes,
   mergeBankChoices,
+  payeeNamed,
+  plainWords,
+  sameAsInstant,
+  type AnswerShape,
+  type InstantPrompt,
 } from "@/lib/chat-intents";
 import { logout } from "@/lib/logout";
 import { markAction, markStartup } from "@/lib/diag";
 import { pollWhatsApp, type WhatsAppItem } from "@/lib/whatsapp-sync";
 import { APP_RESUME_EVENT } from "@/lib/native";
 import { FEATURES } from "@/lib/features";
-import { pickBillItem, planChoiceLabel } from "@/lib/bill-items";
+import { findBiller, meterTypeIn, pickBillItem, planChoiceLabel } from "@/lib/bill-items";
 import {
   blockingPending,
   executeSafely,
+  readPending,
   reconcilePending,
+  watchPending,
   type PaymentKind,
   type PaymentOutcome,
 } from "@/lib/payment-reconcile";
@@ -131,9 +152,11 @@ import {
 import { lastSide, rememberSide, takeLaunch, type SwitcherEntry } from "@/lib/account-side";
 import { prefetchBusinessHome, setBusinessIntent } from "@/lib/business-api";
 import { ChatThread } from "@/components/chat/chat-thread";
+import { SheetSkeleton } from "@/components/chat/sheet-skeleton";
 import { prefetchCards } from "@/components/cards/lazy";
 import { ApprovalSheet, type ApprovalRequest } from "@/components/chat/approval-sheet";
 import { PhotoReview } from "@/components/chat/photo-review";
+import { preloadReceiptImage } from "@/components/chat/receipt-image";
 import { useChatTranscript } from "@/hooks/use-chat-transcript";
 import { Composer, type Shortcut } from "@/components/composer/composer";
 import { prepareSnap } from "@/components/composer/image-prep";
@@ -144,6 +167,7 @@ import type {
   AppScreen,
   Card as LiveCard,
   CardContext,
+  ConverseResult,
   InboxItem,
   LimitsCard,
   SendVia,
@@ -159,8 +183,11 @@ import {
   screenTarget,
 } from "@/lib/quick-actions";
 import {
+  NOT_SENT_FAULT,
+  NOT_SENT_OFFLINE,
   converse,
   isOfflineError,
+  isServerFault,
   moneyIntent,
   pollInbox,
   snap,
@@ -170,6 +197,7 @@ import {
   transcribe,
   type Lang,
 } from "@/lib/converse";
+import { useBackHandler } from "@/hooks/use-back-handler";
 import { COMPOSER_PLACEHOLDER, LANGUAGE_SWITCHED, PAYMENT_PHRASES } from "@/lib/phrases";
 import { RAISE_LIMIT_CHIP, levelName, myLimits, nairaLimit, overTransferLimit } from "@/lib/limits";
 import { banksMostUsedFirst, draftForPayee, noteRecipient, recentPayeeChips } from "@/lib/recents";
@@ -189,6 +217,7 @@ import {
 } from "@/lib/biometric-approval";
 import { executeWithApproval, quoteTransferV2, requestMoney } from "@/lib/payments-v2";
 import { getCard, getSavings } from "@/lib/api-v2";
+import { withAccountAsk } from "@/lib/card-normalize";
 import { findAmount, findBank } from "@/lib/payment-request";
 import {
   initPush,
@@ -200,7 +229,14 @@ import {
 } from "@/lib/push";
 import { afterUnlock, pushOpenTarget } from "@/lib/notification-route";
 import { initDeepLinks, initRequestLinks } from "@/lib/deep-links";
-import { PAY_REQUEST_EVENT, paymentsPanelFor, startPayRequest } from "@/lib/money-requests";
+import {
+  BALANCE_STALE_EVENT,
+  PAY_REQUEST_EVENT,
+  paymentsPanelFor,
+  startPayRequest,
+} from "@/lib/money-requests";
+import { useBalanceHidden } from "@/lib/balance-view";
+import { BusySheet } from "@/components/load-state";
 import { readTopupAsk, setTopupPrefill } from "@/lib/topups";
 
 // Sheets and menu screens nobody sees at first paint load on their own: the
@@ -258,6 +294,12 @@ type PendingApproval = {
   totalMinor: number;
   /** A bank transfer's recipient, remembered (order only) once it is paid. */
   payee?: { account: string; bank: string };
+  /** It follows the "getting it ready" sheet, so it appears in place. */
+  instant?: boolean;
+  /** The server's "you just sent this" warning: read in the sheet, above the PIN. */
+  warning?: string;
+  /** A scheduled or repeating transfer: approving it sends nothing yet. */
+  scheduled?: boolean;
 };
 
 type QuickAction = {
@@ -303,6 +345,9 @@ const OFFLINE_NOTE =
 /** Questions worth asking again after a restart to redraw their cards (no account numbers). */
 const refetchable = (text: string) => !/\d{7,}/.test(text) && text.length <= 200;
 
+/** Waits before asking a bank that did not answer a name check again. */
+const NAME_RECHECK_MS = [4000, 8000];
+
 const reducedMotion = () =>
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -317,13 +362,11 @@ function ChatPage() {
   const [loggingOut, setLoggingOut] = useState(false);
   // The header balance: null until loaded; hidden by the customer's choice.
   const [balanceMinor, setBalanceMinor] = useState<number | null>(null);
-  const [balanceHidden, setBalanceHidden] = useState(() => {
-    try {
-      return localStorage.getItem("nella.balance.hidden") === "1";
-    } catch {
-      return false;
-    }
-  });
+  // One setting, shared with the balance card's own eye (src/lib/balance-view.ts).
+  const [balanceHidden, setBalanceHidden] = useBalanceHidden();
+  // "Opening the request…": shown from the tap on Pay (or a pasted link) until
+  // the approval sheet takes over, so the lookup is never a dead wait.
+  const [requestOpening, setRequestOpening] = useState<string | null>(null);
   const reply = usePendingReply();
   // Waiting for the server's answer: shows the typing bubble. A message sent
   // meanwhile is kept, shown and answered next — never dropped (see `send`).
@@ -352,8 +395,17 @@ function ChatPage() {
   const approvedWith = useRef<"pin" | "biometric" | null>(null);
   // True while a quote is being fetched: a second "Approve payment" tap waits.
   const preparing = useRef(false);
+  // Shown from the tap until the quote is back, so "Approve payment" never looks dead.
+  const [preparingPay, setPreparingPay] = useState<{ title: string; amount: number } | null>(null);
+  // Counts "Approve payment" tries: one the customer walked away from must
+  // not open a PIN sheet when its quote finally arrives.
+  const prepareRun = useRef(0);
   // Server plan choices on offer, by the label shown in chat.
   const planOptions = useRef(new Map<string, MobileBillItem>());
+  // The server's own providers on offer (electricity, TV), by the name shown in chat.
+  const billerOptions = useRef(new Map<string, { name: string }>());
+  // The plan list could not be loaded: "Try again" asks for it again.
+  const planRetry = useRef(false);
   // Recent recipients on offer for "Send money", by the label shown in chat.
   const payeeOptions = useRef(new Map<string, Beneficiary>());
   // Saved recipients, loaded once while idle and after each transfer.
@@ -367,6 +419,14 @@ function ChatPage() {
   // The details of a payment that just failed, kept in memory for a one-tap
   // retry. Only what the customer typed — never a reference, PIN or approval.
   const lastFailed = useRef<{ draft: PaymentDraft; at: number } | null>(null);
+  // Names the bank has confirmed this session, by account and bank: a second
+  // payment to the same account shows its name at once instead of "Checking…".
+  const recipientNames = useRef(new Map<string, string>());
+  // A payment that is "being confirmed": re-checked while the app stays open.
+  const pendingWatch = useRef<ReturnType<typeof watchPending> | null>(null);
+  const [unsettled, setUnsettled] = useState(false);
+  // The last chip or card button sent: a double tap is one message, not two.
+  const lastTap = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   // The empty-wallet prompt can be put away until the next launch.
   const [fundDismissed, setFundDismissed] = useState(false);
   const [accountCopied, setAccountCopied] = useState(false);
@@ -375,6 +435,8 @@ function ChatPage() {
   const [profileUsed, setProfileUsed] = useState(false);
   const reportOutcomeRef = useRef<(outcome: PaymentOutcome, reference: string) => void>(() => {});
   const [chatChoices, setChatChoices] = useState<string[]>([]);
+  const chatChoicesRef = useRef(chatChoices);
+  chatChoicesRef.current = chatChoices;
   // Quick replies the server suggested for this moment (the suggestion row).
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [lang, setLang] = useState<Lang>("en");
@@ -442,6 +504,8 @@ function ChatPage() {
   const [, setCameraOpen] = useState(false);
   const [pendingPhoto, setPendingPhoto] = useState<{ file: File; url: string } | null>(null);
   const [snapBusy, setSnapBusy] = useState(false);
+  // Why the last photo could not be read: shown inside the photo review.
+  const [snapError, setSnapError] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
@@ -496,6 +560,10 @@ function ChatPage() {
         if (next && !cancelled) setLang(next);
       });
       load(u.phone);
+      // A payment was being prepared when the app last stopped: its details
+      // are gone (never saved), so say so instead of leaving its question open.
+      if (takeUnfinishedPayment(u.phone))
+        window.setTimeout(() => postRef.current({ text: UNFINISHED_NOTE }), 0);
       // A brand-new customer from the in-app sign-up gets a welcome.
       const welcome = takeSignupWelcome();
       if (welcome)
@@ -521,6 +589,14 @@ function ChatPage() {
         /* keep the last figure; the account sheet explains failures */
       });
   };
+  // Money moved outside the chat's own payment flow (a request paid, referral
+  // earnings withdrawn): the header balance is read again.
+  useEffect(() => {
+    if (!phone) return;
+    const stale = () => refreshBalance();
+    window.addEventListener(BALANCE_STALE_EVENT, stale);
+    return () => window.removeEventListener(BALANCE_STALE_EVENT, stale);
+  }, [phone]);
   useEffect(() => {
     if (!phone) return;
     let active = true;
@@ -542,22 +618,56 @@ function ChatPage() {
         .catch(() => {
           /* the review simply does not warn; the server still enforces the limit */
         });
-      void reconcilePending(phone)
-        .then((settled) => {
-          if (!active || !settled) return;
-          reportOutcomeRef.current(settled.outcome, settled.record.reference);
-        })
-        .catch(() => {
-          /* try again on the next resume */
-        });
+      // A watch already running asks now; otherwise ask once, and keep
+      // asking (bounded) while the payment is still being confirmed.
+      if (pendingWatch.current) void pendingWatch.current.checkNow();
+      else
+        void reconcilePending(phone)
+          .then((settled) => {
+            if (!active) return;
+            if (settled) reportOutcomeRef.current(settled.outcome, settled.record.reference);
+            else if (readPending()?.phone === phone) watchPendingRef.current();
+          })
+          .catch(() => {
+            /* try again on the next resume */
+          });
     };
     refresh();
+    // Back online: the first moment the server can say what happened.
+    const online = () => void pendingWatch.current?.checkNow();
     window.addEventListener(APP_RESUME_EVENT, refresh);
+    window.addEventListener("online", online);
     return () => {
       active = false;
       window.removeEventListener(APP_RESUME_EVENT, refresh);
+      window.removeEventListener("online", online);
+      pendingWatch.current?.stop();
+      pendingWatch.current = null;
     };
   }, [phone, navigate]);
+
+  /**
+   * "We're confirming this payment — I'll update you here": keep that promise
+   * while the app stays open. Only the receipt of the SAME reference is read
+   * (payment-reconcile.ts watchPending) — never a new quote, never an execute.
+   */
+  const watchPendingRef = useRef(() => {});
+  watchPendingRef.current = () => {
+    if (!phone || pendingWatch.current) return;
+    setUnsettled(true);
+    const watch = watchPending(phone, (settled) => {
+      if (pendingWatch.current === watch) pendingWatch.current = null;
+      reportOutcomeRef.current(settled.outcome, settled.record.reference);
+    });
+    pendingWatch.current = watch;
+  };
+
+  // Whether a payment is being prepared (never its details) is noted on the
+  // phone, so a restart can say it was not finished.
+  const paymentOpen = payment !== null;
+  useEffect(() => {
+    if (phone) markUnfinishedPayment(phone, paymentOpen);
+  }, [phone, paymentOpen]);
 
   // Push (native only; asks once, politely) and what this phone offers for biometrics.
   useEffect(() => {
@@ -873,38 +983,106 @@ function ChatPage() {
     }
   };
 
-  const matchBiller = <T extends { name: string }>(billers: T[], label: string): T | null => {
-    const want = label.toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (!want) return null;
-    return (
-      billers.find((b) => b.name.toLowerCase().replace(/[^a-z0-9]/g, "") === want) ||
-      billers.find((b) => {
-        const name = b.name.toLowerCase().replace(/[^a-z0-9]/g, "");
-        return name.includes(want) || want.includes(name);
-      }) ||
-      null
-    );
-  };
+  // The live names differ from the everyday ones ("Ikeja Electric" is sold as
+  // "Ikeja Prepaid" / "Ikeja Postpaid"): src/lib/bill-items.ts findBiller.
+  const matchBiller = <T extends { name: string }>(
+    billers: T[],
+    label: string,
+    hint = "",
+  ): T | null => findBiller(billers, label, hint);
 
-  /** Offer the server's plans as chat choices; tapping one fixes plan and price. */
+  /** "Change network" for a phone top-up, "Change biller" for a meter or a decoder. */
+  const changeProviderChip = (draft: PaymentDraft) =>
+    draft.service === "airtime" || draft.service === "data" ? "Change network" : "Change biller";
+
+  /**
+   * Offer the server's plans as chat choices; tapping one fixes plan and price.
+   * Every plan is listed: the list scrolls and has its own search.
+   */
   const offerPlans = (items: MobileBillItem[], draft: PaymentDraft, text: string) => {
     const options = new Map<string, MobileBillItem>();
-    items.slice(0, 12).forEach((item) => options.set(planChoiceLabel(item), item));
+    items.forEach((item) => options.set(planChoiceLabel(item), item));
     planOptions.current = options;
-    setPayment({ draft: { ...draft, plan: "", planFixed: false }, field: "plan" });
+    planRetry.current = false;
+    const state: PaymentConversation = {
+      draft: { ...draft, plan: "", planFixed: false },
+      field: "plan",
+    };
+    setPayment(state);
+    paymentRef.current = state;
     setChatChoices([...options.keys()]);
     say(text);
+  };
+
+  /**
+   * The provider typed is not one the server sells: show the ones it does,
+   * never a dead end. Tapping one continues with the same details.
+   */
+  const offerBillers = (billers: { name: string }[], draft: PaymentDraft, text: string) => {
+    const options = new Map<string, { name: string }>();
+    billers.forEach((b) => options.set(b.name, b));
+    billerOptions.current = options;
+    planOptions.current = new Map();
+    planRetry.current = false;
+    const tied = draft.service === "data" || draft.service === "cable";
+    const state: PaymentConversation = {
+      draft: {
+        ...draft,
+        provider: "",
+        // A data plan or TV package belongs to its provider: it goes with it.
+        ...(tied ? { plan: "", planFixed: false } : {}),
+        ...(tied && draft.planFixed ? { amount: "" } : {}),
+      },
+      field: "provider",
+    };
+    setPayment(state);
+    paymentRef.current = state;
+    setChatChoices([...options.keys()]);
+    say(text);
+  };
+
+  /** The live provider and what it sells for a bill draft (kept for the session by the api layer). */
+  const billerItems = async (draft: PaymentDraft) => {
+    const billers = await billBillers(draft.service as BillCategory);
+    const biller = matchBiller(billers, draft.provider, draft.plan);
+    if (!biller) return { billers, biller: null, items: [] as MobileBillItem[] };
+    const { items } = await billItems(biller.id);
+    return { billers, biller, items };
   };
 
   /** The provider's own fixed-price plans for a data or TV draft (kept for the session). */
   const fixedPlans = async (draft: PaymentDraft): Promise<MobileBillItem[]> => {
     if (!draft.provider) return [];
-    const billers = await billBillers(draft.service as BillCategory);
-    const biller = matchBiller(billers, draft.provider);
-    if (!biller) return [];
-    const { items } = await billItems(biller.id);
-    return items.filter((i) => i.fixed && i.amountMinor > 0).slice(0, 12);
+    return (await billerItems(draft)).items.filter((i) => i.fixed && i.amountMinor > 0);
   };
+
+  /**
+   * The plan list is missing (it would not load, or the provider sells none
+   * right now): say so, say nothing was paid, and give a way on.
+   */
+  const planTrouble = (state: PaymentConversation, why: "load" | "none") => {
+    const draft = state.draft;
+    const things = draft.service === "cable" ? "packages" : "data plans";
+    const change = changeProviderChip(draft);
+    planOptions.current = new Map();
+    planRetry.current = why === "load";
+    const waiting: PaymentConversation = {
+      draft: { ...draft, plan: "", planFixed: false, amount: draft.planFixed ? "" : draft.amount },
+      field: "plan",
+    };
+    setPayment(waiting);
+    paymentRef.current = waiting;
+    setChatChoices(why === "load" ? ["Try again", change] : [change]);
+    say(
+      why === "load"
+        ? `I couldn’t load the ${draft.provider} ${things} just now. Nothing has been paid. Tap Try again, or ${change.toLowerCase()}.`
+        : `${draft.provider} has no ${things} on sale right now. Nothing has been paid. Tap ${change} to pick another.`,
+    );
+  };
+
+  /** "I couldn't find X": the words that go with the live provider list. */
+  const billerMissing = (draft: PaymentDraft) =>
+    `I couldn’t find ${draft.provider} among the providers Nella pays right now. Nothing has been paid. Pick yours below.`;
 
   /** Fetch what a bill will need before it is asked for, so each step is instant. */
   const warmBills = (draft: PaymentDraft) => {
@@ -921,12 +1099,18 @@ function ChatPage() {
   const askPlan = async (state: PaymentConversation, prefix: string) => {
     const token = generation.current;
     const draft = state.draft;
+    // This state was set a moment ago and may not have rendered yet. A list
+    // that is already kept answers before the next render, and the check
+    // below then read the state from before: the second data or TV request of
+    // a session got no reply at all.
+    paymentRef.current = state;
+    planRetry.current = false;
     think(true);
-    let plans: MobileBillItem[] = [];
+    let loaded: Awaited<ReturnType<typeof billerItems>> | null = null;
     try {
-      plans = await fixedPlans(draft);
+      loaded = await billerItems(draft);
     } catch {
-      /* no list: the plan can still be typed */
+      loaded = null;
     }
     if (token !== generation.current) return;
     think(false);
@@ -939,6 +1123,37 @@ function ChatPage() {
       current.draft.provider !== draft.provider
     )
       return;
+    if (!loaded) {
+      planTrouble(state, "load");
+      return;
+    }
+    if (!loaded.biller) {
+      offerBillers(loaded.billers, draft, billerMissing(draft));
+      return;
+    }
+    const plans = loaded.items.filter((i) => i.fixed && i.amountMinor > 0);
+    if (!plans.length) {
+      const open = loaded.items.find((i) => !i.fixed || i.amountMinor <= 0);
+      if (!open || !user) {
+        planTrouble(state, "none");
+        return;
+      }
+      // Sold for any amount: there is no plan to pick, only the amount.
+      showTurn(
+        startPayment(
+          draft.service,
+          "",
+          user.fullName ?? "",
+          { ...draft, plan: open.name, planFixed: false },
+          undefined,
+          lang,
+        ),
+        prefix,
+        0,
+        true,
+      );
+      return;
+    }
     const options = new Map<string, MobileBillItem>();
     plans.forEach((item) => options.set(planChoiceLabel(item), item));
     planOptions.current = options;
@@ -948,52 +1163,166 @@ function ChatPage() {
     nellaSays([{ text: prefix ? `${prefix} ${question}` : question }]);
   };
 
+  /**
+   * "Buy 1GB MTN data for 0803…": the plan is found on the provider's own list
+   * before anything is asked, so the customer is never asked to invent a
+   * price. One match goes on at the plan's price; several are offered.
+   */
+  const resolveTypedPlan = async (
+    state: PaymentConversation,
+    turn: ReturnType<typeof startPayment>,
+    prefix: string,
+  ) => {
+    const token = generation.current;
+    const draft = state.draft;
+    paymentRef.current = state;
+    think(true);
+    let loaded: Awaited<ReturnType<typeof billerItems>> | null = null;
+    try {
+      loaded = await billerItems(draft);
+    } catch {
+      loaded = null;
+    }
+    if (token !== generation.current) return;
+    think(false);
+    if (paymentRef.current !== state || !user) return;
+    if (!loaded) {
+      planTrouble(state, "load");
+      return;
+    }
+    if (!loaded.biller) {
+      offerBillers(loaded.billers, draft, billerMissing(draft));
+      return;
+    }
+    const pick = pickBillItem(loaded.items, draft);
+    if (pick.kind === "none") {
+      planTrouble(state, "none");
+      return;
+    }
+    if (pick.kind === "choose") {
+      offerPlans(
+        pick.items,
+        draft,
+        `${prefix ? `${prefix} ` : ""}Which ${loaded.biller.name} option do you want for “${draft.plan}”? Nothing has been paid.`,
+      );
+      return;
+    }
+    const item = pick.item;
+    if (item.fixed && item.amountMinor > 0) {
+      showTurn(
+        startPayment(
+          draft.service,
+          "",
+          user.fullName ?? "",
+          { ...draft, plan: item.name, amount: String(item.amountMinor / 100), planFixed: true },
+          undefined,
+          lang,
+        ),
+        prefix,
+      );
+      return;
+    }
+    // Sold for any amount: the amount is the one thing still to ask.
+    showTurn(turn, prefix, 0, true);
+  };
+
+  /**
+   * "Who is your bill provider?" with the providers the server really sells
+   * (about a dozen electricity companies, not four names the app made up).
+   * If the list cannot be loaded the usual names are offered and any name
+   * can be typed; the live list is checked again before any PIN.
+   */
+  const askProvider = async (
+    state: PaymentConversation,
+    turn: ReturnType<typeof startPayment>,
+    prefix: string,
+  ) => {
+    const token = generation.current;
+    paymentRef.current = state;
+    think(true);
+    let billers: { name: string }[] = [];
+    try {
+      billers = await billBillers(state.draft.service as BillCategory);
+    } catch {
+      billers = [];
+    }
+    if (token !== generation.current) return;
+    think(false);
+    if (paymentRef.current !== state) return;
+    const options = new Map<string, { name: string }>();
+    billers.forEach((b) => options.set(b.name, b));
+    billerOptions.current = options;
+    setChatChoices(options.size ? [...options.keys()] : (turn.choices ?? []));
+    nellaSays([{ text: prefix ? `${prefix} ${turn.text}` : turn.text }]);
+  };
+
   // Who the money goes to, as soon as account and bank are known — not first
   // at the PIN. The approval still checks again with the live quote.
   const checkedRecipient = useRef("");
-  useEffect(() => {
-    const draft = payment?.draft;
-    if (!draft || draft.service !== "transfer" || isNellaTransfer(draft)) return;
-    if (!/^\d{10}$/.test(draft.destination) || !draft.provider.trim()) return;
-    if (verifiedRecipient(draft)) return;
+  // The name check already on its way for that recipient: "Approve payment"
+  // waits for it instead of asking the bank the same question a second time.
+  const recipientCheck = useRef<{ key: string; answer: ReturnType<typeof nameEnquiry> } | null>(
+    null,
+  );
+  /** The "Account name" row of the breakdown under review, rewritten in place. */
+  const showAccountName = (value: string) => {
+    const shown = [...msgsRef.current].reverse().find((m) => m.card?.kind === "preview");
+    if (!shown) return;
+    patch(shown.id, (m) =>
+      m.card?.kind === "preview"
+        ? {
+            ...m,
+            card: {
+              ...m.card,
+              preview: {
+                ...m.card.preview,
+                rows: m.card.preview.rows.map(([k, v]) =>
+                  k === "Account name" ? ([k, value] as [string, string]) : [k, v],
+                ),
+              },
+            },
+          }
+        : m,
+    );
+  };
+  /** Is this still the transfer being prepared, with its name not yet confirmed? */
+  const awaitingName = (key: string): PaymentConversation | null => {
+    const current = paymentRef.current;
+    return current &&
+      current.draft.service === "transfer" &&
+      recipientKeyOf(current.draft) === key &&
+      !verifiedRecipient(current.draft)
+      ? current
+      : null;
+  };
+  /**
+   * Ask the bank whose account it is. A bank that does not answer is asked
+   * again (twice, a few seconds apart) instead of leaving "Checking with the
+   * bank…" on the breakdown for good; after that the row says the check
+   * happens at approval, which it always does.
+   */
+  const nameCheckRef = useRef<(draft: PaymentDraft, attempt: number) => void>(() => {});
+  nameCheckRef.current = (draft, attempt) => {
     const key = recipientKeyOf(draft);
-    if (checkedRecipient.current === key) return;
     checkedRecipient.current = key;
     const bank = draft.provider;
-    void nameEnquiry(draft.destination, bank)
+    const answer = nameEnquiry(draft.destination, bank);
+    recipientCheck.current = { key, answer };
+    void answer
       .then((who) => {
-        const current = paymentRef.current;
+        // Remembered even if the customer has moved on: the next payment to
+        // this account shows the name at once.
+        if (who.ok) recipientNames.current.set(key, who.name);
         // The customer moved on (new account, new bank, cancelled): drop it.
-        if (
-          !current ||
-          current.draft.service !== "transfer" ||
-          recipientKeyOf(current.draft) !== key
-        )
-          return;
+        const current = awaitingName(key);
+        if (!current) return;
         if (who.ok) {
           setPayment({
             ...current,
             draft: { ...current.draft, recipientName: who.name, recipientKey: key },
           });
           // A breakdown already on screen gets the name too.
-          const shown = [...msgsRef.current].reverse().find((m) => m.card?.kind === "preview");
-          if (current.field === "review" && shown)
-            patch(shown.id, (m) =>
-              m.card?.kind === "preview"
-                ? {
-                    ...m,
-                    card: {
-                      ...m.card,
-                      preview: {
-                        ...m.card.preview,
-                        rows: m.card.preview.rows.map(([k, v]) =>
-                          k === "Account name" ? ([k, who.name] as [string, string]) : [k, v],
-                        ),
-                      },
-                    },
-                  }
-                : m,
-            );
+          if (current.field === "review") showAccountName(who.name);
           sayPrivately(`✓ That account belongs to ${who.name} (${bank}).`);
           return;
         }
@@ -1001,8 +1330,35 @@ function ChatPage() {
       })
       .catch(() => {
         // Offline or a slow bank: the approval checks the name before any PIN.
-        checkedRecipient.current = "";
+        if (checkedRecipient.current === key) checkedRecipient.current = "";
+        if (!awaitingName(key)) return;
+        const wait = NAME_RECHECK_MS[attempt];
+        if (wait === undefined) {
+          showAccountName("Checked when you approve");
+          return;
+        }
+        window.setTimeout(() => {
+          const live = awaitingName(key);
+          if (live && checkedRecipient.current !== key)
+            nameCheckRef.current(live.draft, attempt + 1);
+        }, wait);
       });
+  };
+  useEffect(() => {
+    const draft = payment?.draft;
+    if (!draft || draft.service !== "transfer" || isNellaTransfer(draft)) return;
+    if (!/^\d{10}$/.test(draft.destination) || !draft.provider.trim()) return;
+    if (verifiedRecipient(draft)) return;
+    const key = recipientKeyOf(draft);
+    // Already confirmed this session (the same account paid again): no second ask.
+    const known = recipientNames.current.get(key);
+    if (known) {
+      setPayment({ ...payment, draft: { ...draft, recipientName: known, recipientKey: key } });
+      if (payment.field === "review") showAccountName(known);
+      return;
+    }
+    if (checkedRecipient.current === key) return;
+    nameCheckRef.current(draft, 0);
     // Keyed on the payment alone: the transcript helpers are new functions
     // every render, and re-running for them would re-check the same account.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1142,17 +1498,27 @@ function ChatPage() {
       return;
     }
     preparing.current = true;
+    const run = ++prepareRun.current;
+    const left = () => prepareRun.current !== run;
+    setPreparingPay({
+      title: SERVICE_LABELS[draft.service],
+      amount: draft.planFixed ? 0 : amountMinor / 100,
+    });
     try {
       if (draft.service === "transfer") {
         const nella = isNellaTransfer(draft);
         // Already confirmed by the bank for this same account and bank in this
         // session: not asked twice. The quote itself names the recipient again.
         if (!nella && !verifiedRecipient(draft)) {
-          const who = await nameEnquiry(draft.destination, draft.provider);
+          const flying = recipientCheck.current;
+          const who = await (flying && flying.key === recipientKeyOf(draft)
+            ? flying.answer.catch(() => nameEnquiry(draft.destination, draft.provider))
+            : nameEnquiry(draft.destination, draft.provider));
           if (!who.ok) {
             nameCheckFailed(conversation, who.message || "The bank could not verify that account.");
             return;
           }
+          recipientNames.current.set(recipientKeyOf(draft), who.name);
         }
         const extras = {
           ...(draft.narration ? { narration: draft.narration } : {}),
@@ -1183,11 +1549,16 @@ function ChatPage() {
           else failPayment(q.reason, draft, (q.shortByMinor ?? 0) > 0);
           return;
         }
-        if (q.duplicateWarn) say(q.duplicateWarn);
+        if (left()) return;
+        // The "you just sent this" warning is read in the sheet, above the
+        // PIN — in the chat it sat hidden underneath the sheet.
         setApproval({
           receipt: transferReceipt(q, draft),
           reference: q.reference,
           kind: "transfer",
+          instant: true,
+          ...(q.duplicateWarn ? { warning: plainWords(q.duplicateWarn) } : {}),
+          ...(draft.scheduleAt ? { scheduled: true } : {}),
           expiresAt: q.expiresIn > 0 ? Date.now() + q.expiresIn * 1000 : null,
           totalMinor: q.totalMinor,
           ...(nella ? {} : { payee: { account: draft.destination, bank: draft.provider } }),
@@ -1197,15 +1568,26 @@ function ChatPage() {
 
       const category = draft.service as BillCategory;
       const billers = await billBillers(category);
-      const biller = matchBiller(billers, draft.provider);
+      // The meter type picks between "Ikeja Prepaid" and "Ikeja Postpaid".
+      const biller = matchBiller(billers, draft.provider, draft.plan);
       if (!biller) {
-        say(`I couldn't find ${draft.provider} on the biller list. Pick another provider.`);
+        // Never a dead end: the providers the server sells, one tap each.
+        if (billers.length) offerBillers(billers, draft, billerMissing(draft));
+        else failPayment("That kind of bill is not available right now.", draft);
         return;
       }
       const { items } = await billItems(biller.id);
       const pick = pickBillItem(items, draft);
       if (pick.kind === "none") {
-        say("That option isn't available right now. Pick another.");
+        if (draft.service === "data" || draft.service === "cable")
+          planTrouble(conversation, "none");
+        else {
+          const change = changeProviderChip(draft);
+          setChatChoices([change]);
+          say(
+            `${biller.name} has nothing on sale right now. Nothing has been paid. Tap ${change} to pick another.`,
+          );
+        }
         return;
       }
       if (pick.kind === "choose") {
@@ -1253,7 +1635,9 @@ function ChatPage() {
         ...(open ? { amountMinor } : {}),
       });
       if (!q.ok) {
-        failPayment(q.message, draft);
+        // Short of money on an amount the customer chose: "Change amount"
+        // helps, "Try again" would only fail the same way.
+        failPayment(q.message, draft, !draft.planFixed && open && /\bshort by\b/i.test(q.message));
         return;
       }
       const unit =
@@ -1286,10 +1670,12 @@ function ChatPage() {
           ["Reference", q.reference],
         ],
       };
+      if (left()) return;
       setApproval({
         receipt,
         reference: q.reference,
         kind: "bill",
+        instant: true,
         expiresAt: q.expiresIn > 0 ? Date.now() + q.expiresIn * 1000 : null,
         totalMinor: q.totalMinor,
       });
@@ -1301,27 +1687,83 @@ function ChatPage() {
         draft,
       );
     } finally {
-      preparing.current = false;
+      if (!left()) {
+        preparing.current = false;
+        setPreparingPay(null);
+      }
     }
   };
 
   /** Tell the customer what became of a payment, in chat. */
-  const reportOutcome = (outcome: PaymentOutcome, reference: string) => {
+  const reportOutcome = (outcome: PaymentOutcome, reference: string, paid?: PendingApproval) => {
     refreshBalance();
     if (outcome.state === "done") {
       setPayment(null);
       setChatChoices([]);
       lastFailed.current = null;
       failedBank.current = null;
-      nellaSays([{ text: outcome.message, ephemeral: true }]);
-      void showReceipt(reference);
+      setUnsettled(false);
+      // The server's words, without WhatsApp's *bold* marks.
+      const words = plainWords(outcome.message);
+      // A scheduled or repeating transfer was saved for its date: no money
+      // has moved, so there is no "Here's your receipt" and nothing to share.
+      if (outcome.scheduled || paid?.scheduled) {
+        nellaSays([{ text: words, ephemeral: true }]);
+        return;
+      }
+      if (!paid) {
+        // Settled after a restart or a lost answer: only the server has the details.
+        nellaSays([{ text: words, ephemeral: true }]);
+        void showReceipt(reference);
+        return;
+      }
+      // The receipt card is drawn at once from the details just approved, and
+      // its picture starts loading with it — not after a second round trip.
+      // The server's own receipt rows replace these the moment they arrive.
+      preloadReceiptImage(reference);
+      reply.flush();
+      const receiptId = uid();
+      const at = Date.now();
+      commit([
+        ...msgsRef.current,
+        { id: uid(), role: "nella", text: words, ephemeral: true, at },
+        {
+          id: receiptId,
+          role: "nella",
+          text: "Here's your receipt.",
+          at,
+          card: {
+            kind: "receipt",
+            title: paid.receipt.title,
+            amount: paid.receipt.amount,
+            rows: paid.receipt.rows.filter(([key]) => key !== "Status"),
+            reference,
+          },
+        },
+      ]);
+      void fetchReceipt(reference)
+        .then((r) =>
+          patch(receiptId, (m) =>
+            m.card?.kind === "receipt"
+              ? { ...m, card: { ...m.card, title: r.title, amount: r.amount, rows: r.rows } }
+              : m,
+          ),
+        )
+        .catch(() => {
+          /* the picture and the approved details stand */
+        });
       return;
     }
     const live = paymentRef.current;
     if (outcome.state === "processing" || outcome.state === "unknown") {
       setPayment(null);
       setChatChoices([]);
-    } else if (live) lastFailed.current = { draft: live.draft, at: Date.now() };
+      // "Prepare again" is not offered beside "don't send it again".
+      setUnsettled(!!user && readPending()?.phone === user.phone);
+    } else {
+      setUnsettled(false);
+      if (live) lastFailed.current = { draft: live.draft, at: Date.now() };
+    }
     // What happened, whether money moved, and one thing to do — never a bare line.
     post({
       cards: [outcomeFailure(outcome, reference, outcome.state === "failed" && !!live)],
@@ -1349,7 +1791,10 @@ function ChatPage() {
     const done = approval;
     approvalBusy.current = false;
     setApproval(null);
-    if (done) reportOutcome(outcome, done.reference);
+    if (done) reportOutcome(outcome, done.reference, done);
+    // Still being confirmed: keep asking about this same reference while the
+    // app is open, so "I'll update you here" is kept.
+    if (outcome.state === "processing" || outcome.state === "unknown") watchPendingRef.current();
     if (outcome.state === "done" && done?.payee && user) {
       // The newest recipient leads the "Send money" chips next time.
       noteRecipient(user.phone, done.payee.account, done.payee.bank);
@@ -1463,11 +1908,19 @@ function ChatPage() {
    * ever the short local pause (LOCAL_REPLY_MS) for an answer that needed no
    * network; anything that already waited on the server is shown at once.
    */
-  const showTurn = (turn: ReturnType<typeof startPayment>, prefix = "", delay = 0) => {
+  const showTurn = (
+    turn: ReturnType<typeof startPayment>,
+    prefix = "",
+    delay = 0,
+    // The typed plan was already looked up on the provider's list.
+    planLookedUp = false,
+  ) => {
     const state = turn.state;
     const draft = state?.draft;
     setPayment(state);
     planOptions.current = new Map();
+    billerOptions.current = new Map();
+    planRetry.current = false;
     payeeOptions.current = new Map();
     if (draft) warmBills(draft);
     // Data plans and TV packages are the provider's own list, never a guess.
@@ -1480,6 +1933,55 @@ function ChatPage() {
       setChatChoices([]);
       void askPlan(state, prefix);
       return;
+    }
+    // A plan typed in the sentence ("buy 1GB MTN data…") has the provider's
+    // price: find it before asking "How much in naira?".
+    if (
+      state &&
+      draft &&
+      !planLookedUp &&
+      !state.editing &&
+      state.field === "amount" &&
+      (draft.service === "data" || draft.service === "cable") &&
+      draft.provider &&
+      draft.plan &&
+      !draft.planFixed
+    ) {
+      setChatChoices([]);
+      void resolveTypedPlan(state, turn, prefix);
+      return;
+    }
+    // Electricity companies and TV providers: the ones the server really sells.
+    if (
+      state &&
+      draft &&
+      state.field === "provider" &&
+      (draft.service === "electricity" || draft.service === "cable")
+    ) {
+      setChatChoices([]);
+      void askProvider(state, turn, prefix);
+      return;
+    }
+    // A name the bank already confirmed this session (the same account paid
+    // again, or "Prepare again") is on the breakdown from the start.
+    let preview = turn.preview;
+    const nameKey =
+      draft && draft.service === "transfer" && !isNellaTransfer(draft) && !verifiedRecipient(draft)
+        ? recipientKeyOf(draft)
+        : "";
+    const knownName = nameKey ? recipientNames.current.get(nameKey) : undefined;
+    if (state && draft && knownName) {
+      setPayment({
+        ...state,
+        draft: { ...draft, recipientName: knownName, recipientKey: nameKey },
+      });
+      if (preview)
+        preview = {
+          ...preview,
+          rows: preview.rows.map(([k, v]) =>
+            k === "Account name" ? ([k, knownName] as [string, string]) : [k, v],
+          ),
+        };
     }
     const words = PAYMENT_PHRASES[lang];
     let text = turn.text;
@@ -1509,6 +2011,9 @@ function ChatPage() {
           text = words.overLimit(naira(Number(draft.amount)), nairaLimit(cap), levelName(cap));
           choices = [RAISE_LIMIT_CHIP, "Change amount", "Approve payment"];
         }
+        // Scheduled or repeating: said in words, on top of the When / Repeats rows.
+        const later = scheduleSentence(draft);
+        if (later) text = `${later} ${text}`;
       }
     }
     setChatChoices(choices);
@@ -1516,7 +2021,7 @@ function ChatPage() {
       [
         {
           text: prefix ? `${prefix} ${text}` : text,
-          ...(turn.preview ? { card: { kind: "preview" as const, preview: turn.preview } } : {}),
+          ...(preview ? { card: { kind: "preview" as const, preview } } : {}),
         },
       ],
       delay,
@@ -1628,7 +2133,13 @@ function ChatPage() {
   };
 
   /** The offline/local brain: what the app answered before /converse existed. */
-  const answerLocally = (t: string, msgId: string, wasOffline: boolean) => {
+  const answerLocally = (
+    t: string,
+    msgId: string,
+    wasOffline: boolean,
+    // The phone is online and Nella did not answer: never called "offline".
+    fault = false,
+  ) => {
     if (!user) return;
     const note = wasOffline && !offlineNoted.current ? OFFLINE_NOTE : "";
     if (note) offlineNoted.current = true;
@@ -1664,7 +2175,7 @@ function ChatPage() {
     if (wasOffline) {
       // Nothing on this phone can answer it: keep it, and let the customer retry.
       patch(msgId, (m) => ({ ...m, failed: true }));
-      setNotice("You’re offline. Your message wasn’t sent — tap Retry when you reconnect.");
+      setNotice(fault ? NOT_SENT_FAULT : NOT_SENT_OFFLINE);
       return;
     }
     // Never a dead end, and never bare text: the things Nella can do, as buttons.
@@ -1676,10 +2187,23 @@ function ChatPage() {
   };
 
   /** Ask Nella's server. Money intents come back to the app's own payment flow. */
-  const askNella = async (t: string, msgId: string, via: SendVia = "typed") => {
+  const askNella = async (
+    t: string,
+    msgId: string,
+    via: SendVia = "typed",
+    opts: {
+      /** A question asked at a payment's review: the payment stays whatever the answer. */
+      aside?: boolean;
+      /** The first question is already on screen (`showInstant`): only a different answer shows. */
+      instant?: { kind: InstantPrompt; state: PaymentConversation | null };
+    } = {},
+  ) => {
     if (!user) return;
     const token = ++generation.current;
-    think(true);
+    if (!opts.instant) think(true);
+    // The payment being prepared when this was asked, and its buttons.
+    const heldPayment = paymentRef.current;
+    const heldChoices = chatChoicesRef.current;
     try {
       const result = await converse(t, {
         lang,
@@ -1687,7 +2211,7 @@ function ChatPage() {
         ...(lastIntent.current ? { lastIntent: lastIntent.current } : {}),
       });
       if (token !== generation.current) return;
-      think(false);
+      if (!opts.instant) think(false);
       lastIntent.current = result.intent?.name;
       const balanceCard = result.cards.find((c) => c.kind === "balance");
       if (balanceCard?.kind === "balance") setBalanceMinor(balanceCard.balanceKobo);
@@ -1701,6 +2225,20 @@ function ChatPage() {
       const plan = intent
         ? paymentFromIntent(intent, t, user.fullName ?? "", user.phone, payees, lang)
         : null;
+      if (opts.instant && !settleInstant(opts.instant, msgId, result, plan)) return;
+      // A complaint ("I was debited but she never got it") is never turned
+      // into a new payment, whatever the server made of it.
+      if (plan?.kind === "payment" && isPaymentProblem(t)) {
+        setChatChoices(PROBLEM_STEPS);
+        nellaSays([{ text: PROBLEM_REPLY }]);
+        return;
+      }
+      // A question at the review never replaces the payment under review.
+      if (opts.aside && plan && heldPayment && paymentRef.current === heldPayment) {
+        setChatChoices(heldChoices);
+        nellaSays([{ text: PAYMENT_PHRASES[lang].reviewAgain }]);
+        return;
+      }
       if (plan?.kind === "payment") {
         if (user.status === "FROZEN") {
           say(
@@ -1713,7 +2251,14 @@ function ChatPage() {
       }
       if (plan?.kind === "services") {
         setPayment(null);
-        setChatChoices([...serviceChoices(Object.values(SERVICE_LABELS)), ...cryptoChoice()]);
+        // "Which bill?": the bills lead; sending money is not one of them.
+        setChatChoices([
+          ...serviceChoices(
+            Object.values(SERVICE_LABELS).filter((label) => label !== SERVICE_LABELS.transfer),
+          ),
+          SERVICE_LABELS.transfer,
+          ...cryptoChoice(),
+        ]);
         nellaSays([{ text: result.reply || "Which bill would you like to pay?" }]);
         return;
       }
@@ -1722,7 +2267,9 @@ function ChatPage() {
         return;
       }
       setSuggestions(result.chips);
-      setChatChoices([]);
+      // A side question in the middle of a payment ("what's my balance?"):
+      // the step's own buttons (Approve payment, the networks…) stay.
+      setChatChoices(heldPayment && paymentRef.current === heldPayment ? heldChoices : []);
       // "Fund my card", "save 5k": the server only says "Okay, let us…", so
       // show the card or savings it is about and say which button continues.
       const followUp =
@@ -1737,15 +2284,32 @@ function ChatPage() {
         const card = await (followUp.show === "card" ? getCard() : getSavings()).catch(() => null);
         if (token !== generation.current) return;
         if (card) {
+          // The amount they said rides on the card (its sheet opens with it
+          // filled in); a hint that would be wrong for this card is replaced.
+          const asked = withAccountAsk(
+            card,
+            result.intent?.name ?? "",
+            Number(result.intent?.slots["amountNaira"]) || null,
+          );
           post({
-            text: [result.reply, followUp.hint].filter(Boolean).join(" "),
-            cards: [card],
+            text: asked.hint ?? [result.reply, followUp.hint].filter(Boolean).join(" "),
+            cards: [asked.card],
             ...(refetchable(t)
               ? { refetch: followUp.show === "card" ? "My card" : "My savings" }
               : {}),
           });
           return;
         }
+        // The card could not be read: say so, never "I didn't catch that".
+        nellaSays([
+          {
+            text:
+              followUp.show === "card"
+                ? "I couldn’t load your card just now. Please try again in a moment."
+                : "I couldn’t load your savings just now. Please try again in a moment.",
+          },
+        ]);
+        return;
       }
       if (!result.reply && !result.cards.length) {
         post({ cards: [fallbackActions()], ephemeral: true });
@@ -1763,9 +2327,12 @@ function ChatPage() {
       });
     } catch (error) {
       if (token !== generation.current) return;
+      // The question already on screen stands: it is what the phone would
+      // have asked offline too.
+      if (opts.instant) return;
       think(false);
       if (isOfflineError(error)) {
-        answerLocally(t, msgId, true);
+        answerLocally(t, msgId, true, isServerFault(error, navigator.onLine));
         return;
       }
       // Nella refused or broke on this one: say so, and offer what still works.
@@ -1777,10 +2344,95 @@ function ChatPage() {
     }
   };
 
+  /** "Which bill?": the bills lead; sending money is not one of them. */
+  const billMenu = () => [
+    ...serviceChoices(
+      Object.values(SERVICE_LABELS).filter((label) => label !== SERVICE_LABELS.transfer),
+    ),
+    SERVICE_LABELS.transfer,
+    ...cryptoChoice(),
+  ];
+
+  /**
+   * "Send money", "Pay a bill", "All money services": the first question is
+   * always the same, so it is on screen at the tap instead of after a round
+   * trip. The line still goes to /converse (the server keeps the whole
+   * conversation), and `settleInstant` lets a different answer win.
+   */
+  const showInstant = (kind: InstantPrompt, t: string, msgId: string, via: SendVia) => {
+    if (!user) return;
+    let state: PaymentConversation | null = null;
+    if (kind === "transfer") {
+      const turn = startPayment("transfer", "", user.fullName ?? "", undefined, user.phone, lang);
+      state = turn.state;
+      showTurn(turn);
+    } else {
+      setPayment(null);
+      setChatChoices(billMenu());
+      nellaSays([{ text: "What would you like to pay for?" }]);
+    }
+    void askNella(t, msgId, via, { instant: { kind, state } });
+  };
+
+  /**
+   * The server's answer to a line whose first question is already showing.
+   * False: nothing more to do (it asked the same thing, or the customer has
+   * already moved on). True: it said something else — the local question is
+   * taken away and the server's answer is shown in its place.
+   */
+  const settleInstant = (
+    shown: { kind: InstantPrompt; state: PaymentConversation | null },
+    msgId: string,
+    result: ConverseResult,
+    plan: ReturnType<typeof paymentFromIntent>,
+  ): boolean => {
+    const draft = plan?.kind === "payment" ? plan.turn.state?.draft : undefined;
+    const shape: AnswerShape =
+      plan?.kind === "payment"
+        ? {
+            kind: "payment",
+            service: draft?.service ?? "",
+            filled:
+              !draft || !!(draft.destination || draft.provider || draft.amount) || !!plan.note,
+          }
+        : plan
+          ? { kind: plan.kind }
+          : null;
+    const list = msgsRef.current;
+    const at = list.findIndex((m) => m.id === msgId);
+    const after = at < 0 ? [] : list.slice(at + 1);
+    const prompt = after.length === 1 && after[0]?.role === "nella" ? after[0] : null;
+    // Answered, tapped or typed since: the customer's newer step stands.
+    if (!prompt || paymentRef.current !== shown.state) return false;
+    if (
+      sameAsInstant(
+        shown.kind,
+        shape,
+        result.cards.map((c) => c.kind),
+      )
+    )
+      return false;
+    commit(list.filter((m) => m !== prompt));
+    setPayment(null);
+    setChatChoices([]);
+    return true;
+  };
+
   /** Where a customer message goes, once it is in the thread. */
   const route = (t: string, msgId: string, via: SendVia = "typed") => {
     if (!user) return;
     const current = paymentRef.current;
+    // "What is it for?": the reason is taken as typed. "airtime money",
+    // "Family support" or "refund for shoes" is a narration here — never a
+    // new purchase, the support sheet or a complaint (Cancel and Skip still work).
+    if (current?.field === "narration") {
+      showTurn(
+        answerPayment(current, t, user.fullName ?? "", user.phone, lang),
+        "",
+        LOCAL_REPLY_MS,
+      );
+      return;
+    }
     // "Retry" / "Try again" after a payment failed: the same details, a fresh
     // review and a fresh quote. Nothing of the old approval is reused.
     const failed = lastFailed.current;
@@ -1824,10 +2476,53 @@ function ChatPage() {
       );
       return;
     }
+    // The plan list would not load: "Try again" asks the provider for it again.
+    if (current?.field === "plan" && planRetry.current && (isRetryAsk(t) || t === "Try again")) {
+      setChatChoices([]);
+      void askPlan(current, "");
+      return;
+    }
+    // A provider tapped from the server's own list: its exact name. "Ikeja
+    // Prepaid" also answers "prepaid or postpaid?".
+    const chosenBiller =
+      current?.field === "provider" && current.draft.service !== "transfer"
+        ? billerOptions.current.get(t)
+        : undefined;
+    if (current && chosenBiller) {
+      billerOptions.current = new Map();
+      const service = current.draft.service;
+      const meter = service === "electricity" ? meterTypeIn(chosenBiller.name) : "";
+      // A data plan or TV package belongs to the provider it was picked from.
+      const tied =
+        (service === "data" || service === "cable") && current.draft.provider !== chosenBiller.name;
+      showTurn(
+        startPayment(
+          service,
+          "",
+          user.fullName ?? "",
+          {
+            ...current.draft,
+            provider: chosenBiller.name,
+            ...(meter ? { plan: meter } : {}),
+            ...(tied ? { plan: "", planFixed: false } : {}),
+            ...(tied && current.draft.planFixed ? { amount: "" } : {}),
+          },
+          undefined,
+          lang,
+        ),
+        "",
+        LOCAL_REPLY_MS,
+      );
+      return;
+    }
     // A recent recipient tapped on "Send money": account and bank filled in.
     const chosenPayee =
       current?.field === "destination" && current.draft.service === "transfer"
-        ? payeeOptions.current.get(t)
+        ? (payeeOptions.current.get(t) ??
+          // "mama" typed instead of tapped: the one saved payee by that name.
+          (current.draft.provider || current.editing
+            ? undefined
+            : payeeNamed(payeesRef.current ?? [], t)))
         : undefined;
     if (current && chosenPayee) {
       payeeOptions.current = new Map();
@@ -1863,8 +2558,15 @@ function ChatPage() {
     }
     if (answerRequest(t)) return;
     // A payment that went wrong is a support case, never a new payment. A
-    // payment being prepared stays as it is, untouched.
+    // payment being prepared stays as it is, untouched. Online, Nella's
+    // server answers it (it opens the case, and it can tell "I no get
+    // airtime, buy 500 for me" from a complaint); the phone's own rule is
+    // only for when the server cannot be reached.
     if (isPaymentProblem(t)) {
+      if (navigator.onLine) {
+        void askNella(t, msgId, via);
+        return;
+      }
       setChatChoices(PROBLEM_STEPS);
       nellaSays([{ text: PROBLEM_REPLY }]);
       return;
@@ -1872,7 +2574,8 @@ function ChatPage() {
     // Payment requests and recurring top-ups have their own screens; "top up
     // my MTN 1000 every Monday" opens the top-up form filled in.
     const ownPanel = paymentsPanelFor(t);
-    if (ownPanel) {
+    // "5GB weekly" answering "Which data plan?" is a plan, never a schedule.
+    if (ownPanel && !(ownPanel === "topups" && current?.field === "plan")) {
       const ask = ownPanel === "topups" ? readTopupAsk(t) : null;
       if (ask && (ask.amountNaira || ask.network || ask.size)) setTopupPrefill(ask);
       setChatChoices([]);
@@ -1892,7 +2595,14 @@ function ChatPage() {
     }
     // A payment being prepared takes the answers; a side question ("what's my
     // balance?") goes to Nella and the payment waits where it was.
-    if (current && !isSideQuestion(t)) {
+    // At the review, a question ("what is the fee?", "how long will it
+    // take?") is Nella's to answer; the payment and its buttons wait.
+    const reviewQuestion =
+      current?.field === "review" &&
+      navigator.onLine &&
+      isQuestion(t) &&
+      !/^(?:edit|change|cancel)\b/i.test(t);
+    if (current && !isSideQuestion(t) && !reviewQuestion) {
       const service = /^\d{10}$/.test(t) ? null : paymentService(t);
       if (service === "services") {
         setPayment(null);
@@ -1919,7 +2629,16 @@ function ChatPage() {
       answerLocally(t, msgId, true);
       return;
     }
-    void askNella(t, msgId, via);
+    // A menu line whose first question the phone already knows: shown now,
+    // and still sent to Nella. (A frozen or unfinished account hears the
+    // server's own answer first.)
+    const known =
+      !current && user.status !== "FROZEN" && user.onboardingComplete ? instantPrompt(t) : null;
+    if (known) {
+      showInstant(known, t, msgId, via);
+      return;
+    }
+    void askNella(t, msgId, via, reviewQuestion ? { aside: true } : {});
   };
 
   /**
@@ -1932,6 +2651,12 @@ function ChatPage() {
     markAction("send_tapped");
     const t = raw.trim();
     if (!t || !user) return;
+    // A double tap on a chip or a card button is one message, not two.
+    if (!queuedId && (via === "chip" || via === "card")) {
+      const now = Date.now();
+      if (lastTap.current.text === t && now - lastTap.current.at < 700) return;
+      lastTap.current = { text: t, at: now };
+    }
     reply.flush();
     if (payment?.field === "review" && /^\d{4}$/.test(t)) {
       // A PIN never goes into the thread, waiting or not.
@@ -1951,7 +2676,10 @@ function ChatPage() {
     }
     if (
       payment?.field === "review" &&
-      (/^(?:approve(?: payment)?|confirm(?: payment)?|pay now)$/i.test(t) ||
+      // "Approve payment", and what people type for it: "send", "send now",
+      // "transfer it", "yes", "go ahead". It opens the approval sheet — the
+      // server's quote and the PIN still decide; the review is never thrown away.
+      (isApproveAsk(t) ||
         // "Retry" / "Quote again" after this payment failed: price the same details again.
         (lastFailed.current !== null && isRetryAsk(t)))
     ) {
@@ -1973,9 +2701,10 @@ function ChatPage() {
     }
     // "Talk to a person", "Support": the support thread itself, where they say
     // what happened. A case is never opened with just these words in it.
-    if (!payment && !queuedId && isSupportAsk(t)) {
+    // At a payment's review too: the payment and its buttons wait underneath.
+    if ((!payment || payment.field === "review") && !queuedId && isSupportAsk(t)) {
       setText("");
-      setChatChoices([]);
+      if (!payment) setChatChoices([]);
       inputRef.current?.blur();
       setPanel("support");
       return;
@@ -1992,7 +2721,7 @@ function ChatPage() {
     if (pastedCode) {
       setText("");
       inputRef.current?.blur();
-      void startPayRequest(pastedCode, ctx);
+      void startPayRequest(pastedCode, ctx, setRequestOpening);
       return;
     }
     // Settings asks open their screen, which confirms on its own (28 Dec 2026).
@@ -2041,7 +2770,12 @@ function ChatPage() {
     setReplyingTo(null);
     setChoiceQuery("");
     setText("");
-    setNotice("");
+    // Nella reads the first 1,000 characters of a message: say so, never cut silently.
+    setNotice(
+      t.length > 1000
+        ? "That message is very long. Nella reads the first 1,000 characters — send the rest separately."
+        : "",
+    );
     // Start fetching what the next question needs while this one is answered.
     const about = payment ? null : paymentService(t);
     if (about === "airtime" || about === "data" || about === "cable" || about === "electricity")
@@ -2059,6 +2793,14 @@ function ChatPage() {
 
   const retry = (m: ChatMsg) => {
     if (!m.text || thinkingRef.current) return;
+    // After a restart the saved copy has its account numbers masked: it goes
+    // back into the composer to be completed, never to Nella as dots.
+    if (m.text.includes("•")) {
+      setText(m.text.replace(/•+/g, ""));
+      setNotice("Type the number again, then send. Numbers aren’t kept on this phone.");
+      inputRef.current?.focus();
+      return;
+    }
     patch(m.id, (x) => ({ ...x, failed: false }));
     setNotice("");
     followsBottom.current = true;
@@ -2144,6 +2886,7 @@ function ChatPage() {
     const photoUrl = url ?? URL.createObjectURL(file);
     objectUrlsRef.current.push(photoUrl);
     setPendingPhoto({ file, url: photoUrl });
+    setSnapError("");
     setNotice("");
   };
 
@@ -2156,10 +2899,12 @@ function ChatPage() {
   /** Send the photo to Nella to read; what it finds becomes a draft for review. */
   const sendSnap = async (caption: string) => {
     if (!pendingPhoto || !user || snapBusy) return;
+    // Said inside the photo review: the chat notice sits underneath it.
     if (!navigator.onLine) {
-      setNotice("You’re offline. Nella needs a connection to read a photo.");
+      setSnapError("You’re offline. Nella needs a connection to read a photo.");
       return;
     }
+    setSnapError("");
     setSnapBusy(true);
     const photo = pendingPhoto;
     try {
@@ -2224,12 +2969,14 @@ function ChatPage() {
       ]);
       setChatChoices(["Send money", "Pay a bill"]);
     } catch (error) {
-      setNotice(
-        isOfflineError(error)
-          ? "Couldn’t send the photo to Nella. Check your connection and try again."
-          : error instanceof ApiError
-            ? error.message
-            : "Couldn’t read that photo.",
+      setSnapError(
+        isServerFault(error, navigator.onLine)
+          ? "Nella couldn’t read the photo just now."
+          : isOfflineError(error)
+            ? "Couldn’t send the photo to Nella. Check your connection."
+            : error instanceof ApiError
+              ? error.message
+              : "Couldn’t read that photo.",
       );
     } finally {
       setSnapBusy(false);
@@ -2278,7 +3025,7 @@ function ChatPage() {
     if (!canScanToPay()) return;
     const result = await scanPayCode();
     if (result.kind === "code") {
-      leaveSheets(() => void startPayRequest(result.code, ctx));
+      leaveSheets(() => void startPayRequest(result.code, ctx, setRequestOpening));
       return;
     }
     if (result.kind === "cancelled") return;
@@ -2327,7 +3074,8 @@ function ChatPage() {
   leaveRef.current = leaveSheets;
   useEffect(() => {
     if (!phone) return;
-    const pay = (code: string) => leaveRef.current(() => void startPayRequest(code, ctx));
+    const pay = (code: string) =>
+      leaveRef.current(() => void startPayRequest(code, ctx, setRequestOpening));
     const onEvent = (event: Event) => {
       const code = (event as CustomEvent<unknown>).detail;
       if (typeof code === "string") pay(code);
@@ -2357,7 +3105,19 @@ function ChatPage() {
   }, []);
   const onThreadEditPreview = useCallback((field: PaymentField) => {
     setApproval(null);
-    threadRef.current.send(`Change ${field === "destination" ? "number" : field}`);
+    // In the customer's words: "Change bank", "Change network", never "Change provider".
+    const service = paymentRef.current?.draft.service;
+    const word =
+      field === "destination"
+        ? "number"
+        : field !== "provider"
+          ? field
+          : service === "transfer"
+            ? "bank"
+            : service === "airtime" || service === "data"
+              ? "network"
+              : "biller";
+    threadRef.current.send(`Change ${word}`);
   }, []);
   const onThreadChoice = useCallback(
     (choice: string) => threadRef.current.send(choice, undefined, "chip"),
@@ -2373,6 +3133,9 @@ function ChatPage() {
   );
   const onThreadRetry = useCallback((m: ChatMsg) => threadRef.current.retry(m), []);
   const onThreadRefetch = useCallback((m: ChatMsg) => threadRef.current.refetch(m), []);
+
+  // Android back puts the "Replying to…" bar away before anything behind it.
+  useBackHandler(replyingTo !== null, () => setReplyingTo(null));
 
   // Hang detector: app start to the chat being usable (once per launch).
   const chatShown = !!user;
@@ -2442,8 +3205,22 @@ function ChatPage() {
 
   return (
     <div className="chat-surface mx-auto flex h-[var(--app-height,100dvh)] min-h-0 w-full max-w-3xl flex-col overflow-hidden">
+      {requestOpening && !cardApproval && <BusySheet text={requestOpening} />}
+      {preparingPay && !approval && (
+        <PaymentPreparing
+          title={preparingPay.title}
+          amount={preparingPay.amount}
+          onLeave={() => {
+            // Nothing was approved: the quote, if it still comes, is left to lapse.
+            prepareRun.current += 1;
+            preparing.current = false;
+            setPreparingPay(null);
+          }}
+        />
+      )}
       {approval && (
         <PaymentApproval
+          instant={approval.instant}
           receipt={approval.receipt}
           expiresAt={approval.expiresAt}
           onClose={() => {
@@ -2462,6 +3239,13 @@ function ChatPage() {
           biometric={paymentBiometric}
           onApproveBiometric={(onChecking) => approveWithBiometrics(approval, onChecking)}
           onSettled={settled}
+          warning={approval.warning}
+          onForgotPin={() => {
+            // Nothing was sent. The PIN reset lives in Security & PIN.
+            if (approvalBusy.current) return;
+            setApproval(null);
+            setPanel("security");
+          }}
           onRequote={() => {
             // The quote ran out: price the same details again. The old
             // reference dies with its sheet; nothing of the approval is reused.
@@ -2492,7 +3276,7 @@ function ChatPage() {
         />
       )}
       {upgrading && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<SheetSkeleton label="Opening Raise my limit" />}>
           <UpgradeSheet
             onClose={() => {
               setUpgrading(false);
@@ -2522,7 +3306,7 @@ function ChatPage() {
         </Suspense>
       )}
       {settings && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<SheetSkeleton label="Opening settings" />}>
           <SettingsSheet
             user={user}
             section={settings}
@@ -2622,11 +3406,6 @@ function ChatPage() {
             onClick={() => {
               const next = !balanceHidden;
               setBalanceHidden(next);
-              try {
-                localStorage.setItem("nella.balance.hidden", next ? "1" : "0");
-              } catch {
-                /* the choice lasts this session */
-              }
               if (!next) refreshBalance();
             }}
           >
@@ -2642,20 +3421,22 @@ function ChatPage() {
           size="none"
           onPointerDown={() => void loadProfile().catch(() => undefined)}
           onClick={() => {
+            // Mounted in the same render as the tap (it used to wait for an effect).
+            setProfileUsed(true);
             setMenu(!menu);
             setConfirmClear(false);
             setConfirmLogout(false);
           }}
           aria-label="Profile"
           aria-expanded={menu}
-          className="glass flex h-11 w-11 items-center justify-center rounded-full border border-border text-foreground hover:bg-accent"
+          className="glass flex h-11 w-11 items-center justify-center rounded-full border border-border text-foreground transition-transform duration-75 hover:bg-accent active:scale-95 active:bg-accent"
         >
           <span className="text-sm font-bold text-primary">
             {user.fullName ? first.slice(0, 1).toUpperCase() : "N"}
           </span>
         </Button>
         {profileUsed && (
-          <Suspense fallback={null}>
+          <Suspense fallback={menu ? <SheetSkeleton label="Opening your profile" /> : null}>
             <ProfileSheet
               menu={menu}
               setMenu={setMenu}
@@ -2685,6 +3466,12 @@ function ChatPage() {
                 think(false);
                 setPayment(null);
                 setChatChoices([]);
+                // Nothing of the old conversation stays: its chips, its last
+                // intent and its "try again" go with it.
+                setSuggestions([]);
+                lastIntent.current = undefined;
+                lastFailed.current = null;
+                bioOffer.current = false;
                 pendingRequest.current = null;
                 commit([]);
                 setReplyingTo(null);
@@ -2844,7 +3631,8 @@ function ChatPage() {
         )}
       </div>
 
-      {!payment && !typing && lastPrepared && (
+      {/* Not beside "we're confirming this payment — don't send it again". */}
+      {!payment && !typing && lastPrepared && !unsettled && (
         <Button
           variant="ghost"
           className="mx-3 my-1 h-auto min-h-11 shrink-0 whitespace-normal text-xs"
@@ -2883,16 +3671,22 @@ function ChatPage() {
           <PhotoReview
             url={pendingPhoto.url}
             busy={snapBusy}
+            error={snapError}
             onSend={(caption) => void sendSnap(caption)}
             onRetake={() => {
+              // Not while this photo is being read: its answer would start a
+              // payment under the next photo.
+              if (snapBusy) return;
               URL.revokeObjectURL(pendingPhoto.url);
               setPendingPhoto(null);
+              setSnapError("");
               openCamera();
             }}
             onDiscard={() => {
               if (snapBusy) return;
               URL.revokeObjectURL(pendingPhoto.url);
               setPendingPhoto(null);
+              setSnapError("");
             }}
           />
         )}
@@ -2923,9 +3717,14 @@ function ChatPage() {
           >
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-foreground">Your wallet is empty</p>
-              <p className="truncate text-xs text-muted-foreground">
-                Send money to {user.accountNumber} · {user.bankName}
+              {/* The number is never cut off: it is what gets typed or copied. */}
+              <p className="whitespace-nowrap text-xs text-muted-foreground">
+                Send to{" "}
+                <span className="font-semibold tabular-nums text-foreground">
+                  {user.accountNumber}
+                </span>
               </p>
+              <p className="truncate text-xs text-muted-foreground">{user.bankName}</p>
             </div>
             <Button
               variant="ghost"
@@ -3081,7 +3880,7 @@ function ChatPage() {
         <Composer
           value={text}
           onChange={setText}
-          onSend={(typed) => send(typed)}
+          onSend={(typed, how) => send(typed, undefined, how ?? "typed")}
           // Never held back: a message sent while Nella is answering is
           // shown at once and answered next (see `send`).
           busy={false}

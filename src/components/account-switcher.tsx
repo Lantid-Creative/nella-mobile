@@ -4,7 +4,8 @@
 // customer; and, for a business-only sign-in, the two ways to a personal
 // account. Shown inline at the top of the profile sheet and as a sheet from
 // the business header.
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useBackHandler } from "@/hooks/use-back-handler";
 import {
   ArrowLeft,
   Building2,
@@ -333,6 +334,8 @@ export function AccountSwitcherSheet({
     if (open) setView(initialView);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  // Hardware back inside a sub-view returns to the list, not out of the sheet.
+  useBackHandler(open && view.view !== "list", () => setView({ view: "list" }));
   const { home, failed, reload } = useBusinessHome(user.phone, open);
 
   const title =
@@ -479,6 +482,13 @@ export function AddNumberForm({
     const id = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [step]);
+  // A wrong code: focus returns to the boxes once they are enabled again.
+  const codeRef = useRef<HTMLInputElement>(null);
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy && step === "code") codeRef.current?.focus();
+    wasBusy.current = busy;
+  }, [busy, step]);
   const resendIn = Math.max(0, Math.ceil((resendAt - now) / 1000));
   const number = normalizePhone(phone);
 
@@ -594,6 +604,7 @@ export function AddNumberForm({
         value={code}
         autoComplete="one-time-code"
         disabled={busy}
+        inputRef={codeRef}
         invalid={Boolean(error) && !code}
         onChange={(v) => {
           setCode(v);

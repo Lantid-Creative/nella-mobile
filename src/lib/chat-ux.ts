@@ -1,4 +1,4 @@
-import type { PaymentConversation, PaymentField } from "./chat-payments";
+import { narrationAsk, type PaymentConversation, type PaymentField } from "./chat-payments";
 import { nativeHaptic } from "./native";
 
 type Msg = { role: "user" | "nella"; at: number };
@@ -69,7 +69,11 @@ export function paymentSteps(state: PaymentConversation) {
       : (["provider", "destination"] as const)),
     ...(["data", "cable", "electricity"].includes(d.service) ? ["plan" as const] : []),
     "amount",
-    ...(d.service === "transfer" ? ["narration" as const] : []),
+    // "What is it for?" is no longer its own step (chat-payments narrationAsk):
+    // it only counts while it is being asked, so the bar never skips a number.
+    ...(d.service === "transfer" && (narrationAsk.on || state.field === "narration")
+      ? ["narration" as const]
+      : []),
     "review",
   ];
   const current = keys.indexOf(state.field);

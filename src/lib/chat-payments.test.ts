@@ -302,7 +302,8 @@ describe("Money intents from Nella's server", () => {
   it("airtime and bills use their own services; an unknown bill asks which", () => {
     const air = paymentFromIntent(
       intent("airtime", { network: "mtn", phone: "08034648447", amount: 500 }),
-      "",
+      // The network is the customer's own word: a server slot alone is never used.
+      "buy 500 mtn airtime",
       "Ada",
     );
     if (air?.kind !== "payment") throw new Error("expected payment");

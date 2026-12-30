@@ -131,6 +131,9 @@ export function initBusinessDeepLinks(onReturn: () => void): () => void {
   let removed = false;
   let remove: (() => void) | null = null;
   const take = (url: string | undefined) => {
+    // This listener is the one that is up on every screen (the sign-in screen
+    // too): a request link that arrives before the chat exists is kept for it.
+    if (url && !removed) holdRequestLink(url);
     if (!url || !parseBusinessDeepLink(url) || removed) return;
     const now = Date.now();
     if (businessSeen && businessSeen.url === url && now - businessSeen.at < 1500) return;
@@ -165,11 +168,30 @@ export function initBusinessDeepLinks(onReturn: () => void): () => void {
 let requestLaunchHandled: string | null = null;
 let requestSeen: { url: string; at: number } | null = null;
 
+// A request link tapped while the app is open on the sign-in screen: the chat
+// (which owns the pay flow) is not mounted, so nothing was listening and the
+// link was dropped. It is held here, URL only, and handed to the chat when it
+// mounts, if that is soon. Opening a request only ever SHOWS it: paying still
+// takes the approval sheet.
+/** How long a held request link is still worth opening after sign-in. */
+export const HELD_REQUEST_MS = 10 * 60_000;
+let requestListeners = 0;
+let heldRequest: { url: string; at: number } | null = null;
+
+/** Keep a request link that arrived while no chat was listening. */
+export function holdRequestLink(url: string): void {
+  if (requestListeners > 0) return;
+  if (!/^(?:https:\/\/|creative\.lantid\.nella:)/i.test(url) || !/\/r\/|[/?]pay\b/i.test(url))
+    return;
+  heldRequest = { url, at: Date.now() };
+}
+
 /** Listen for request links (native only): the cold-start URL once, then every link. */
 export function initRequestLinks(onCode: (code: string) => void): () => void {
   if (!isNativeShell()) return () => {};
   let removed = false;
   let remove: (() => void) | null = null;
+  requestListeners += 1;
   const take = async (url: string | undefined) => {
     if (!url || removed) return;
     const { parseRequestCode } = await import("./money-requests");
@@ -195,12 +217,17 @@ export function initRequestLinks(onCode: (code: string) => void): () => void {
         requestLaunchHandled = launch.url;
         await take(launch.url);
       }
+      // The link tapped on the sign-in screen, now that there is a chat.
+      const held = heldRequest;
+      heldRequest = null;
+      if (held && Date.now() - held.at < HELD_REQUEST_MS) await take(held.url);
     })
     .catch(() => {
       /* no App plugin: nothing to listen to */
     });
   return () => {
     removed = true;
+    requestListeners = Math.max(0, requestListeners - 1);
     remove?.();
   };
 }
@@ -209,4 +236,6 @@ export function initRequestLinks(onCode: (code: string) => void): () => void {
 export function __resetRequestLinksForTests(): void {
   requestLaunchHandled = null;
   requestSeen = null;
+  heldRequest = null;
+  requestListeners = 0;
 }

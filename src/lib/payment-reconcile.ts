@@ -33,15 +33,21 @@ export type PendingPayment = {
 };
 
 export type PaymentOutcome =
-  /** The money moved. */
-  | { state: "done"; message: string }
+  /**
+   * The money moved — or, with `scheduled`, the transfer was saved for its
+   * date and nothing has moved yet (so there is no receipt to show).
+   */
+  | { state: "done"; message: string; scheduled?: boolean }
   /**
    * The money did not move. `retryable`: the same quote can take another PIN.
    * `code` is the server's reason when it gave one ("expired", "no_pending").
    */
   | { state: "failed"; message: string; retryable: boolean; code?: string }
-  /** The server has it and is still confirming: never send it again. */
-  | { state: "processing"; message: string }
+  /**
+   * The server has it and is still confirming (or is returning the money:
+   * `code` "refund_pending"): never send it again, never "it failed".
+   */
+  | { state: "processing"; message: string; code?: string }
   /** We could not reach the server to find out. Never send it again yet. */
   | { state: "unknown"; message: string };
 
@@ -55,6 +61,7 @@ export const PROCESSING_MESSAGE =
 export const UNKNOWN_MESSAGE =
   "I couldn’t confirm that payment yet because Nella can’t be reached. Don’t send it again — I’ll check again when you’re back online, or look in Activity & receipts.";
 const DONE_MESSAGE = "Your payment went through.";
+const SCHEDULED_MESSAGE = "Your transfer is scheduled. Nothing has been sent yet.";
 const FAILED_MESSAGE = "That payment didn’t go through. No money left your account.";
 
 // ---------------------------------------------------------------------------
@@ -114,12 +121,95 @@ export function blockingPending(phone: string, now = Date.now()): PendingPayment
 // ---------------------------------------------------------------------------
 // Reading the server's answers
 
-const DONE = new Set(["SENT", "SUCCESS", "SUCCESSFUL", "COMPLETED", "NEEDS_SWEEP"]);
-const FAILED = new Set(["FAILED", "REVERSED", "DECLINED", "CANCELLED"]);
+// PENDING_TOKEN: the bill is paid, only the meter token is late.
+const DONE = new Set([
+  "SENT",
+  "SUCCESS",
+  "SUCCESSFUL",
+  "COMPLETED",
+  "NEEDS_SWEEP",
+  "PENDING_TOKEN",
+]);
+// REFUNDED: the biller said no and the money is already back.
+const FAILED = new Set(["FAILED", "REVERSED", "DECLINED", "CANCELLED", "REFUNDED"]);
+/** The money left the wallet and is on its way back: not failed, not retryable yet. */
+const REFUNDING = new Set(["NEEDS_REFUND", "REFUND_UNKNOWN"]);
+
+/** Server codes that mean "the outcome is not final" (bills execute, 30 Dec 2026). */
+const NOT_FINAL_CODES = new Set(["processing", "refund_pending"]);
+/** Codes that only ever mean the approval was refused before any money moved. */
+const REFUSED_CODES = new Set([
+  "wrong_pin",
+  "locked",
+  "expired",
+  "no_pending",
+  "quote_expired",
+  "pin_required",
+  "invalid_pin",
+]);
+
+// Servers before 30 Dec 2026 sent these outcomes with no code at all, only
+// words. Reading the words is the safety net for them: when the wording says
+// the purchase is still open, it is never shown as failed.
+const SAYS_REFUNDING = /\b(?:we are|we’re|we're|i am|i’m|i'm) returning\b|\breturning your\b/i;
+const SAYS_NOT_MOVED =
+  /\bnothing (?:was|has been) (?:taken|sent|bought|charged|debited|paid)\b|\bno money (?:moved|left)\b|\bnothing left your account\b/i;
+const SAYS_OPEN =
+  /\bstill (?:being )?(?:process|confirm)|\balready processing\b|\bbeing confirmed\b|\bneeds review\b|\bdo not (?:buy|pay|send|retry)\b|\bdon[’']t (?:buy|pay|send)\b|\bcould not (?:safely )?confirm\b|\bcould not finish recording\b/i;
+
+/**
+ * The server's own line, without the WhatsApp hourglass it starts with. A line
+ * written for WhatsApp ("reply support", "on WhatsApp") is not shown in the
+ * app: the app's own words are used instead.
+ */
+function plainWords(message: string | undefined, fallback: string): string {
+  const text = (message || "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
+  return text && !/\breply\b|whatsapp/i.test(text) ? text : fallback;
+}
+
+export const REFUNDING_MESSAGE =
+  "That purchase did not go through and your money is being returned. Don’t pay for it again yet — I’ll confirm here when it is back.";
+
+/**
+ * An ok:false answer that is NOT a failure: the purchase is still being
+ * worked on, its outcome is unknown, or the money is being returned.
+ */
+function notFinal(result: ExecuteResult): PaymentOutcome | null {
+  const code = result.code || "";
+  const status = (result.status || "").toUpperCase();
+  const refunding: PaymentOutcome = {
+    state: "processing",
+    code: "refund_pending",
+    message: plainWords(result.message, REFUNDING_MESSAGE),
+  };
+  const open: PaymentOutcome = {
+    state: "processing",
+    message: plainWords(result.message, PROCESSING_MESSAGE),
+  };
+  if (code === "refund_pending" || REFUNDING.has(status)) return refunding;
+  if (NOT_FINAL_CODES.has(code)) return open;
+  // A wrong PIN and friends: nothing moved, whatever the words say.
+  if (result.retryable === true || REFUSED_CODES.has(code)) return null;
+  const words = result.message || "";
+  if (SAYS_REFUNDING.test(words)) return refunding;
+  if (SAYS_NOT_MOVED.test(words)) return null;
+  if (SAYS_OPEN.test(words)) return open;
+  return null;
+}
 
 /** Turn an execute answer into what the customer should be told. */
 export function interpretExecute(result: ExecuteResult): PaymentOutcome {
-  if (result.ok) return { state: "done", message: result.message || DONE_MESSAGE };
+  if (result.ok) {
+    // The server marks a scheduled approval (`scheduled: true`, or status
+    // SCHEDULED when the same reference is asked about again).
+    const scheduled =
+      result.scheduled === true || (result.status || "").toUpperCase() === "SCHEDULED";
+    return {
+      state: "done",
+      message: result.message || (scheduled ? SCHEDULED_MESSAGE : DONE_MESSAGE),
+      ...(scheduled ? { scheduled: true } : {}),
+    };
+  }
   if (result.code === "already_processed") {
     const status = (result.status || "").toUpperCase();
     if (DONE.has(status))
@@ -129,8 +219,12 @@ export function interpretExecute(result: ExecuteResult): PaymentOutcome {
       };
     if (FAILED.has(status))
       return { state: "failed", message: result.message || FAILED_MESSAGE, retryable: false };
+    if (REFUNDING.has(status))
+      return { state: "processing", code: "refund_pending", message: REFUNDING_MESSAGE };
     return { state: "processing", message: PROCESSING_MESSAGE };
   }
+  const pending = notFinal(result);
+  if (pending) return pending;
   return {
     state: "failed",
     message: result.message || "That payment was not approved. Nothing was sent.",
@@ -143,6 +237,12 @@ export function interpretExecute(result: ExecuteResult): PaymentOutcome {
 export function interpretReceipt(r: ReceiptPreview): PaymentOutcome | null {
   const status = (r.rows.find(([key]) => key === "Status")?.[1] || "").toUpperCase();
   if (DONE.has(status)) return { state: "done", message: DONE_MESSAGE };
+  if (status === "REFUNDED")
+    return {
+      state: "failed",
+      message: "That purchase didn’t go through and your money is back in your account.",
+      retryable: false,
+    };
   if (FAILED.has(status)) return { state: "failed", message: FAILED_MESSAGE, retryable: false };
   // PENDING is both "quoted, never executed" and "in flight": not an answer.
   return null;
@@ -272,4 +372,62 @@ export async function reconcilePending(
     };
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// While the app stays open (app-transfers #6)
+
+/**
+ * How long to wait before each re-check of a payment that is "being
+ * confirmed". Bounded: fourteen checks over about fifteen minutes — the same
+ * window in which the record blocks a new payment.
+ */
+export const CONFIRM_POLL_MS: readonly number[] = [
+  5_000, 10_000, 15_000, 20_000, 30_000, 30_000, 30_000, 60_000, 60_000, 60_000, 120_000, 120_000,
+  180_000, 180_000,
+];
+
+/**
+ * "I'll update you here": keep asking the server about the SAME reference
+ * while the app is open, instead of only at the next launch or resume. Only
+ * the receipt is read — nothing is executed and no quote is made. `checkNow`
+ * is for the moment the phone comes back online. Stops by itself once the
+ * payment is settled, the record is gone, or the checks run out.
+ */
+export function watchPending(
+  phone: string,
+  onSettled: (settled: { record: PendingPayment; outcome: PaymentOutcome }) => void,
+  options: { deps?: Partial<ReconcileDeps>; delays?: readonly number[] } = {},
+): { stop: () => void; checkNow: () => Promise<void> } {
+  const delays = options.delays ?? CONFIRM_POLL_MS;
+  let stopped = false;
+  let busy = false;
+  let step = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    stopped = true;
+    if (timer !== undefined) clearTimeout(timer);
+  };
+  const checkNow = async () => {
+    if (stopped || busy) return;
+    busy = true;
+    try {
+      const settled = await reconcilePending(phone, options.deps ? { deps: options.deps } : {});
+      if (stopped) return;
+      if (settled) {
+        stop();
+        onSettled(settled);
+      } else if (!readPending()) stop();
+    } catch {
+      /* the next check asks again */
+    } finally {
+      busy = false;
+    }
+  };
+  const next = () => {
+    if (stopped || step >= delays.length) return;
+    timer = setTimeout(() => void checkNow().then(next), delays[step++]);
+  };
+  next();
+  return { stop, checkNow };
 }

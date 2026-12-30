@@ -1,8 +1,10 @@
 import type { ComponentProps } from "react";
-import { ReceiptText } from "lucide-react";
+import { Check, Copy, ReceiptText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PaymentPreviewCard } from "@/components/payment-preview-card";
 import { naira, type Card, type ChatMsg } from "@/lib/chat-store";
+import { receiptToken } from "@/lib/bill-items";
+import { Toast, useCopy } from "@/components/cards/parts";
 import { ReceiptImage } from "./receipt-image";
 
 /** One message's body: quote, media, text and any card. */
@@ -96,6 +98,10 @@ export function MessageContent({
 
 /** A receipt after a payment: the WhatsApp receipt picture, or its plain details. */
 function ReceiptMessage({ card }: { card: Extract<Card, { kind: "receipt" }> }) {
+  const { copied, copy, toast } = useCopy();
+  // A prepaid meter token is typed into the meter: keep it one tap away, on
+  // the plain receipt and under the receipt picture alike.
+  const token = receiptToken(card.rows);
   const plain = (
     <div className="rounded-[28px] bg-card p-5 text-card-foreground">
       <div className="flex items-center gap-2 text-sm font-bold">
@@ -105,19 +111,52 @@ function ReceiptMessage({ card }: { card: Extract<Card, { kind: "receipt" }> }) 
       <p className="mt-2 break-all text-2xl font-extrabold tabular-nums">{naira(card.amount)}</p>
       <dl className="mt-3 space-y-2 text-sm">
         {card.rows.map(([key, value]) => (
-          <Row key={key} k={key} v={value} />
+          <Row key={key} k={rowLabel(key, value, token)} v={rowValue(key, value)} />
         ))}
       </dl>
+      {token ? (
+        <div className="mt-3 flex items-center gap-2 rounded-2xl bg-secondary px-3 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-muted-foreground">{token.label}</p>
+            <p className="selectable break-words font-mono text-sm font-bold tracking-wider">
+              {token.value}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 shrink-0 rounded-full px-4 font-semibold"
+            onClick={() => void copy("token", token.value, `${token.label} copied`)}
+          >
+            {copied === "token" ? <Check /> : <Copy />}
+            {copied === "token" ? "Copied" : "Copy"}
+          </Button>
+        </div>
+      ) : null}
+      <Toast message={toast} />
     </div>
   );
-  // A prepaid meter token is typed into the meter: keep it one tap away even
-  // when the receipt is shown as a picture.
-  const token = card.rows.find(([key]) => /token/i.test(key))?.[1];
   return card.reference ? (
-    <ReceiptImage reference={card.reference} fallback={plain} token={token} />
+    <ReceiptImage
+      reference={card.reference}
+      fallback={plain}
+      token={token?.value}
+      tokenLabel={token?.label}
+    />
   ) : (
     plain
   );
+}
+
+/** An electricity token sent under the old "Session ID" label is shown as what it is. */
+function rowLabel(key: string, value: string, token: { value: string } | null): string {
+  return key === "Session ID" && token?.value === value ? "Token" : key;
+}
+
+/** The server's own status words, said plainly. */
+function rowValue(key: string, value: string): string {
+  if (key !== "Status") return value;
+  return value === "PENDING_TOKEN" ? "Paid — token on its way" : value;
 }
 
 function Row({ k, v }: { k: string; v: string }) {

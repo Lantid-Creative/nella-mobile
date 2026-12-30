@@ -13,7 +13,15 @@
 // every other phone and sends a security alert. Everything typed stays in
 // this component's memory.
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Check, Info, LockKeyhole, RotateCw } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Info,
+  LockKeyhole,
+  MessageCircle,
+  RotateCw,
+} from "lucide-react";
 import { ApiError, signIn, type PublicUser } from "@/lib/api";
 import {
   pinResetComplete,
@@ -32,7 +40,13 @@ import { DigitBoxes, PhoneField } from "@/components/auth-fields";
 import { ElevenDigits } from "@/components/signup-flow";
 import { LanguagePicker } from "@/components/auth-language";
 import { useBackHandler } from "@/hooks/use-back-handler";
+import { openExternal } from "@/lib/open-external";
 import nellaLogoLight from "@/assets/nella-footer-logo.png";
+
+/** Nella's WhatsApp chat: where the reset code arrives (opened only to read it). */
+const NELLA_WHATSAPP = "https://wa.me/2348079574994";
+/** The phone field turns red only when the number itself is the problem. */
+const PHONE_CODES = ["", "invalid_phone", "no_account", "not_verifiable", "business_login"];
 
 const SIGNED_OUT: PinResetStep[] = ["phone", "code", "nin", "bvn", "pin", "pinConfirm"];
 const SIGNED_IN: PinResetStep[] = ["nin", "bvn", "pin", "pinConfirm"];
@@ -95,6 +109,11 @@ export function ForgotPinFlow({
   const [now, setNow] = useState(() => Date.now());
   /** Settings only: the server's closing words once the PIN is reset. */
   const [doneMessage, setDoneMessage] = useState("");
+  // Back from the NIN step would throw the confirmed number away: ask first.
+  const [confirmRestart, setConfirmRestart] = useState(false);
+  // The last call got no answer (timeout, offline, server error): the PIN may
+  // or may not have changed, so the screen says so and offers the log-in.
+  const [unsure, setUnsure] = useState(false);
   const index = order.indexOf(step);
 
   useEffect(() => {
@@ -135,9 +154,17 @@ export function ForgotPinFlow({
   };
 
   const fail = (err: unknown, fallback: string) => {
-    const code = err instanceof ApiError ? err.code : "";
+    const code = err instanceof ApiError ? err.code : "network";
     refuse(code, err instanceof ApiError && err.message ? err.message : fallback);
   };
+
+  /** No answer to the last call is not a "no": the reset may have gone through. */
+  const noAnswer = (err: unknown) =>
+    !(err instanceof ApiError) ||
+    err.status === 0 ||
+    err.status >= 500 ||
+    err.code === "timeout" ||
+    err.code === "offline";
 
   const back = () => {
     if (busy) return;
@@ -149,11 +176,10 @@ export function ForgotPinFlow({
       onCancel();
       return;
     }
-    // A confirmed code cannot be typed again: back from NIN starts over.
+    // A confirmed code cannot be typed again: back from NIN starts over, so
+    // it is confirmed first (a second press is "stay").
     if (step === "nin") {
-      setToken("");
-      setCode("");
-      go("phone");
+      setConfirmRestart((open) => !open);
       return;
     }
     if (step === "pinConfirm") {
@@ -166,9 +192,19 @@ export function ForgotPinFlow({
   };
   useBackHandler(true, back);
 
+  const changeNumber = () => {
+    setConfirmRestart(false);
+    setToken("");
+    setCode("");
+    setNin("");
+    setBvn("");
+    go("phone");
+  };
+
   const sendCode = async () => {
     const number = normalizePhone(phone);
     if (!number) {
+      setErrorCode("");
       setError(t.common.phoneNeeded);
       return;
     }
@@ -196,7 +232,7 @@ export function ForgotPinFlow({
       setToken(await pinResetVerify(normalized, value));
       go("nin");
     } catch (err) {
-      fail(err, "That code isn’t right. Check WhatsApp and try again.");
+      fail(err, "That code is wrong or has expired. Check the digits, or ask for a new code.");
     } finally {
       setBusy(false);
     }
@@ -234,7 +270,17 @@ export function ForgotPinFlow({
         onUseSignIn?.(normalized, `${message} Log in with your new PIN.`);
       }
     } catch (err) {
-      fail(err, "Couldn’t reset your PIN. Try again.");
+      // After a call that got no answer, "your reset timed out" on the retry
+      // most likely means the first one went through.
+      const spent = unsure && err instanceof ApiError && err.code === "invalid_token";
+      if (!signedIn && (noAnswer(err) || spent)) {
+        setUnsure(true);
+        setPin("");
+        setPinConfirm("");
+        setStep("pin");
+        setErrorCode("unsure");
+        setError(t.forgot.maybeChanged);
+      } else fail(err, "Couldn’t reset your PIN. Try again.");
     } finally {
       setBusy(false);
     }
@@ -413,12 +459,44 @@ export function ForgotPinFlow({
           </p>
         )}
 
+        {confirmRestart && step === "nin" && !signedIn && (
+          <div
+            role="alertdialog"
+            aria-labelledby="change-number-ask"
+            className="step-enter mt-4 rounded-2xl border border-border bg-card p-4"
+          >
+            <p id="change-number-ask" className="text-base font-bold">
+              {t.common.changeNumberAsk}
+            </p>
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+              {t.common.changeNumberWhy}
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-12 rounded-2xl font-bold"
+                onClick={changeNumber}
+              >
+                {t.common.changeNumberYes}
+              </Button>
+              <Button
+                type="button"
+                className="h-12 rounded-2xl font-bold"
+                onClick={() => setConfirmRestart(false)}
+              >
+                {t.common.changeNumberNo}
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="mt-6">
           {step === "phone" && (
             <PhoneField
               value={phone}
               autoFocus
-              invalid={Boolean(error) && !errorCode.startsWith("not_")}
+              invalid={Boolean(error) && PHONE_CODES.includes(errorCode)}
               onChange={(v) => {
                 setPhone(v);
                 setError("");
@@ -433,6 +511,7 @@ export function ForgotPinFlow({
                 value={code}
                 autoComplete="one-time-code"
                 disabled={busy}
+                keepFocus
                 invalid={Boolean(error) && !code}
                 onChange={(v) => {
                   setCode(v);
@@ -440,7 +519,15 @@ export function ForgotPinFlow({
                   if (v.length === OTP_LENGTH) void checkCode(v);
                 }}
               />
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-x-2 text-sm">
+              <Button
+                type="button"
+                variant="outline"
+                className="mt-4 h-12 w-full rounded-2xl text-[15px] font-bold"
+                onClick={() => void openExternal(NELLA_WHATSAPP)}
+              >
+                <MessageCircle className="text-primary" /> {t.common.openWhatsApp}
+              </Button>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 text-sm">
                 <button
                   type="button"
                   className="-ml-2 flex min-h-11 items-center rounded-full px-2 font-semibold text-muted-foreground underline-offset-4 hover:underline"
@@ -526,6 +613,15 @@ export function ForgotPinFlow({
             className="step-enter mt-4 rounded-2xl bg-destructive/10 p-3 text-sm leading-relaxed text-destructive"
           >
             {error}
+            {errorCode === "unsure" && onUseSignIn && (
+              <button
+                type="button"
+                className="mt-1 flex min-h-11 items-center font-bold text-primary underline underline-offset-4"
+                onClick={() => onUseSignIn(normalized, t.forgot.tryNewPin)}
+              >
+                {t.forgot.logInNew}
+              </button>
+            )}
             {errorCode === "business_login" && onBusiness && (
               <button
                 type="button"

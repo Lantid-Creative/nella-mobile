@@ -202,8 +202,10 @@ describe("VirtualCardCard", () => {
         ctx={makeCtx()}
       />,
     );
-    expect(screen.getByText("₦600")).toBeInTheDocument();
-    expect(screen.getByText("₦400")).toBeInTheDocument();
+    // Owner rule: the card costs ₦1,000, shown as ONE line, never split into fees.
+    expect(screen.queryByText("₦600")).not.toBeInTheDocument();
+    expect(screen.queryByText("₦400")).not.toBeInTheDocument();
+    expect(screen.queryByText(/bank fee/i)).not.toBeInTheDocument();
     expect(screen.getByText("₦1,000")).toBeInTheDocument();
     expect(screen.getByText("Fund your wallet with ₦1,000 first.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /get my card/i })).toBeDisabled();

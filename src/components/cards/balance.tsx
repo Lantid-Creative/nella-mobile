@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { ArrowUpRight, Eye, EyeOff, PiggyBank, Share2, Wallet } from "lucide-react";
 import type { BalanceCard as BalanceData, CardContext } from "@/lib/cards";
 import {
@@ -11,17 +10,15 @@ import {
   shareText,
   useCopy,
 } from "./parts";
-
-// Hidden/shown is remembered for this app session only.
-let hiddenPreference = false;
+import { balanceEye, useBalanceHidden } from "@/lib/balance-view";
 
 export function BalanceCard({ card, ctx }: { card: BalanceData; ctx: CardContext }) {
-  const [hidden, setHidden] = useState(hiddenPreference);
+  // The same "hide balance" setting as the eye in the chat header: hidden
+  // there, a balance asked for in chat is masked here too.
+  const [hidden, setHidden] = useBalanceHidden();
   const { copied, copy, toast, showToast } = useCopy();
-  const toggle = () => {
-    hiddenPreference = !hidden;
-    setHidden(!hidden);
-  };
+  const toggle = () => setHidden(!hidden);
+  const eye = balanceEye(hidden);
   const masked = "₦ • • • • • •";
   const details = [
     `Account name: ${card.accountName}`,
@@ -44,14 +41,15 @@ export function BalanceCard({ card, ctx }: { card: BalanceData; ctx: CardContext
         <button
           type="button"
           onClick={toggle}
-          aria-pressed={hidden}
-          aria-label={hidden ? "Show balance" : "Hide balance"}
+          aria-pressed={!hidden}
+          aria-label={eye.label}
           className="tap-44 grid h-9 w-9 place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {hidden ? (
-            <Eye aria-hidden className="h-4 w-4" />
-          ) : (
+          {/* The icon shows the state, as in the header: crossed while hidden. */}
+          {eye.icon === "eye-off" ? (
             <EyeOff aria-hidden className="h-4 w-4" />
+          ) : (
+            <Eye aria-hidden className="h-4 w-4" />
           )}
         </button>
       }

@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { HandCoins, Loader2, Share2, Users, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadFailed } from "@/components/load-state";
 import {
   ActionButton,
   Bar,
@@ -41,26 +42,41 @@ const STATE_LABEL: Record<RequestGroup["state"], string> = {
 const words = (e: unknown, fallback: string) =>
   e instanceof ApiError && e.message ? e.message : fallback;
 
-export function RequestsPanel({ onAskNella }: { onAskNella?: (text: string) => void }) {
+export function RequestsPanel({
+  onAskNella,
+}: {
+  onAskNella?: ((text: string) => void) | undefined;
+}) {
   const [tab, setTab] = useState<"incoming" | "mine">("incoming");
   const [data, setData] = useState<{ mine: MyRequest[]; incoming: MyRequest[] } | null>(null);
   const [error, setError] = useState("");
+  // What the code box says, and what one row says (beside that row, where the
+  // tap was: a line at the bottom of a long list is never seen).
   const [note, setNote] = useState("");
+  const [rowNote, setRowNote] = useState<{ id: string; text: string; bad: boolean } | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [busy, setBusy] = useState("");
   const [confirming, setConfirming] = useState("");
   const [code, setCode] = useState("");
 
   const load = useCallback(() => {
     let live = true;
+    setRetrying(true);
     myRequests()
       .then((d) => {
         if (!live) return;
+        setRetrying(false);
+        setLoadFailed(false);
         setData(d);
         setError("");
         if (!d.incoming.length && d.mine.length) setTab((t) => (t === "incoming" ? "mine" : t));
       })
       .catch((e: unknown) => {
         if (!live) return;
+        setRetrying(false);
+        // A failed load is not "no requests": the lists say so and offer a retry.
+        setLoadFailed(true);
         setData((d) => d ?? { mine: [], incoming: [] });
         setError(words(e, "Your requests could not be loaded right now."));
       });
@@ -92,18 +108,23 @@ export function RequestsPanel({ onAskNella }: { onAskNella?: (text: string) => v
   const share = async (r: MyRequest) => {
     const text = `Please pay me ${money(r.amountKobo)}${r.note ? ` for ${r.note}` : ""} with Nella:`;
     const result = await shareText(text, "Nella payment request", r.link);
-    if (result === "copied") setNote("Link copied.");
-    else if (result === "failed") setNote("Couldn’t share — copy the link instead.");
+    if (result === "copied") setRowNote({ id: r.id, text: "Link copied.", bad: false });
+    else if (result === "failed")
+      setRowNote({ id: r.id, text: "Couldn’t share. Try again.", bad: true });
   };
 
   const cancel = async (r: MyRequest) => {
+    if (busy) return;
     setBusy(r.id);
-    setNote("");
+    setRowNote(null);
     try {
       const res = await cancelRequest(r.id);
-      setNote(
-        res.message || (res.ok ? "Request cancelled." : "That request couldn’t be cancelled."),
-      );
+      setRowNote({
+        id: r.id,
+        text:
+          res.message || (res.ok ? "Request cancelled." : "That request couldn’t be cancelled."),
+        bad: !res.ok,
+      });
       if (res.ok)
         setData((d) =>
           d
@@ -111,7 +132,7 @@ export function RequestsPanel({ onAskNella }: { onAskNella?: (text: string) => v
             : d,
         );
     } catch (e) {
-      setNote(words(e, "That request couldn’t be cancelled."));
+      setRowNote({ id: r.id, text: words(e, "That request couldn’t be cancelled."), bad: true });
     } finally {
       setBusy("");
       setConfirming("");
@@ -155,6 +176,11 @@ export function RequestsPanel({ onAskNella }: { onAskNella?: (text: string) => v
             Open
           </Button>
         </div>
+        {note && (
+          <p role="alert" className="mt-2 text-sm font-semibold text-destructive">
+            {note}
+          </p>
+        )}
       </form>
 
       <div
@@ -184,7 +210,15 @@ export function RequestsPanel({ onAskNella }: { onAskNella?: (text: string) => v
         ))}
       </div>
 
-      {error && <Notice tone="error">{error}</Notice>}
+      {loadFailed ? (
+        <LoadFailed
+          text={error || "Your requests could not be loaded right now."}
+          retrying={retrying}
+          onRetry={load}
+        />
+      ) : error ? (
+        <Notice tone="error">{error}</Notice>
+      ) : null}
 
       {tab === "incoming" &&
         (data.incoming.length ? (
@@ -207,7 +241,7 @@ export function RequestsPanel({ onAskNella }: { onAskNella?: (text: string) => v
               </li>
             ))}
           </ul>
-        ) : (
+        ) : loadFailed ? null : (
           <p className="rounded-2xl border border-border p-4 text-sm text-muted-foreground">
             No one has asked you for money. When a Nella user sends you a request, it shows here.
           </p>
@@ -303,6 +337,17 @@ export function RequestsPanel({ onAskNella }: { onAskNella?: (text: string) => v
                             </span>
                           </span>
                         )}
+                        {rowNote?.id === r.id && (
+                          <span
+                            role={rowNote.bad ? "alert" : "status"}
+                            className={cn(
+                              "w-full text-xs font-semibold",
+                              rowNote.bad ? "text-destructive" : "text-primary",
+                            )}
+                          >
+                            {rowNote.text}
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -310,7 +355,7 @@ export function RequestsPanel({ onAskNella }: { onAskNella?: (text: string) => v
               );
             })}
           </ul>
-        ) : (
+        ) : loadFailed ? null : (
           <div className="space-y-3">
             <p className="rounded-2xl border border-border p-4 text-sm text-muted-foreground">
               You haven’t asked anyone for money yet. Ask Nella in the chat, e.g. “request 5,000
@@ -327,8 +372,6 @@ export function RequestsPanel({ onAskNella }: { onAskNella?: (text: string) => v
             ) : null}
           </div>
         ))}
-
-      {note && <p className="text-sm font-semibold text-primary">{note}</p>}
     </div>
   );
 }

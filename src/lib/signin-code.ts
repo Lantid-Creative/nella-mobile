@@ -8,10 +8,16 @@
 // account already used, and a server without the step, answer with the
 // session straight away — so this one function covers both.
 //
-// The PIN and the code go to the server and nowhere else; the hold token
-// lives in the log-in screen's memory only.
+// The PIN and the code go to the server and nowhere else. The hold token is
+// kept for the code's own 10 minutes (30 Dec 2026), so leaving for WhatsApp to
+// read the code, or the phone closing the app meanwhile, comes back to the
+// code step instead of asking for another code (three an hour is the limit).
+// On a phone it sits in the protected store; in the browser build in
+// sessionStorage. NEVER the PIN and never the code: see saveSignInHold.
 // Server: nella/src/lib/signin-code.ts.
 import { ApiError, adoptSession, apiPublic, currentDeviceId, type PublicUser } from "./api";
+import { isNativeShell } from "./native";
+import { secureGet, secureRemove, secureSet } from "./secure-store";
 
 const BASE = "/api/mobile/v1/auth";
 export const SIGNIN_CODE_CAPABILITY = "signin_code";
@@ -19,7 +25,14 @@ export const SIGNIN_CODE_LENGTH = 6;
 
 export type SignInOutcome =
   | { step: "done"; user: PublicUser }
-  | { step: "code"; loginToken: string; expiresIn: number; message: string };
+  | {
+      step: "code";
+      loginToken: string;
+      expiresIn: number;
+      message: string;
+      /** How the code went. The server says "sms" when it did; anything else is WhatsApp. */
+      channel: "whatsapp" | "sms";
+    };
 
 type LoginReply = {
   ok?: unknown;
@@ -27,6 +40,7 @@ type LoginReply = {
   loginToken?: unknown;
   expiresIn?: unknown;
   message?: unknown;
+  channel?: unknown;
   accessToken?: unknown;
   refreshToken?: unknown;
   user?: unknown;
@@ -57,6 +71,7 @@ export async function signInWithPin(phone: string, pin: string): Promise<SignInO
       loginToken: res.loginToken,
       expiresIn: Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 600,
       message: typeof res.message === "string" ? res.message : "",
+      channel: res.channel === "sms" ? "sms" : "whatsapp",
     };
   }
   // adoptSession refuses anything that is not a real grant (requireGrant).
@@ -76,4 +91,94 @@ export async function finishSignInWithCode(
     body: JSON.stringify({ loginToken, code, deviceId }),
   });
   return { user: await adopt(res ?? {}) };
+}
+
+// ------------------------------------------------------------------- hold --
+
+const HOLD_KEY = "nella.signin.hold.v1";
+/** The longest a hold is ever picked up again (the server's code lifetime). */
+const HOLD_MAX_MS = 10 * 60_000;
+
+/** A sign-in waiting for its code: the number, the hold token and when it ends. Nothing else. */
+export interface SignInHold {
+  /** National format, 0XXXXXXXXXX. */
+  phone: string;
+  loginToken: string;
+  /** When the code stops working (ms since epoch). */
+  expiresAt: number;
+  channel: "whatsapp" | "sms";
+}
+
+const holdStore = {
+  async get(): Promise<string | null> {
+    if (isNativeShell()) return secureGet(HOLD_KEY);
+    try {
+      return sessionStorage.getItem(HOLD_KEY);
+    } catch {
+      return null;
+    }
+  },
+  async set(value: string): Promise<void> {
+    if (isNativeShell()) return secureSet(HOLD_KEY, value);
+    sessionStorage.setItem(HOLD_KEY, value);
+  },
+  async remove(): Promise<void> {
+    if (isNativeShell()) return secureRemove(HOLD_KEY);
+    try {
+      sessionStorage.removeItem(HOLD_KEY);
+    } catch {
+      /* nothing kept */
+    }
+  },
+};
+
+/** Keep the code step. Best effort: a phone that cannot store it just asks for the PIN again. */
+export async function saveSignInHold(hold: SignInHold): Promise<void> {
+  // Built field by field: only these four values are ever written (no PIN, no code).
+  const kept: SignInHold = {
+    phone: hold.phone,
+    loginToken: hold.loginToken,
+    expiresAt: hold.expiresAt,
+    channel: hold.channel === "sms" ? "sms" : "whatsapp",
+  };
+  try {
+    await holdStore.set(JSON.stringify(kept));
+  } catch {
+    /* not kept */
+  }
+}
+
+export async function clearSignInHold(): Promise<void> {
+  try {
+    await holdStore.remove();
+  } catch {
+    /* nothing more to do */
+  }
+}
+
+/** A code step that can still be finished, or null. Anything stale or odd is removed. */
+export async function loadSignInHold(now = Date.now()): Promise<SignInHold | null> {
+  let raw: string | null = null;
+  try {
+    raw = await holdStore.get();
+  } catch {
+    raw = null;
+  }
+  if (!raw) return null;
+  let v: Partial<Record<keyof SignInHold, unknown>> | null = null;
+  try {
+    v = JSON.parse(raw) as Partial<Record<keyof SignInHold, unknown>>;
+  } catch {
+    v = null;
+  }
+  const phone = typeof v?.phone === "string" && /^0[789][01]\d{8}$/.test(v.phone) ? v.phone : "";
+  const loginToken =
+    typeof v?.loginToken === "string" && /^[\w-]{20,200}$/.test(v.loginToken) ? v.loginToken : "";
+  const expiresAt = typeof v?.expiresAt === "number" ? v.expiresAt : 0;
+  // Ten seconds of slack: a code about to run out is not worth showing.
+  if (!phone || !loginToken || expiresAt - now < 10_000 || expiresAt - now > HOLD_MAX_MS) {
+    void clearSignInHold();
+    return null;
+  }
+  return { phone, loginToken, expiresAt, channel: v?.channel === "sms" ? "sms" : "whatsapp" };
 }

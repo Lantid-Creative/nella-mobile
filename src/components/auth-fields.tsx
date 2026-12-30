@@ -60,7 +60,7 @@ export function PhoneField({
         enterKeyHint="next"
         autoComplete="tel-national"
         autoFocus={autoFocus}
-        placeholder="803 123 4567"
+        placeholder="0803 123 4567"
         value={value}
         onChange={(e) => onChange(formatPhone(e.target.value))}
       />
@@ -93,6 +93,7 @@ export function DigitBoxes({
   autoFocus = true,
   autoComplete = "off",
   invalid = false,
+  keepFocus = false,
   inputRef,
 }: {
   label: string;
@@ -104,6 +105,12 @@ export function DigitBoxes({
   autoFocus?: boolean;
   autoComplete?: string;
   invalid?: boolean;
+  /**
+   * While `disabled`, keep the field focused and ignore typing instead of
+   * disabling the element: a disabled input drops focus, so the phone's
+   * keyboard closed after every wrong PIN or code and had to be tapped back.
+   */
+  keepFocus?: boolean;
   /** For callers that move focus back here themselves (e.g. after a wrong PIN). */
   inputRef?: RefObject<HTMLInputElement | null>;
 }) {
@@ -124,12 +131,16 @@ export function DigitBoxes({
         type={secret ? "password" : "text"}
         autoComplete={autoComplete}
         autoFocus={autoFocus}
-        disabled={disabled}
+        disabled={disabled && !keepFocus}
+        aria-disabled={(disabled && keepFocus) || undefined}
         maxLength={length}
         value={value}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, length))}
+        onChange={(e) => {
+          if (disabled) return;
+          onChange(e.target.value.replace(/\D/g, "").slice(0, length));
+        }}
       />
       <div className={cn("grid w-full", length === 4 ? "grid-cols-4 gap-3" : "grid-cols-6 gap-2")}>
         {boxes.map((digit, i) => {
@@ -178,13 +189,34 @@ export function DobFields({ value, onChange }: { value: string; onChange: (iso: 
   const monthRef = useRef<HTMLInputElement>(null);
   const yearRef = useRef<HTMLInputElement>(null);
 
+  // The first run is the mount, not an answer: telling the caller then made it
+  // clear the refusal it had just shown (the bank refusing the date of birth
+  // on the last sign-up step came back to this screen with no reason at all).
+  const mounted = useRef(false);
   useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
     const d = Number(day);
     const m = Number(month);
     const complete = day.length >= 1 && month.length >= 1 && year.length === 4 && d >= 1 && m >= 1;
     onChange(complete ? `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}` : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day, month, year]);
+
+  /** A whole date typed or pasted into one box ("1/1/1990", "07-03-1994"): fill all three. */
+  const whole = (raw: string): boolean => {
+    const m = /^\s*(\d{1,2})\D+(\d{1,2})\D+(\d{4})\s*$/.exec(raw);
+    if (!m) return false;
+    setDay(m[1]!);
+    setMonth(m[2]!);
+    setYear(m[3]!);
+    yearRef.current?.focus();
+    return true;
+  };
+  /** "1/" or "1 ": a separator after a digit means this part is finished. */
+  const closed = (raw: string) => /\d\D+$/.test(raw);
 
   const box = cn(
     AUTH_INPUT,
@@ -210,12 +242,13 @@ export function DobFields({ value, onChange }: { value: string; onChange: (iso: 
           autoComplete="bday-day"
           autoFocus
           placeholder="DD"
-          maxLength={2}
           value={day}
           onChange={(e) => {
+            if (whole(e.target.value)) return;
             const v = e.target.value.replace(/\D/g, "").slice(0, 2);
             setDay(v);
-            if (v.length === 2 || Number(v) > 3) monthRef.current?.focus();
+            if (v.length === 2 || Number(v) > 3 || (v && closed(e.target.value)))
+              monthRef.current?.focus();
           }}
         />,
       )}
@@ -229,12 +262,13 @@ export function DobFields({ value, onChange }: { value: string; onChange: (iso: 
           enterKeyHint="next"
           autoComplete="bday-month"
           placeholder="MM"
-          maxLength={2}
           value={month}
           onChange={(e) => {
+            if (whole(e.target.value)) return;
             const v = e.target.value.replace(/\D/g, "").slice(0, 2);
             setMonth(v);
-            if (v.length === 2 || Number(v) > 1) yearRef.current?.focus();
+            if (v.length === 2 || Number(v) > 1 || (v && closed(e.target.value)))
+              yearRef.current?.focus();
           }}
         />,
       )}

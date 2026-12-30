@@ -130,7 +130,10 @@ export function outcomeFailure(
     return {
       kind: "failure",
       title: expired ? "That quote ran out" : "This payment did not go through",
-      what: outcome.message,
+      // The card says "No money left your account." itself: not twice.
+      what:
+        outcome.message.replace(/\s*No money (?:has )?left your account\.?/gi, "").trim() ||
+        outcome.message,
       money: "not_moved",
       action: canRetry
         ? { kind: "retry", label: expired ? QUOTE_AGAIN : "Try again", say: RETRY_SAY }
@@ -140,7 +143,11 @@ export function outcomeFailure(
   }
   return {
     kind: "failure",
-    title: "We’re confirming this payment",
+    // The biller said no after the money left: it is on its way back, not lost and not "failed".
+    title:
+      outcome.state === "processing" && outcome.code === "refund_pending"
+        ? "Your money is being returned"
+        : "We’re confirming this payment",
     what: outcome.message,
     money: "checking",
     action: { kind: "open", label: "See Activity & receipts", open: "activity", say: "Activity" },

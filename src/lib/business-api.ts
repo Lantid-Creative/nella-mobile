@@ -703,10 +703,68 @@ export async function approveBusinessPayment(
   reference: string,
   pin: string,
 ): Promise<BizApprovalResult> {
-  return apiRequest<BizApprovalResult>(
-    "/api/mobile/v1/business/approve",
-    JSON_POST({ reference, pin }),
-  );
+  // The approve call sends the bank transfer before it answers, so it gets
+  // the same long limit a personal payment's execute has.
+  return apiRequest<BizApprovalResult>("/api/mobile/v1/business/approve", {
+    ...JSON_POST({ reference, pin }),
+    timeoutMs: APPROVE_TIMEOUT_MS,
+  });
+}
+
+/** As long as a personal payment's execute (api.ts EXECUTE_TIMEOUT_MS). */
+export const APPROVE_TIMEOUT_MS = 45_000;
+
+/**
+ * Where an approval stands after an answer that never came (a 5xx, a
+ * time-out, no network): the money may or may not have moved.
+ *   waiting  still waiting for the PIN: nothing was sent
+ *   sent     approved and sent
+ *   running  being sent right now
+ *   closed   turned down or expired: nothing was sent
+ *   unknown  could not be confirmed (also the server's FAILED, which is how
+ *            an unknown bank outcome is stored: never read as "not sent")
+ */
+export type BizApprovalOutcome = "waiting" | "sent" | "running" | "closed" | "unknown";
+
+export function approvalOutcomeFromStatus(status: unknown): BizApprovalOutcome {
+  switch (String(status || "").toUpperCase()) {
+    case "WAITING":
+      return "waiting";
+    case "APPROVED":
+      return "sent";
+    case "RUNNING":
+      return "running";
+    case "CANCELLED":
+    case "EXPIRED":
+      return "closed";
+    default:
+      return "unknown";
+  }
+}
+
+/**
+ * Asks the server where one approval stands. Newer servers answer
+ * `business/approval-status`; on an older one the waiting list is read
+ * instead (still listed = nothing was sent). Never throws: no answer is
+ * "unknown".
+ */
+export async function businessApprovalOutcome(reference: string): Promise<BizApprovalOutcome> {
+  try {
+    const r = await apiRequest<{ status?: unknown }>(
+      "/api/mobile/v1/business/approval-status",
+      JSON_POST({ reference }),
+    );
+    if (typeof r?.status === "string") return approvalOutcomeFromStatus(r.status);
+  } catch (e) {
+    // Only "no such action" (an older server) falls through to the list.
+    if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 400)) return "unknown";
+  }
+  try {
+    const list = await businessApprovals();
+    return list.some((a) => a.reference === reference) ? "waiting" : "unknown";
+  } catch {
+    return "unknown";
+  }
 }
 
 export async function declineBusinessPayment(reference: string): Promise<BizApprovalResult> {
@@ -753,16 +811,16 @@ export const biz = {
   withdraw: (amountMinor: number, toAccount: string, toBank: string) =>
     bizCall<BizWithdrawal>("withdrawRequest", { amountMinor, toAccount, toBank }),
   // Ask a customer to pay: a one-line invoice, sent on WhatsApp with the account to pay into.
-  requestPayment: async (customer: string, phone: string, item: string, amountMinor: number) => {
-    const inv = await bizCall<BizInvoice>("invoicesCreate", {
+  // Two steps, kept apart so a send that fails is tried again for the SAME
+  // invoice (requestPayment below made a new invoice on every retry).
+  createPaymentInvoice: (customer: string, phone: string, item: string, amountMinor: number) =>
+    bizCall<BizInvoice>("invoicesCreate", {
       customer,
       phone,
       items: [{ name: item, qty: 1, priceMinor: amountMinor }],
       dueInDays: 7,
-    });
-    await bizCall<{ status: string }>("invoicesSend", { id: inv.id });
-    return inv;
-  },
+    }),
+  sendInvoice: (id: string) => bizCall<{ status: string }>("invoicesSend", { id }),
   // Products (editing: Owner and Manager; a cashier counts stock).
   saveProduct: (p: {
     id?: string;

@@ -95,6 +95,8 @@ export type ExecuteResult = {
   /** With code "already_processed": SENT/SUCCESS, UNKNOWN/PROCESSING or FAILED. */
   status?: string;
   retryable?: boolean;
+  /** A scheduled or repeating transfer was saved for later: no money moved, no receipt. */
+  scheduled?: boolean;
 };
 
 export interface MobileBiller {

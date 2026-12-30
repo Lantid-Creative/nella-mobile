@@ -1,5 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+} from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -43,7 +50,7 @@ import { RequestsPanel } from "@/components/requests-panel";
 import { TopupsPanel } from "@/components/topups-panel";
 import { ScheduledPanel, SupportPanel } from "@/components/menu-panels";
 import { ActivityPanel } from "@/components/activity-panel";
-import { Empty, RowsSkeleton } from "@/components/load-state";
+import { Empty, RowsSkeleton, TryAgain } from "@/components/load-state";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { BillsMorePanel } from "@/components/bills-more";
 import type { ExtraBillApproval } from "@/lib/bills-extra";
@@ -148,6 +155,18 @@ export function NellaServices({
     details: "",
   });
   const bodyRef = useRef<HTMLDivElement>(null);
+  // An approval is with the server (a recurring top-up being saved): the
+  // sheet does not close under it, by back, the X, a drag or a tap outside.
+  const locked = useRef(false);
+  const setLocked = useCallback((busy: boolean) => {
+    locked.current = busy;
+  }, []);
+  const change = (next: AppPanel | null) => {
+    if (!locked.current) onChange(next);
+  };
+  const back = () => {
+    if (!locked.current) onBack();
+  };
   const drag = useSheetDrag();
   // A "Freeze my account" chip opens the freeze right here (28 Dec 2026).
   const [freezeNow, setFreezeNow] = useState(false);
@@ -169,7 +188,7 @@ export function NellaServices({
     <Dialog
       open={panel !== null}
       onOpenChange={(open) => {
-        if (!open) onChange(null);
+        if (!open) change(null);
       }}
     >
       <DialogContent
@@ -177,7 +196,8 @@ export function NellaServices({
         onEscapeKeyDown={(event) => {
           // Back (and Escape) steps back to the view this one was opened
           // from — the profile, or the previous panel — before closing.
-          if (depth > 1) {
+          if (locked.current) event.preventDefault();
+          else if (depth > 1) {
             event.preventDefault();
             onBack();
           }
@@ -193,7 +213,7 @@ export function NellaServices({
             size="icon"
             className="h-11 w-11"
             aria-label="Back"
-            onClick={() => (depth > 0 ? onBack() : onChange(null))}
+            onClick={() => (depth > 0 ? back() : change(null))}
           >
             <ArrowLeft />
           </Button>
@@ -208,7 +228,7 @@ export function NellaServices({
             size="icon"
             className="h-11 w-11"
             aria-label="Close"
-            onClick={() => onChange(null)}
+            onClick={() => change(null)}
           >
             <X />
           </Button>
@@ -253,6 +273,7 @@ export function NellaServices({
               onStartPayment={onStartPayment}
               onRaiseLimit={onRaiseLimit}
               onAsk={onAsk}
+              onBusy={setLocked}
               openFreeze={openFreeze || freezeNow}
             />
           </ErrorBoundary>
@@ -273,8 +294,10 @@ function PanelBody({
   onStartPayment,
   onRaiseLimit,
   onAsk,
+  onBusy,
   openFreeze,
 }: {
+  onBusy?: ((busy: boolean) => void) | undefined;
   onStartPayment?: ((draft: PaymentDraft) => void) | undefined;
   onRaiseLimit?: (() => void) | undefined;
   onAsk?: ((text: string) => void) | undefined;
@@ -421,8 +444,8 @@ function PanelBody({
     return <SupportPanel reference={reference} category={supportCategory} email={SUPPORT_EMAIL} />;
   if (panel === "insights") return <InsightsPanel onChange={onChange} />;
   if (panel === "referrals") return <ReferralsPanel />;
-  if (panel === "requests") return <RequestsPanel />;
-  if (panel === "topups") return <TopupsPanel user={user} />;
+  if (panel === "requests") return <RequestsPanel onAskNella={onAsk} />;
+  if (panel === "topups") return <TopupsPanel user={user} onBusy={onBusy} />;
   return (
     <div className="space-y-4">
       <Info
@@ -480,19 +503,27 @@ function AccountPanel({
   }, [user.phone]);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [loadingBalance, setLoadingBalance] = useState(true);
   useEffect(() => {
     let active = true;
+    setLoadingBalance(true);
     fetchBalance()
       .then((b) => {
-        if (active) setBalanceMinor(b.balanceMinor);
+        if (!active) return;
+        setBalanceMinor(b.balanceMinor);
+        setError("");
       })
       .catch((e: unknown) => {
         if (active) setError(errorText(e, "Your balance could not be loaded right now."));
+      })
+      .finally(() => {
+        if (active) setLoadingBalance(false);
       });
     return () => {
       active = false;
     };
-  }, [user.phone]);
+  }, [user.phone, attempt]);
 
   const copy = async (label: string, value: string) => {
     try {
@@ -524,9 +555,18 @@ function AccountPanel({
         <Wallet className="mb-3 h-7 w-7 text-primary" />
         <p className="text-sm text-muted-foreground">Available balance</p>
         <p className="mt-1 break-all text-2xl font-extrabold tabular-nums">
-          {balanceMinor === null ? (error ? "Unavailable" : "Loading…") : naira(balanceMinor / 100)}
+          {balanceMinor === null
+            ? error && !loadingBalance
+              ? "Unavailable"
+              : "Loading…"
+            : naira(balanceMinor / 100)}
         </p>
-        {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
+        {error && balanceMinor === null && !loadingBalance && (
+          <div role="alert" className="mt-1">
+            <p className="text-xs text-destructive">{error}</p>
+            <TryAgain className="mt-2" onRetry={() => setAttempt((n) => n + 1)} />
+          </div>
+        )}
       </div>
       <p className="text-sm font-semibold">Account details for bank transfers</p>
       <dl className="space-y-3 text-sm">
@@ -752,8 +792,10 @@ function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => voi
     null,
   );
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
+    setError("");
     spending("month")
       .then((card) => {
         if (active)
@@ -782,7 +824,7 @@ function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => voi
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
 
   return (
     <div className="space-y-5">
@@ -792,8 +834,8 @@ function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => voi
       <dl className="divide-y divide-border text-sm">
         {(
           [
-            ["Money in", totals ? naira(totals.inMinor / 100) : "…"],
-            ["Money out", totals ? naira(totals.outMinor / 100) : "…"],
+            ["Money in", totals ? naira(totals.inMinor / 100) : error ? "—" : "…"],
+            ["Money out", totals ? naira(totals.outMinor / 100) : error ? "—" : "…"],
           ] as [string, string][]
         ).map(([key, value]) => (
           <div key={key} className="flex justify-between gap-3 py-3">
@@ -802,7 +844,12 @@ function InsightsPanel({ onChange }: { onChange: (panel: AppPanel | null) => voi
           </div>
         ))}
       </dl>
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && !totals && (
+        <div role="alert">
+          <p className="text-sm text-destructive">{error}</p>
+          <TryAgain className="mt-2" onRetry={() => setAttempt((n) => n + 1)} />
+        </div>
+      )}
       <StatementDownload kind="account" />
       <StatementDownload kind="card" />
       <Button variant="outline" className="h-12 w-full" onClick={() => onChange("activity")}>

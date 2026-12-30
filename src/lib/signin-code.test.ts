@@ -71,9 +71,12 @@ describe("signInWithPin", () => {
       loginToken: "hold-token-1",
       expiresIn: 600,
       message: "We sent a code to your WhatsApp.",
+      channel: "whatsapp",
     });
     expect(currentUser()).toBeNull();
-    // Neither the PIN nor the hold token is written anywhere on the phone.
+    // Signing in writes neither the PIN nor the hold token; the log-in screen
+    // keeps the hold for the code's lifetime itself (saveSignInHold, tested in
+    // src/test/fix-app-auth-profile.test.tsx), and never the PIN.
     const stored = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
     expect(stored).not.toContain("hold-token-1");
     expect(stored).not.toContain("1357");

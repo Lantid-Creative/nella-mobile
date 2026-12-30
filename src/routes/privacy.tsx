@@ -21,7 +21,7 @@ function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy in the app"
-      updated="22 December 2026"
+      updated="30 December 2026"
       intro={
         <>
           This page explains what the Nella app collects and why. Nella’s full privacy policy lives
@@ -50,7 +50,10 @@ function PrivacyPage() {
             <strong className="text-foreground">Your identity.</strong> Your name, phone number,
             date of birth and address, plus your BVN or NIN and any identity document you provide
             when your account is opened or verified. This is required by law before a Nigerian
-            account can be opened, and it is checked with the relevant registries.
+            account can be opened, and it is checked with the relevant registries. If you ask to
+            raise your limit, the proof of address and any ID photo you upload are sent for review
+            and are not kept on the phone. If you add an email address, we keep it to send what you
+            asked for by email.
           </li>
           <li>
             <strong className="text-foreground">Your account.</strong> Your Nella account number,
@@ -95,8 +98,9 @@ function PrivacyPage() {
           <li>
             <strong className="text-foreground">On this phone.</strong> Your sign-in is kept in the
             phone’s secure storage (Keychain or Keystore). The chat keeps only the plain
-            conversation on the phone — balances, receipts and full account numbers are not saved —
-            and logging out removes it.
+            conversation on the phone — balances, receipts and full account numbers are not saved.
+            Logging out keeps that conversation on this phone so it is there when you log in again;{" "}
+            <strong className="text-foreground">Clear chat</strong> in your profile removes it.
           </li>
         </ul>
       </section>
@@ -111,8 +115,12 @@ function PrivacyPage() {
           <li>To answer your support requests and keep records the law requires.</li>
         </ul>
         <p>
-          We do not sell your information, and we do not use it for advertising. We do not use your
-          data to train third-party AI models.
+          We do not sell your information. We do tell you about Nella’s own news and offers, by
+          notification, in the app, by email, SMS and WhatsApp. These are on until you switch them
+          off: open your profile, tap{" "}
+          <strong className="text-foreground">Alerts &amp; notifications</strong> and use the
+          switches under <strong className="text-foreground">News and offers</strong>. Account and
+          security alerts are separate. We do not use your data to train third-party AI models.
         </p>
       </section>
 
@@ -141,8 +149,12 @@ function PrivacyPage() {
         <p>
           You can ask for a copy of your information, ask us to correct it, withdraw a consent that
           is not required by law, or close your account. Nigerian data protection law (NDPA 2023)
-          gives you these rights; we may need to verify your identity before acting. Email{" "}
-          <span className="text-foreground">{SUPPORT_EMAIL}</span> or message us on WhatsApp.
+          gives you these rights; we may need to verify your identity before acting. To close your
+          account, open your profile, tap{" "}
+          <strong className="text-foreground">Security, PIN &amp; app lock</strong> and choose{" "}
+          <strong className="text-foreground">Delete my account</strong>. For anything else, write
+          to us in <strong className="text-foreground">Help &amp; support</strong> in the app or
+          email <span className="text-foreground">{SUPPORT_EMAIL}</span>.
         </p>
       </section>
 

@@ -37,6 +37,6 @@ export function signInError(err: unknown): string {
   if (err.code === "invalid_credentials")
     return "Wrong phone number or PIN. A few more wrong tries lock sign-in for 30 minutes — tap Forgot PIN if you’re not sure.";
   if (err.code === "no_pin")
-    return "This account has no PIN yet. Set one in your WhatsApp chat with Nella, then log in here.";
+    return "This account has no PIN yet. Tap Get help and our team will set one up with you.";
   return err.message;
 }

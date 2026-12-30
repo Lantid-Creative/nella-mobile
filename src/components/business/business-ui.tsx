@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatPhone } from "@/lib/mobile-ux";
+import { banks, type Bank } from "@/lib/api";
 
 /** An app screen: a top bar under the status bar, the content scrolling below. */
 export function BizScreen({
@@ -77,14 +78,22 @@ export function BizButton({
   busy,
   variant = "default",
   className,
+  disabled,
   ...props
 }: React.ComponentProps<typeof Button> & { busy?: boolean }) {
+  // `disabled` is set AFTER the spread: a caller's own `disabled={!ready}`
+  // must never switch a busy button back on (a second tap is a second
+  // withdrawal, payroll run, refund or invoice).
   return (
     <Button
       variant={variant}
-      className={cn("h-12 w-full rounded-2xl text-[15px] font-bold", className)}
-      disabled={busy || props.disabled}
       {...props}
+      className={cn(
+        "h-12 w-full rounded-2xl text-[15px] font-bold transition-transform active:scale-[0.98] active:brightness-95",
+        className,
+      )}
+      disabled={Boolean(busy || disabled)}
+      aria-busy={busy || undefined}
     >
       {busy ? <Loader2 className="animate-spin" /> : null}
       {children}
@@ -114,12 +123,33 @@ export function BizField({
 export const inputClass =
   "h-12 w-full rounded-xl border border-input bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-export function BizError({ text }: { text: string | null }) {
+export function BizError({
+  text,
+  onRetry,
+  retrying,
+}: {
+  text: string | null;
+  /** A failed load offers "Try again" beside its message. */
+  onRetry?: (() => void) | undefined;
+  retrying?: boolean | undefined;
+}) {
   if (!text) return null;
   return (
-    <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive">
-      {text}
-    </p>
+    <div role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive">
+      <p>{text}</p>
+      {onRetry ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="mt-2 h-11 rounded-xl border-destructive/30 bg-background text-foreground"
+          disabled={retrying}
+          onClick={onRetry}
+        >
+          {retrying ? <Loader2 className="animate-spin" /> : null}
+          Try again
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
@@ -170,4 +200,81 @@ export function whenLagos(
   } catch {
     return iso;
   }
+}
+
+/**
+ * One request at a time for a money action: a second call while the first is
+ * still out gets the SAME promise, so a double tap (or two taps inside one
+ * frame, before the button has greyed out) never sends it twice.
+ */
+export function useSingleFlight<A extends unknown[], T>(
+  fn: (...args: A) => Promise<T>,
+): (...args: A) => Promise<T> {
+  const live = useRef<Promise<T> | null>(null);
+  const latest = useRef(fn);
+  latest.current = fn;
+  return useCallback((...args: A) => {
+    if (live.current) return live.current;
+    const p = latest.current(...args).finally(() => {
+      live.current = null;
+    });
+    live.current = p;
+    return p;
+  }, []);
+}
+
+/** The bank list for a picker: a failed load is said, with a way to try again. */
+export function useBankList(open: boolean): {
+  list: Bank[];
+  loading: boolean;
+  failed: boolean;
+  retry: () => void;
+} {
+  const [list, setList] = useState<Bank[]>([]);
+  const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
+  const [attempt, setAttempt] = useState(0);
+  const have = list.length > 0;
+  useEffect(() => {
+    if (!open || have) return;
+    let live = true;
+    setState("loading");
+    void banks()
+      .then((l) => {
+        if (!live) return;
+        setList(l);
+        setState(l.length ? "idle" : "failed");
+      })
+      .catch(() => {
+        if (live) setState("failed");
+      });
+    return () => {
+      live = false;
+    };
+  }, [open, have, attempt]);
+  return {
+    list,
+    loading: state === "loading",
+    failed: state === "failed" && !have,
+    retry: () => setAttempt((n) => n + 1),
+  };
+}
+
+/** Under a bank picker whose list did not load. */
+export function BankListError({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
+  if (!failed) return null;
+  return (
+    <span role="alert" className="flex items-center justify-between gap-2 text-xs text-destructive">
+      The list of banks did not load.
+      <button
+        type="button"
+        className="min-h-11 shrink-0 px-2 font-semibold underline"
+        onClick={(e) => {
+          e.preventDefault();
+          onRetry();
+        }}
+      >
+        Try again
+      </button>
+    </span>
+  );
 }

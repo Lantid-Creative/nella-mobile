@@ -4,6 +4,8 @@ import { ArrowLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { externalClick } from "@/lib/open-external";
 import { PRIVACY_URL, SECURITY_URL, SITE_URL, SUPPORT_URL, TERMS_URL } from "@/lib/store-links";
+import { currentUser } from "@/lib/api";
+import { launchPath } from "@/lib/account-side";
 
 /**
  * Shared shell for the in-app legal pages.
@@ -16,7 +18,7 @@ import { PRIVACY_URL, SECURITY_URL, SITE_URL, SUPPORT_URL, TERMS_URL } from "@/l
  * It is laid out as an app screen, not a web document: a fixed top bar with a
  * back button below the status bar, the text scrolling under it, and links as
  * full-width rows. Back returns to wherever the page was opened from (log in,
- * sign-up, the profile), or to log in when it was opened directly.
+ * sign-up, the profile); opened directly, to the chat when signed in, else to log in.
  */
 export function LegalPage({
   title,
@@ -32,7 +34,12 @@ export function LegalPage({
   const router = useRouter();
   const back = () => {
     if (router.history.canGoBack()) router.history.back();
-    else void router.navigate({ to: "/auth", replace: true });
+    // Opened directly: a signed-in customer goes back to their chat, not to log in.
+    else
+      void router.navigate({
+        to: currentUser() ? launchPath(currentUser()) : "/auth",
+        replace: true,
+      });
   };
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground">

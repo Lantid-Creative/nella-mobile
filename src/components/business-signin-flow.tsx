@@ -3,7 +3,7 @@
 // once, and a 4-digit app PIN — then lands in their business. The same steps
 // are their "Forgot PIN?" (the server says `reset`, the copy says "Set a new
 // PIN"). Everything typed stays in this component's memory.
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, LockKeyhole, RotateCw } from "lucide-react";
 import type { PublicUser } from "@/lib/api";
 import {
@@ -60,6 +60,19 @@ export function BusinessSignInFlow({
   const [resendAt, setResendAt] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const index = ORDER.indexOf(step);
+  // After a wrong code or a refused PIN the boxes were disabled while the
+  // request was out, which dropped focus (and the keyboard): put it back once
+  // they are enabled again.
+  const codeRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy) {
+      if (step === "code") codeRef.current?.focus();
+      else if (step === "pinConfirm") confirmRef.current?.focus();
+    }
+    wasBusy.current = busy;
+  }, [busy, step]);
 
   useEffect(() => {
     if (step !== "code") return;
@@ -329,6 +342,7 @@ export function BusinessSignInFlow({
                 value={code}
                 autoComplete="one-time-code"
                 disabled={busy}
+                inputRef={codeRef}
                 invalid={Boolean(error) && !code}
                 onChange={(v) => {
                   setCode(v);
@@ -382,6 +396,7 @@ export function BusinessSignInFlow({
               length={4}
               secret
               disabled={busy}
+              inputRef={confirmRef}
               value={pinConfirm}
               invalid={Boolean(error) && !pinConfirm}
               onChange={(v) => {

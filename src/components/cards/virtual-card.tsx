@@ -48,16 +48,20 @@ import {
   type CardDesign,
   type CardSecrets,
 } from "@/lib/api-v2";
+import { ApiError, currentUser } from "@/lib/api";
 import type {
   AppScreen,
   CardContext,
+  CardIssueState,
   CardTransactionsCard as CardTransactionsData,
   CardTxn,
+  FailureCard,
   VirtualCardCard as VirtualCardData,
   VirtualCardInfo,
 } from "@/lib/cards";
 import { CARD_STYLES, resolveDesign, type CardEdition } from "@/lib/card-designs";
 import { setSecureScreen } from "@/lib/secure-screen";
+import { balanceChanged } from "@/lib/money-requests";
 import { cn } from "@/lib/utils";
 import {
   ActionButton,
@@ -81,6 +85,94 @@ import {
   useCopy,
   type FlowOutcome,
 } from "./parts";
+
+// ---------------------------------------------------------------------------
+// A creation whose answer was lost, and server words written for WhatsApp
+
+/** How long the app keeps "Get my card" locked and re-reads the card after a lost answer. */
+export const ISSUE_CONFIRM_MS = 120_000;
+export const ISSUE_POLL_MS = 5_000;
+
+/**
+ * What this session knows about a card creation that did not plainly finish.
+ * Kept outside the component so a second copy of the offer card (asking "my
+ * card" again) is locked too, and dropped when the account changes.
+ */
+const issueMemory: { phone: string | null; unknownAt: number; local: CardIssueState | null } = {
+  phone: null,
+  unknownAt: 0,
+  local: null,
+};
+function recallIssue() {
+  const phone = currentUser()?.phone ?? null;
+  if (issueMemory.phone !== phone) {
+    issueMemory.phone = phone;
+    issueMemory.unknownAt = 0;
+    issueMemory.local = null;
+  }
+  return issueMemory;
+}
+/** Forget it (the card arrived, sign-out, tests). */
+export function resetCardIssueMemory(): void {
+  issueMemory.phone = null;
+  issueMemory.unknownAt = 0;
+  issueMemory.local = null;
+}
+const confirmingNow = () => {
+  const at = recallIssue().unknownAt;
+  return at > 0 && Date.now() - at < ISSUE_CONFIRM_MS;
+};
+
+/**
+ * Card refusals are written once on the server, some of them for WhatsApp
+ * ("Say unblock my card", 'reply "support"'). In the app the same thing is a
+ * button, so the words name it.
+ */
+export function appCardWords(message: string): string {
+  return message
+    .replace(
+      /That card is blocked[^.]*\.\s*Say\s+["“”']?unblock my card["“”']?\s+first\.?/i,
+      "This card is frozen. Unfreeze it first, then move the money.",
+    )
+    .replace(/Say\s+["“”']?unblock my card["“”']?\s+first\.?/i, "Unfreeze it first.")
+    .replace(
+      /Reply\s+["“”']get a card["“”']\s+in this chat to open the secure form\.?/i,
+      "Tap Get my card to try again.",
+    )
+    .replace(/\breply\s+["“”']support["“”']/gi, (m) =>
+      m.startsWith("R") ? "Tap Get help in the menu" : "tap Get help in the menu",
+    );
+}
+
+const HAS_CARD = /already have a Nella virtual card/i;
+const MADE_AT_BANK = /created at the bank|card was created|being finished|almost ready/i;
+
+const ISSUE_WORDS: Record<CardIssueState["state"], string> = {
+  creating:
+    "Your card is being confirmed. Please don’t try again: the card price is taken only if a card is made. Nella is checking for you…",
+  confirming:
+    "The bank has not confirmed your card yet, and our team is checking. Please don’t try again: the card price is taken only if a card is made.",
+  finishing:
+    "The bank has made your card and our team is finishing the setup. You won’t be charged again, and you don’t need to try again.",
+  with_team:
+    "The bank is not letting us create your card right now, and our team is fixing it. Nothing was charged. You don’t need to try again: we’ll tell you when your card can be made.",
+};
+
+/** The server's failure card for a creation, with a title that matches what it says. */
+export function issueFailureCard(failure: FailureCard): FailureCard {
+  const what = appCardWords(failure.what);
+  if (!MADE_AT_BANK.test(failure.what)) return { ...failure, what };
+  return {
+    ...failure,
+    what,
+    title: /not created/i.test(failure.title) ? "Your card is almost ready" : failure.title,
+    // The bank has the card: asking again could only make a second one.
+    action:
+      failure.action.kind === "retry"
+        ? { kind: "open", label: "Get help", open: "support", say: "Talk to a person" }
+        : failure.action,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Card face — the SAME card the WhatsApp card page draws
@@ -353,7 +445,7 @@ export function CardFace({
           {card.status === "pending" && (
             <div className="absolute inset-0 grid place-items-center bg-black/30 backdrop-blur-[2px]">
               <span className="rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-slate-800">
-                Being created…
+                Being finished…
               </span>
             </div>
           )}
@@ -395,9 +487,13 @@ export function CardFace({
 // ---------------------------------------------------------------------------
 // Transactions list (shared with CardTransactionsCard)
 
-export function CardTxnList({ items }: { items: CardTxn[] }) {
+export function CardTxnList({ items, query }: { items: CardTxn[]; query?: string }) {
   if (!items.length)
-    return <p className="py-3 text-center text-xs text-muted-foreground">No card payments yet.</p>;
+    return (
+      <p className="py-3 text-center text-xs text-muted-foreground">
+        {query?.trim() ? `No card payments match “${query.trim()}”.` : "No card payments yet."}
+      </p>
+    );
   return (
     <ul className="divide-y divide-border">
       {items.map((t) => (
@@ -496,7 +592,7 @@ function TxnSearch({
         <SkeletonLines />
       ) : (
         <div className={cn(loading && "opacity-60 transition-opacity")}>
-          <CardTxnList items={items} />
+          <CardTxnList items={items} query={query} />
         </div>
       )}
     </div>
@@ -537,6 +633,16 @@ export function VirtualCardCard({
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [showTxns, setShowTxns] = useState(false);
+  /** The approval sheet is up in place of the amount sheet. */
+  const [approving, setApproving] = useState(false);
+  /** A creation whose answer was lost: the button stays locked while the card is re-read. */
+  const [confirming, setConfirming] = useState(confirmingNow);
+  /** The re-reading ended without a card showing up. */
+  const [checked, setChecked] = useState(false);
+  /** What the last failure said about the team or a half-made card, until the server says it itself. */
+  const [localIssue, setLocalIssue] = useState<CardIssueState | null>(() => recallIssue().local);
+  /** The amount the customer said in chat ("fund my card 5000"), used once. */
+  const [asked, setAsked] = useState(initial.ask ?? null);
   const { copied, copy, toast, showToast } = useCopy();
   // Card number, CVV and PIN: copied for a minute only.
   const copySecret = useCallback(
@@ -588,30 +694,115 @@ export function VirtualCardCard({
     };
   }, [secrets, hide]);
 
-  const refresh = async () => {
+  const refresh = async (): Promise<VirtualCardData | null> => {
     try {
-      setData(await getCard());
+      const next = await getCard();
+      setData(next);
+      return next;
     } catch {
       /* keep what we have */
+      return null;
     }
   };
 
-  const settle = async (outcome: FlowOutcome, after?: () => Promise<void>) => {
+  const rememberIssue = (issue: CardIssueState | null) => {
+    recallIssue().local = issue;
+    setLocalIssue(issue);
+  };
+  const forgetIssue = () => {
+    const memory = recallIssue();
+    memory.unknownAt = 0;
+    memory.local = null;
+    setConfirming(false);
+    setChecked(false);
+    setLocalIssue(null);
+  };
+
+  const hasCard = card !== null;
+  const serverIssue = data.issue?.state;
+  // After a lost answer (or while the server says a creation is running) the
+  // card is read again every few seconds, for a bounded time. No new quote is
+  // asked for meanwhile: a second approval could make a second card.
+  useEffect(() => {
+    if (hasCard || !(confirming || serverIssue === "creating")) return;
+    const startedAt = recallIssue().unknownAt || Date.now();
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      let next: VirtualCardData | null = null;
+      try {
+        next = await getCard();
+      } catch {
+        /* try again on the next round */
+      }
+      if (!active) return;
+      if (next) setData(next);
+      if (next?.card && next.card.status !== "terminated") {
+        forgetIssue();
+        setNote("Your card has been made.");
+        balanceChanged();
+        return;
+      }
+      if (Date.now() - startedAt >= ISSUE_CONFIRM_MS) {
+        recallIssue().unknownAt = 0;
+        setConfirming(false);
+        setChecked(true);
+        return;
+      }
+      timer = setTimeout(() => void tick(), ISSUE_POLL_MS);
+    };
+    timer = setTimeout(() => void tick(), ISSUE_POLL_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+    // forgetIssue and ctx are stable enough for this timer: they set state only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasCard, confirming, serverIssue]);
+
+  /** What a card creation ended as. An unknown answer is never an invitation to try again. */
+  const settleIssue = async (outcome: FlowOutcome) => {
     if (outcome.state === "cancelled") return;
     if (outcome.state === "done") {
+      forgetIssue();
       ctx.post(outcome.message);
-      if (after) await after();
-      else await refresh();
-      return;
-    }
-    if (outcome.state === "failed" && outcome.failure) {
-      // What happened, that nothing was charged, and the one thing to do —
-      // as its own card, with the case number when the team already has it.
-      ctx.post("", [outcome.failure]);
+      balanceChanged();
       await refresh();
       return;
     }
-    setError(outcome.message);
+    if (outcome.state === "unknown") {
+      recallIssue().unknownAt = Date.now();
+      setChecked(false);
+      setConfirming(true);
+      return;
+    }
+    const text = outcome.failure?.what ?? outcome.message;
+    if (outcome.code === "has_card" || HAS_CARD.test(text)) {
+      // Not a failure to retry: show the card they have.
+      const next = await refresh();
+      if (next?.card && next.card.status !== "terminated") {
+        forgetIssue();
+        setNote("You already have a Nella card. Here it is.");
+      } else setError(appCardWords(text));
+      return;
+    }
+    if (outcome.failure) {
+      // What happened, that nothing was charged, and the one thing to do —
+      // as its own card, with the case number when the team already has it.
+      const failure = issueFailureCard(outcome.failure);
+      ctx.post("", [failure]);
+      // Until the server says where it stands itself (GET /card `issue`), remember it here.
+      const caseRef = failure.caseRef ? { caseRef: failure.caseRef } : {};
+      if (outcome.code === "setup_pending" || MADE_AT_BANK.test(outcome.failure.what))
+        rememberIssue({ state: "finishing", message: failure.what, ...caseRef });
+      else if (outcome.code === "issue_unconfirmed" || failure.money === "checking")
+        rememberIssue({ state: "confirming", message: failure.what, ...caseRef });
+      else if (outcome.code === "with_team" || failure.action.kind === "fixing" || failure.caseRef)
+        rememberIssue({ state: "with_team", message: failure.what, ...caseRef });
+      await refresh();
+      return;
+    }
+    setError(appCardWords(outcome.message));
   };
 
   const reveal = async () => {
@@ -634,7 +825,7 @@ export function VirtualCardCard({
       // so it is never lifted afterwards: false would unprotect every screen.
       await setSecureScreen(true);
       const res = await revealCard(approval);
-      if (isRefusal(res)) throw new Error(res.message);
+      if (isRefusal(res)) throw new Error(appCardWords(res.message));
       const seconds = res.hideAfterSec > 0 ? Math.min(res.hideAfterSec, 120) : 60;
       setSecrets(res);
       setTotal(seconds);
@@ -644,9 +835,11 @@ export function VirtualCardCard({
     } catch (e: unknown) {
       hide();
       setError(
-        e instanceof Error && e.message
-          ? e.message
-          : "Card details couldn’t be shown. Please try again.",
+        e instanceof ApiError && e.status >= 500
+          ? "Card details couldn’t be shown just now. Please try again in a moment."
+          : e instanceof Error && e.message
+            ? e.message
+            : "Card details couldn’t be shown. Please try again.",
       );
     } finally {
       setBusy("");
@@ -666,20 +859,44 @@ export function VirtualCardCard({
       showToast(next ? "Card frozen" : "Card unfrozen");
       if (next) hide();
     } catch (e: unknown) {
-      setError(e instanceof Error && e.message ? e.message : errorText(e, "That didn’t work."));
+      setError(
+        appCardWords(
+          e instanceof Error && e.message ? e.message : errorText(e, "That didn’t work."),
+        ),
+      );
     } finally {
       setBusy("");
     }
   };
 
+  const openScreen = (screen: AppScreen) => {
+    if (ctx.open?.(screen)) return;
+    ctx.say(
+      screen === "account"
+        ? "Account details"
+        : screen === "upgrade"
+          ? "Upgrade my account"
+          : "Talk to a person",
+      "card",
+    );
+  };
+
+  // What stands between the customer and a new approval, the server's word first.
+  const issueState: CardIssueState | null =
+    data.issue ?? (confirming ? { state: "creating" } : localIssue);
+
   const issue = async () => {
-    if (busy) return;
+    if (busy || issueState) return;
     setBusy("issue");
     setError("");
+    setNote("");
+    setChecked(false);
     try {
       const q = await getQuote(cardIssueQuote);
       if ("error" in q) {
-        setError(q.error);
+        setError(appCardWords(q.error));
+        // The reason may be a card that exists by now, or a creation in progress.
+        void refresh();
         return;
       }
       const outcome = await approveAndExecute({
@@ -688,8 +905,26 @@ export function VirtualCardCard({
         purpose: "card_issue",
         title: "Get your Nella card",
         execute: cardIssueExecute,
+        working: "Creating your card…",
+        what: `the ${money(q.quote.totalKobo ?? data.price?.totalKobo ?? 100_000)} for your card`,
       });
-      await settle(outcome);
+      await settleIssue(outcome);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const checkAgain = async () => {
+    if (busy) return;
+    setBusy("check");
+    try {
+      const next = await refresh();
+      if (next?.card && next.card.status !== "terminated") forgetIssue();
+      // The server was read and says nothing stands in the way any more: what
+      // this phone remembered from the last failure is dropped (the server's
+      // own state and its lock are what guard a second card). A lost answer
+      // still being re-read is not dropped by a tap.
+      else if (next && !next.issue && !confirming) rememberIssue(null);
     } finally {
       setBusy("");
     }
@@ -700,24 +935,20 @@ export function VirtualCardCard({
       <NoCard
         data={data}
         busy={busy === "issue"}
+        checking={busy === "check"}
         error={error}
-        onIssue={issue}
-        onOpen={(screen) => {
-          if (ctx.open?.(screen)) return;
-          ctx.say(
-            screen === "account"
-              ? "Account details"
-              : screen === "upgrade"
-                ? "Upgrade my account"
-                : "Talk to a person",
-            "card",
-          );
-        }}
+        issue={issueState}
+        checked={checked}
+        onIssue={() => void issue()}
+        onCheck={() => void checkAgain()}
+        onOpen={openScreen}
       />
     );
 
   const frozen = card.status === "frozen";
   const pending = card.status === "pending";
+  const balanceKnown = card.balanceKnown !== false;
+  const finishing = pending ? (data.issue ?? localIssue) : null;
 
   return (
     <CardShell
@@ -726,22 +957,27 @@ export function VirtualCardCard({
       subtitle={`${card.brand} virtual · ${card.currency}`}
       right={
         <div className="flex items-center gap-1">
-          <StatusChip status={card.status} />
-          <button
-            type="button"
-            onClick={() => setFlipped((f) => !f)}
-            aria-label={flipped ? "Show the front of the card" : "Flip the card"}
-            className="tap-44 grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <RotateCw aria-hidden className="h-4 w-4" />
-          </button>
+          <StatusChip
+            status={card.status}
+            {...(pending ? { label: "Being finished", plain: true } : {})}
+          />
+          {!pending && (
+            <button
+              type="button"
+              onClick={() => setFlipped((f) => !f)}
+              aria-label={flipped ? "Show the front of the card" : "Flip the card"}
+              className="tap-44 grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <RotateCw aria-hidden className="h-4 w-4" />
+            </button>
+          )}
         </div>
       }
     >
       <div
         onClick={(e) => {
           // Taps on the copyable values don't flip the card.
-          if (!(e.target as HTMLElement).closest("button")) setFlipped((f) => !f);
+          if (!pending && !(e.target as HTMLElement).closest("button")) setFlipped((f) => !f);
         }}
         className="block w-full cursor-pointer select-none"
       >
@@ -766,10 +1002,8 @@ export function VirtualCardCard({
             <span className="text-xs font-bold tabular-nums">{left}</span>
           </ProgressRing>
           <div className="min-w-0 flex-1 text-xs">
-            <p className="font-semibold">Details hide automatically</p>
-            <p className="text-muted-foreground">
-              Tap a value to copy it for a minute. Keep these details private.
-            </p>
+            <p className="font-semibold">Tap a value to copy it</p>
+            <p className="text-muted-foreground">They hide by themselves.</p>
           </div>
           <Button variant="ghost" size="sm" className="h-8 rounded-full" onClick={hide}>
             <EyeOff /> Hide
@@ -790,17 +1024,22 @@ export function VirtualCardCard({
         </div>
       )}
       {secrets && (
+        // Never read the number, expiry or CVV aloud: say only that they are on screen.
         <div className="sr-only" aria-live="polite">
-          Card number {groupPan(secrets.pan)}, expiry {secrets.expiry}, CVV {secrets.cvv}
+          Your card details are showing for {total} seconds.
         </div>
       )}
 
       <div className="mt-3 flex items-end justify-between">
         <div>
           <p className="text-xs font-medium text-muted-foreground">Card balance</p>
-          <p className="text-xl font-extrabold tabular-nums">{money(card.balanceKobo)}</p>
+          {balanceKnown ? (
+            <p className="text-xl font-extrabold tabular-nums">{money(card.balanceKobo)}</p>
+          ) : (
+            <p className="text-sm font-bold">Unavailable just now</p>
+          )}
         </div>
-        {!secrets && (
+        {!secrets && !pending && (
           <ActionButton
             icon={Eye}
             variant="primary"
@@ -824,49 +1063,99 @@ export function VirtualCardCard({
           {error}
         </Notice>
       )}
+      {!balanceKnown && !pending && (
+        <Notice className="mt-2">
+          The bank couldn’t give your card balance just now. Your money is safe. Tap Check again in
+          a moment.
+        </Notice>
+      )}
+      {frozen && (
+        <Notice className="mt-2">
+          This card is frozen: it can’t pay or be funded. You can still move its money back to your
+          wallet.
+        </Notice>
+      )}
 
-      <ActionRow className="mt-3">
-        <ActionButton
-          icon={ArrowDownToLine}
-          disabled={pending || frozen || !!busy}
-          onClick={() => setMode("fund")}
-        >
-          Fund
-        </ActionButton>
-        <ActionButton
-          icon={ArrowUpFromLine}
-          disabled={pending || !!busy || card.balanceKobo <= 0}
-          onClick={() => setMode("withdraw")}
-        >
-          Move to wallet
-        </ActionButton>
-        <ActionButton
-          icon={frozen ? Sun : Snowflake}
-          busy={busy === "freeze"}
-          disabled={pending || (!!busy && busy !== "freeze")}
-          onClick={() => void toggleFreeze()}
-        >
-          {frozen ? "Unfreeze" : "Freeze"}
-        </ActionButton>
-        <ActionButton icon={Palette} disabled={!!busy} onClick={() => setMode("design")}>
-          Design
-        </ActionButton>
-        <ActionButton
-          icon={ReceiptText}
-          onClick={() => setShowTxns((s) => !s)}
-          label={showTxns ? "Hide card payments" : "Show card payments"}
-        >
-          Transactions
-        </ActionButton>
-        <ActionButton
-          icon={Trash2}
-          variant="danger"
-          disabled={!!busy}
-          onClick={() => setMode("close")}
-        >
-          Close card
-        </ActionButton>
-      </ActionRow>
+      {pending ? (
+        // An unfinished card: nothing to fund, show or close. Only where it stands.
+        <>
+          <Notice className="mt-3">
+            {appCardWords(finishing?.message || ISSUE_WORDS.finishing)}
+            {finishing?.caseRef ? (
+              <span className="mt-1 block font-semibold text-foreground">
+                Case {finishing.caseRef}
+              </span>
+            ) : null}
+          </Notice>
+          <ActionRow className="mt-3">
+            <ActionButton
+              icon={RotateCw}
+              busy={busy === "check"}
+              disabled={!!busy && busy !== "check"}
+              onClick={() => void checkAgain()}
+            >
+              Check again
+            </ActionButton>
+            <ActionButton onClick={() => openScreen("support")}>
+              {finishing?.caseRef ? "View case" : "Get help"}
+            </ActionButton>
+          </ActionRow>
+        </>
+      ) : (
+        <ActionRow className="mt-3">
+          <ActionButton
+            icon={ArrowDownToLine}
+            disabled={frozen || !!busy}
+            onClick={() => setMode("fund")}
+          >
+            Fund
+          </ActionButton>
+          <ActionButton
+            icon={ArrowUpFromLine}
+            // Money can always come back, frozen or not; an unread balance is not "nothing to move".
+            disabled={!!busy || (balanceKnown && card.balanceKobo <= 0)}
+            onClick={() => setMode("withdraw")}
+          >
+            Move to wallet
+          </ActionButton>
+          <ActionButton
+            icon={frozen ? Sun : Snowflake}
+            busy={busy === "freeze"}
+            disabled={!!busy && busy !== "freeze"}
+            onClick={() => void toggleFreeze()}
+          >
+            {frozen ? "Unfreeze" : "Freeze"}
+          </ActionButton>
+          <ActionButton icon={Palette} disabled={!!busy} onClick={() => setMode("design")}>
+            Design
+          </ActionButton>
+          <ActionButton
+            icon={ReceiptText}
+            onClick={() => setShowTxns((s) => !s)}
+            label={showTxns ? "Hide card payments" : "Show card payments"}
+          >
+            Transactions
+          </ActionButton>
+          {!balanceKnown && (
+            <ActionButton
+              icon={RotateCw}
+              busy={busy === "check"}
+              disabled={!!busy && busy !== "check"}
+              onClick={() => void checkAgain()}
+            >
+              Check again
+            </ActionButton>
+          )}
+          <ActionButton
+            icon={Trash2}
+            variant="danger"
+            disabled={!!busy}
+            onClick={() => setMode("close")}
+          >
+            Close card
+          </ActionButton>
+        </ActionRow>
+      )}
 
       {showTxns && (
         <div className="mt-3 border-t border-border pt-3">
@@ -883,31 +1172,56 @@ export function VirtualCardCard({
         title={mode === "withdraw" ? "Move money to your wallet" : "Fund your card"}
         description={
           mode === "withdraw"
-            ? `Up to ${money(card.balanceKobo)} can move back to your Nella wallet.`
-            : "Money moves from your Nella wallet to the card."
+            ? balanceKnown
+              ? `Up to ${money(card.balanceKobo)} can move back to your Nella wallet.`
+              : "Money moves from the card back to your Nella wallet."
+            : "Money moves from your Nella wallet to the card. No fee."
         }
-        maxNaira={mode === "withdraw" ? card.balanceKobo / 100 : undefined}
+        maxNaira={mode === "withdraw" && balanceKnown ? card.balanceKobo / 100 : undefined}
         submitLabel="Continue"
+        covered={approving}
+        initialNaira={asked && asked.action === mode ? asked.amountNaira : null}
         onSubmit={async (amountNaira) => {
           const withdraw = mode === "withdraw";
           const q = await getQuote(() =>
             withdraw ? cardWithdrawQuote(amountNaira) : cardFundQuote(amountNaira),
           );
-          if ("error" in q) return q.error;
-          setMode(null);
+          if ("error" in q) return appCardWords(q.error);
+          // The amount sheet stays behind the approval sheet: Cancel comes back
+          // to it with the amount still there, and a wrong PIN is asked again.
           setBusy("money");
+          setApproving(true);
           setError("");
           setNote("");
           try {
+            const sum = money(Math.round(amountNaira * 100));
             const outcome = await approveAndExecute({
               ctx,
               quote: q.quote,
               purpose: withdraw ? "card_withdraw" : "card_fund",
               title: withdraw ? "Move to wallet" : "Fund card",
               execute: withdraw ? cardWithdrawExecute : cardFundExecute,
+              working: withdraw ? "Moving it to your wallet…" : "Funding your card…",
+              instant: true,
+              what: withdraw ? `the ${sum} going back to your wallet` : `the ${sum} for your card`,
             });
-            await settle(outcome);
+            if (outcome.state === "cancelled") return undefined;
+            if (outcome.state === "failed" && !outcome.failure) {
+              // Refused, nothing moved: said here, with the amount kept.
+              void refresh();
+              return appCardWords(outcome.message);
+            }
+            setMode(null);
+            setAsked(null);
+            if (outcome.state === "failed" && outcome.failure) ctx.post("", [outcome.failure]);
+            else {
+              // Done, or still being confirmed: both are said in the chat, neither as a failure.
+              ctx.post(outcome.message);
+              balanceChanged();
+            }
+            await refresh();
           } finally {
+            setApproving(false);
             setBusy("");
           }
           return undefined;
@@ -937,22 +1251,35 @@ export function VirtualCardCard({
             title: "Close your card",
             lines: [
               { label: "Card", value: `•••• ${card.last4}` },
-              { label: "Back to wallet", value: money(card.balanceKobo) },
+              {
+                label: "Back to wallet",
+                value: balanceKnown ? money(card.balanceKobo) : "Whatever is on the card",
+              },
             ],
             pinOnly: true,
           });
           if (!approval) return "";
+          let swept: number | undefined;
           try {
             const res = await terminateCard(approval);
-            if (!res.ok) return res.message || "The card couldn’t be closed.";
+            if (!res.ok) return appCardWords(res.message || "The card couldn’t be closed.");
+            swept = res.refundedKobo;
           } catch (e: unknown) {
+            if (e instanceof ApiError && (e.status === 0 || e.status >= 500)) {
+              // The answer was lost: the card may be closed. Read it again, never assume.
+              void refresh();
+              return "We couldn’t confirm that the card closed. Check your card in a minute before trying again.";
+            }
             return errorText(e, "The card couldn’t be closed. Please try again.");
           }
           hide();
           setMode(null);
+          // The server's own figure for what went back, when it sends one.
+          const back = swept ?? (balanceKnown ? card.balanceKobo : 0);
           ctx.post(
-            `Your card •••• ${card.last4} is closed. ${money(card.balanceKobo)} goes back to your wallet.`,
+            `Your card •••• ${card.last4} is closed.${back > 0 ? ` ${money(back)} goes back to your wallet.` : ""}`,
           );
+          balanceChanged();
           await refresh().then(() =>
             setData((d) => (d.card?.id === card.id ? { ...d, card: null } : d)),
           );
@@ -973,18 +1300,28 @@ const CHECK_ACTION: Partial<Record<AppScreen, string>> = {
 function NoCard({
   data,
   busy,
+  checking,
   error,
+  issue,
+  checked,
   onIssue,
+  onCheck,
   onOpen,
 }: {
   data: VirtualCardData;
   busy: boolean;
+  checking: boolean;
   error: string;
+  /** A creation still being confirmed, finished or with the team: no new approval meanwhile. */
+  issue: CardIssueState | null;
+  /** The re-reading after a lost answer ended without a card. */
+  checked: boolean;
   onIssue: () => void;
+  onCheck: () => void;
   onOpen: (screen: AppScreen) => void;
 }) {
   const price = data.price;
-  const checks = data.checks ?? [];
+  const checks = issue ? [] : (data.checks ?? []);
   const unmet = checks.some((c) => !c.ok);
   // The server's reason is one of the checklist hints when the list is shown.
   const reasonShown = checks.some((c) => !c.ok && c.hint === data.reason);
@@ -1006,12 +1343,10 @@ function NoCard({
         <li>• Netflix, Spotify, Apple, Jumia and most online stores</li>
         <li>• Freeze it any time; only you can see the details</li>
       </ul>
-      {price && (
+      {price && price.totalKobo > 0 && (
+        // One price, one line: what leaves the wallet, once.
         <dl className="mt-3 rounded-xl bg-muted px-3 py-1.5">
-          <Row label="Card fee">{money(price.feeKobo)}</Row>
-          <Row label="Bank fee">{money(price.bankFeeKobo)}</Row>
-          <div className="border-t border-border" />
-          <Row label="Total">{money(price.totalKobo)}</Row>
+          <Row label="Card price, paid once">{money(price.totalKobo)}</Row>
         </dl>
       )}
       {checks.length > 0 && (
@@ -1043,7 +1378,7 @@ function NoCard({
                         {check.hint}
                       </p>
                     )}
-                    {!check.ok && open && CHECK_ACTION[open] && (
+                    {!check.ok && open && CHECK_ACTION[open] ? (
                       <Button
                         type="button"
                         variant="outline"
@@ -1052,7 +1387,17 @@ function NoCard({
                       >
                         {CHECK_ACTION[open]}
                       </Button>
-                    )}
+                    ) : !check.ok && check.key === "identity" ? (
+                      // Nothing the customer can fix alone: the team can.
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="mt-2 h-11 rounded-xl px-4 text-xs font-semibold"
+                        onClick={() => onOpen("support")}
+                      >
+                        Get help
+                      </Button>
+                    ) : null}
                   </div>
                 </li>
               );
@@ -1060,7 +1405,7 @@ function NoCard({
           </ul>
         </div>
       )}
-      {!data.eligible && data.reason && !reasonShown && (
+      {!issue && !data.eligible && data.reason && !reasonShown && (
         <Notice className="mt-3">{data.reason}</Notice>
       )}
       {error && (
@@ -1068,16 +1413,74 @@ function NoCard({
           {error}
         </Notice>
       )}
-      <Button
-        className="mt-3 h-11 w-full rounded-xl font-bold"
-        disabled={!data.eligible || unmet || busy}
-        onClick={onIssue}
-      >
-        {busy ? <RotateCw className="animate-spin" /> : <CreditCard />}
-        {busy ? "Preparing…" : "Get my card"}
-      </Button>
+      {issue ? (
+        // No "Get my card" here: a second approval could make a second card.
+        <>
+          <Notice className="mt-3">
+            {issue.state === "creating" && (
+              <RotateCw aria-hidden className="mr-1.5 inline h-3.5 w-3.5 animate-spin" />
+            )}
+            {appCardWords(issue.message || ISSUE_WORDS[issue.state])}
+            {issue.caseRef ? (
+              <span className="mt-1 block font-semibold text-foreground">Case {issue.caseRef}</span>
+            ) : null}
+          </Notice>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 flex-1 rounded-xl text-xs font-semibold"
+              disabled={checking}
+              onClick={onCheck}
+            >
+              <RotateCw className={cn(checking && "animate-spin")} />
+              {checking ? "Checking…" : "Check again"}
+            </Button>
+            {issue.state !== "creating" && (
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 flex-1 rounded-xl text-xs font-semibold"
+                onClick={() => onOpen("support")}
+              >
+                {issue.caseRef ? "View case" : "Get help"}
+              </Button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          {checked && (
+            <Notice className="mt-3">
+              Nella checked for 2 minutes and no new card has appeared. Before trying again, look at
+              your balance: if the card price has not left your wallet, no card was made.
+            </Notice>
+          )}
+          <Button
+            className="mt-3 h-11 w-full rounded-xl font-bold"
+            disabled={!data.eligible || unmet || busy}
+            onClick={onIssue}
+          >
+            {busy ? <RotateCw className="animate-spin" /> : <CreditCard />}
+            {busy ? "Getting the price…" : "Get my card"}
+          </Button>
+        </>
+      )}
     </CardShell>
   );
+}
+
+/** Designs under their style ("Premium Curve", "Minimal Signature"), in the server's order. */
+export function groupDesigns(designs: CardDesign[]): { name: string; items: CardDesign[] }[] {
+  const groups: { name: string; items: CardDesign[] }[] = [];
+  for (const d of designs) {
+    const id = d.style.includes(":") ? d.style.split(":")[0] : "";
+    const name = CARD_STYLES.find((s) => s.id === id)?.name ?? "";
+    const group = groups.find((g) => g.name === name);
+    if (group) group.items.push(d);
+    else groups.push({ name, items: [d] });
+  }
+  return groups;
 }
 
 function DesignSheet({
@@ -1129,30 +1532,43 @@ function DesignSheet({
         </div>
       )}
       {designs && (
-        <div role="radiogroup" aria-label="Card designs" className="mt-4 grid grid-cols-4 gap-2">
-          {designs.map((d) => (
-            <button
-              key={d.style}
-              type="button"
-              role="radio"
-              aria-checked={picked === d.style}
-              onClick={() => setPicked(d.style)}
-              className={cn(
-                "flex flex-col items-center gap-1 rounded-xl p-1 text-xs font-semibold capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                picked === d.style && "bg-primary/10 text-primary",
+        <div role="radiogroup" aria-label="Card designs" className="mt-4 space-y-3">
+          {groupDesigns(designs).map((group) => (
+            <div key={group.name || "designs"}>
+              {/* The style name tells "Classic Blue" (curve) from "Classic Blue" (minimal). */}
+              {group.name && (
+                <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{group.name}</p>
               )}
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  "block w-full rounded-md ring-offset-2 ring-offset-background",
-                  picked === d.style && "ring-2 ring-primary",
-                )}
-              >
-                <CardFace card={{ ...card, status: "active" }} design={d.style} compact />
-              </span>
-              <span className="truncate">{d.name}</span>
-            </button>
+              <div className="grid grid-cols-3 gap-2">
+                {group.items.map((d) => (
+                  <button
+                    key={d.style}
+                    type="button"
+                    role="radio"
+                    aria-checked={picked === d.style}
+                    aria-label={group.name ? `${d.name}, ${group.name}` : d.name}
+                    onClick={() => setPicked(d.style)}
+                    className={cn(
+                      "flex min-w-0 flex-col items-center gap-1 rounded-xl p-1.5 text-xs font-semibold capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      picked === d.style && "bg-primary/10 text-primary",
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "block w-full rounded-md ring-offset-2 ring-offset-background",
+                        picked === d.style && "ring-2 ring-primary",
+                      )}
+                    >
+                      <CardFace card={{ ...card, status: "active" }} design={d.style} compact />
+                    </span>
+                    <span className="line-clamp-2 w-full text-center leading-tight [overflow-wrap:anywhere]">
+                      {d.name}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
           ))}
         </div>
       )}
@@ -1212,9 +1628,11 @@ function CloseSheet({
     >
       <div className="space-y-3 text-sm">
         <Notice tone="error">
-          {card.balanceKobo > 0
-            ? `${money(card.balanceKobo)} on the card returns to your Nella wallet. Subscriptions on this card will stop working.`
-            : "Subscriptions on this card will stop working."}
+          {card.balanceKnown === false
+            ? "Any money on the card returns to your Nella wallet. Subscriptions on this card will stop working."
+            : card.balanceKobo > 0
+              ? `${money(card.balanceKobo)} on the card returns to your Nella wallet. Subscriptions on this card will stop working.`
+              : "Subscriptions on this card will stop working."}
         </Notice>
         <label className="block text-xs font-semibold">
           Type CLOSE to confirm

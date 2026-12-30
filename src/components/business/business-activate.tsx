@@ -4,7 +4,7 @@
 // phone must have confirmed the business WhatsApp code once (as for opening a
 // business); No tells our team to check the number. The PIN lives only in
 // this component until the answer and is cleared after every try.
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Building2, CheckCircle2 } from "lucide-react";
 import { activateBusiness, type BizActivation } from "@/lib/business-api";
 import { activationErrorView } from "@/lib/business-setup";
@@ -36,6 +36,11 @@ export function ActivationCard({
   const [error, setError] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
   const pinRef = useRef<HTMLInputElement>(null);
+  // Focus goes back to the PIN only once the boxes are enabled again.
+  const [refocus, setRefocus] = useState(0);
+  useEffect(() => {
+    if (refocus && !busy) pinRef.current?.focus();
+  }, [refocus, busy]);
   const a = activation;
 
   const yes = async (value: string) => {
@@ -50,7 +55,7 @@ export function ActivationCard({
       setPin("");
       const v = activationErrorView(e);
       setError(v.message);
-      if (v.action === "pin") pinRef.current?.focus();
+      if (v.action === "pin") setRefocus((n) => n + 1);
       else if (v.action === "locked") setLocked(true);
       else if (v.action === "code") setStage("code");
       else if (v.action === "open") onOpen(a.businessId);

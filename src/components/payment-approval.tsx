@@ -30,6 +30,8 @@ const DETAIL_ROWS = [
   "Bank",
   "Provider",
   "Plan / package",
+  "Item",
+  "Address",
   "Narration",
   "When",
   "Repeats",
@@ -37,6 +39,10 @@ const DETAIL_ROWS = [
   "Total",
   "Reference",
 ];
+
+/** The ID a betting, internet or exam purchase goes to ("Sportybet user ID"…, src/lib/bills-extra.ts). */
+const BILL_ID_ROW =
+  / (?:user|customer) ID$|^Smile account number$|^JAMB profile code$|^Phone number to link the PIN to$/;
 
 /** What a biometric approval can come back with, on top of a payment outcome. */
 export type BiometricOutcome =
@@ -56,7 +62,20 @@ export function PaymentApproval({
   onApproveBiometric,
   onRequote,
   onFailed,
+  instant,
+  warning,
+  onForgotPin,
 }: {
+  /**
+   * Something the customer must read before the PIN — the server's "you just
+   * sent this same amount to this person" — shown inside the sheet, where the
+   * decision is made, not in the chat underneath it.
+   */
+  warning?: string | undefined;
+  /** "Forgot PIN?" after a refused PIN: leaves the sheet for the PIN reset. Nothing is sent. */
+  onForgotPin?: (() => void) | undefined;
+  /** It replaces the "getting it ready" sheet, which is already up: no second slide-in. */
+  instant?: boolean | undefined;
   /**
    * The quote ran out (its three minutes, or the server said so): one tap
    * prices the SAME details again. Only what the customer typed is reused —
@@ -261,6 +280,16 @@ export function PaymentApproval({
     : [row("Provider"), row("Phone number") ?? row("Meter number") ?? row("Smartcard number")]
         .filter(Boolean)
         .join(" · ");
+  // What is being bought and exactly where it goes, in sight at the PIN: the
+  // plan, the betting or internet ID, and the meter's address.
+  const idRow = receipt.rows.find(([key]) => BILL_ID_ROW.test(key));
+  const toDetails = [
+    row("Plan / package"),
+    idRow ? `${idRow[0]}: ${idRow[1]}` : undefined,
+    name && row("Meter number") ? `Meter ${row("Meter number")}` : undefined,
+    name && row("Smartcard number") ? `Smartcard ${row("Smartcard number")}` : undefined,
+    row("Address"),
+  ].filter(Boolean);
   const status = checking
     ? "We couldn’t confirm your payment yet — checking with Nella. Don’t close the app or send it again."
     : slow
@@ -284,7 +313,10 @@ export function PaymentApproval({
         if (!open) close();
       }}
     >
-      <DialogContent className="nella-approval left-0 top-auto bottom-0 max-h-[calc(var(--app-height,100dvh)-1rem)] overflow-y-auto translate-x-0 translate-y-0 rounded-t-3xl px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-6 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
+      <DialogContent
+        overlayClassName={instant ? "nella-instant-overlay" : undefined}
+        className={`${instant ? "nella-instant " : ""}nella-approval left-0 top-auto bottom-0 max-h-[calc(var(--app-height,100dvh)-1rem)] overflow-y-auto translate-x-0 translate-y-0 rounded-t-3xl px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-6 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl`}
+      >
         <SheetGrabber className="absolute left-1/2 top-0 h-6 w-32 -translate-x-1/2" />
         <div className="pr-12">
           <LockKeyhole className="mb-3 h-6 w-6 text-primary" />
@@ -301,6 +333,11 @@ export function PaymentApproval({
             {total ?? naira(receipt.amount)}
           </p>
           {to && <p className="mt-1 break-words text-sm font-semibold">To {to}</p>}
+          {toDetails.map((line) => (
+            <p key={line} className="mt-0.5 break-words text-xs text-muted-foreground">
+              {line}
+            </p>
+          ))}
           {fee && fee !== naira(0) && (
             <p className="mt-0.5 text-xs text-muted-foreground">
               {naira(receipt.amount)} + {fee} fee
@@ -311,12 +348,20 @@ export function PaymentApproval({
               {[when ? `Sends ${when}` : "", repeats ?? ""].filter(Boolean).join(" · ")}
             </p>
           )}
-          {typeof expiresAt === "number" && !expired && !busy && (
+          {typeof expiresAt === "number" && !expired && !busy && !finished && (
             <p className="mt-2 text-xs text-muted-foreground" aria-live="off">
               This quote holds for {countdownLabel(expiresAt - now)}
             </p>
           )}
         </div>
+        {warning && !finished && !expired && (
+          <p
+            role="alert"
+            className="rounded-xl border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-foreground"
+          >
+            {warning}
+          </p>
+        )}
         {(expired || ranOut) && onRequote && !busy && (
           <div className="space-y-2">
             <p role="status" className="text-sm font-semibold">
@@ -375,7 +420,8 @@ export function PaymentApproval({
             {note && (
               <p className="rounded-xl bg-secondary px-3 py-2 text-sm text-foreground">{note}</p>
             )}
-            <div className="space-y-3">
+            {/* A payment that failed for good asks for no more PINs: only what happened. */}
+            <div className={finished ? "hidden" : "space-y-3"}>
               <p className="text-center text-sm font-semibold">Enter your 4-digit PIN</p>
               <div key={shake} className={shake ? "pin-shake" : undefined}>
                 <DigitBoxes
@@ -385,6 +431,9 @@ export function PaymentApproval({
                   inputRef={pinRef}
                   value={pin}
                   disabled={locked}
+                  // While it sends, the field keeps its focus (and the phone
+                  // its keyboard) so a wrong PIN can be typed again at once.
+                  keepFocus={busy && !finished && !expired}
                   invalid={Boolean(error)}
                   autoFocus={!canBiometric}
                   onChange={(value) => {
@@ -395,19 +444,40 @@ export function PaymentApproval({
                 />
               </div>
             </div>
-            <p role="status" className="flex items-start gap-1.5 text-xs text-muted-foreground">
-              {busy && <Loader2 className="mt-px h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />}
-              {status}
-            </p>
+            {!finished && (
+              <p role="status" className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                {busy && (
+                  <Loader2 className="mt-px h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+                )}
+                {status}
+              </p>
+            )}
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}
               </p>
             )}
-            <Button type="submit" disabled={locked || pin.length !== 4} className="h-12 w-full">
-              {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ShieldCheck />}
-              {busy ? "Sending…" : "Confirm payment"}
-            </Button>
+            {error && onForgotPin && !busy && !ranOut && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-11 w-full font-semibold text-primary"
+                onClick={() => {
+                  if (busyRef.current) return;
+                  setPin("");
+                  finalFailure.current = null;
+                  onForgotPin();
+                }}
+              >
+                Forgot PIN?
+              </Button>
+            )}
+            {!finished && (
+              <Button type="submit" disabled={locked || pin.length !== 4} className="h-12 w-full">
+                {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ShieldCheck />}
+                {busy ? "Sending…" : "Confirm payment"}
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -425,7 +495,7 @@ export function PaymentApproval({
           </summary>
           <dl className="space-y-2 pb-3 text-sm">
             {receipt.rows
-              .filter(([key]) => DETAIL_ROWS.includes(key))
+              .filter(([key]) => DETAIL_ROWS.includes(key) || BILL_ID_ROW.test(key))
               .map(([key, value]) => (
                 <div key={key} className="flex justify-between gap-3">
                   <dt className="text-muted-foreground">{key}</dt>
@@ -434,6 +504,76 @@ export function PaymentApproval({
               ))}
           </dl>
         </details>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** After this long the "getting it ready" sheet offers a way back to chat. */
+export const PREPARING_SLOW_MS = 6000;
+
+/**
+ * Shown the instant "Approve payment" is tapped, while the bank confirms the
+ * recipient and the server prices the payment. It asks for nothing: the PIN
+ * pad only appears with the real quote, in the sheet that replaces this one.
+ */
+export function PaymentPreparing({
+  title,
+  amount,
+  onLeave,
+}: {
+  title: string;
+  amount: number;
+  /** Offered only once the wait has run long: go back to chat, nothing approved. */
+  onLeave?: (() => void) | undefined;
+}) {
+  // A slow bank must never trap the customer behind a sheet with no way out.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), PREPARING_SLOW_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <Dialog open>
+      <DialogContent
+        showCloseButton={false}
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onPointerDownOutside={(event) => event.preventDefault()}
+        onInteractOutside={(event) => event.preventDefault()}
+        className="nella-approval left-0 top-auto bottom-0 max-h-[calc(var(--app-height,100dvh)-1rem)] overflow-y-auto translate-x-0 translate-y-0 rounded-t-3xl px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-6 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl"
+      >
+        <div className="pr-12">
+          <LockKeyhole className="mb-3 h-6 w-6 text-primary" />
+          <DialogTitle>Approve payment</DialogTitle>
+          <DialogDescription className="mt-2">
+            Getting your payment ready. Your PIN comes next.
+          </DialogDescription>
+        </div>
+        <div className="border-y border-border py-4">
+          <p className="text-xs font-semibold text-muted-foreground">{title}</p>
+          {amount > 0 && (
+            <p className="mt-1 break-all text-3xl font-extrabold tabular-nums">{naira(amount)}</p>
+          )}
+          <p role="status" className="mt-2 flex items-center gap-1.5 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
+            {slow
+              ? "The bank is taking longer than usual. Nothing has been sent."
+              : "Confirming the details and the total…"}
+          </p>
+        </div>
+        {slow && onLeave && (
+          <Button type="button" variant="outline" className="h-11 w-full" onClick={onLeave}>
+            Back to chat
+          </Button>
+        )}
+        <div aria-hidden className="space-y-3 opacity-40">
+          <p className="text-center text-sm font-semibold">Enter your 4-digit PIN</p>
+          <div className="flex justify-center gap-3">
+            {[0, 1, 2, 3].map((i) => (
+              <span key={i} className="h-14 w-12 rounded-xl border border-border bg-secondary" />
+            ))}
+          </div>
+        </div>
       </DialogContent>
     </Dialog>
   );

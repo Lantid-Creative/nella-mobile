@@ -5,7 +5,7 @@
 // anything: the server's quote does, and the PIN sheet the chat already uses
 // moves the money. A provider is listed only when the server offers it.
 import { useEffect, useState } from "react";
-import { ArrowRight, BadgeCheck, GraduationCap, Ticket, Wifi } from "lucide-react";
+import { ArrowRight, BadgeCheck, GraduationCap, Loader2, Ticket, Wifi } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiError, billItems, quoteBill, type MobileBiller, type MobileBillItem } from "@/lib/api";
 import { billBillersV2, validateBillV2 } from "@/lib/api-v2";
@@ -54,6 +54,7 @@ export function BillsMorePanel({
   const [categories, setCategories] = useState<ExtraBillCategory[] | null>(null);
   const [category, setCategory] = useState<ExtraBillCategory | null>(ask?.category ?? null);
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -68,9 +69,23 @@ export function BillsMorePanel({
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
 
-  if (error && !categories) return <Notice title="Bills unavailable" text={error} />;
+  if (error && !categories)
+    return (
+      <div className="space-y-2">
+        <Notice title="Bills unavailable" text={`${error} Nothing was charged.`} />
+        <Button
+          className="h-12 w-full"
+          onClick={() => {
+            setError("");
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Try again
+        </Button>
+      </div>
+    );
   if (!categories) return <Loading label="Loading bills" />;
   if (category && categories.includes(category))
     return (
@@ -208,7 +223,8 @@ function CategoryFlow({
     if (!biller || !item) return;
     const id = cleanBillId(category, customerId);
     if (id.length < 3) {
-      setError(`Enter the ${idLabel.charAt(0).toLowerCase()}${idLabel.slice(1)}.`);
+      // "Sportybet user ID" keeps its capital; "Phone number…" reads as a sentence.
+      setError(`Enter the ${/^Phone\b/.test(idLabel) ? `p${idLabel.slice(1)}` : idLabel}.`);
       return;
     }
     setCustomerId(id);
@@ -304,6 +320,12 @@ function CategoryFlow({
               </Button>
             ))}
           </div>
+          {busy && biller ? (
+            <p role="status" className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
+              Loading {biller.name}…
+            </p>
+          ) : null}
         </div>
       ) : null}
 

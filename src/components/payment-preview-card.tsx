@@ -6,6 +6,9 @@ import type { PaymentField } from "@/lib/chat-payments";
 import type { ReceiptPreview } from "@/lib/app-provisions";
 import { naira } from "@/lib/chat-store";
 
+/** Rows shown for information: the name comes from the bank, the schedule from the request. */
+const READ_ONLY_ROWS = ["Account name", "When", "Repeats"];
+
 export function PaymentPreviewCard({
   receipt,
   onEdit,
@@ -45,6 +48,8 @@ export function PaymentPreviewCard({
           .filter(([key]) =>
             [
               "Recipient account",
+              // Nella to Nella: the phone being paid, with its own pencil.
+              "Recipient phone",
               "Phone number",
               "Meter number",
               "Smartcard number",
@@ -53,14 +58,18 @@ export function PaymentPreviewCard({
               "Narration",
               "Plan / package",
               "Account name",
+              // A scheduled or repeating transfer says so before it is approved.
+              "When",
+              "Repeats",
             ].includes(key),
           )
           .map(([key, value]) => (
             <div key={key} className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">{key}</dt>
               <dd className="flex min-w-0 items-center gap-1 text-right font-semibold">
-                <span className="min-w-0 break-all">{value}</span>
-                {onEdit && key !== "Account name" && (
+                {/* Words wrap between words; only a long number breaks inside. */}
+                <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
+                {onEdit && !READ_ONLY_ROWS.includes(key) && (
                   <Button
                     variant="ghost"
                     size="icon"

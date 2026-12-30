@@ -4,17 +4,21 @@ import { ArrowDownLeft, ArrowUpRight, Banknote, Send, ShieldCheck } from "lucide
 import {
   approveBusinessPayment,
   biz,
+  businessApprovalOutcome,
   businessApprovals,
   declineBusinessPayment,
   naira,
   type BizApproval,
+  type BizApprovalOutcome,
+  type BizInvoice,
   type BizRole,
 } from "@/lib/business-api";
-import { banks, type Bank } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { DigitBoxes } from "@/components/auth-fields";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import {
+  BankListError,
   BizButton,
   BizCard,
   BizEmpty,
@@ -23,6 +27,8 @@ import {
   BizLoading,
   errorWords,
   inputClass,
+  useBankList,
+  useSingleFlight,
   whenLagos,
 } from "./business-ui";
 import { BankAccountPrompt } from "./business-bank";
@@ -49,10 +55,22 @@ export function MoneyTab({
   /** The business bank account's opening (owner). */
   onOpenBank: () => void;
 }) {
-  const wallet = useQuery({ queryKey: ["biz", businessId, "wallet"], queryFn: biz.wallet });
+  const wallet = useQuery({
+    queryKey: ["biz", businessId, "wallet"],
+    queryFn: biz.wallet,
+    // One more try, then say so with a way to try again (not ten seconds of spinner).
+    retry: 1,
+  });
   const [withdrawing, setWithdrawing] = useState(false);
   if (wallet.isLoading) return <BizLoading />;
-  if (wallet.error) return <BizError text={errorWords(wallet.error)} />;
+  if (wallet.error && !wallet.data)
+    return (
+      <BizError
+        text={errorWords(wallet.error)}
+        onRetry={() => void wallet.refetch()}
+        retrying={wallet.isFetching}
+      />
+    );
   const w = wallet.data!;
   if (!w.accountNo) {
     return (
@@ -131,178 +149,359 @@ export function MoneyTab({
   );
 }
 
+/** "12 people, December salaries" for a run; the payee and masked account otherwise. */
+export function approvalPayeeWords(a: BizApproval): string {
+  if (a.bulk) {
+    const people = /^\d+\s+(people|person)$/i.test(a.toBank.trim()) ? a.toBank.trim() : "";
+    return [people, a.toName].filter(Boolean).join(", ") || "a bulk payout";
+  }
+  return `${a.toName || "the payee"} (${a.toBank} ··${a.toAccountLast4})`;
+}
+
 /** Payments waiting for this owner's PIN: withdrawals, bulk payouts, refunds, plan payments. */
 export function Approvals({ businessId }: { businessId: string }) {
+  const [approving, setApproving] = useState<BizApproval | null>(null);
+  // The tapped card shows it was pressed for one painted frame before the PIN
+  // sheet (a heavy first render on a slow phone) starts to mount.
+  const [opening, setOpening] = useState<string | null>(null);
   const q = useQuery({
     queryKey: ["biz", businessId, "approvals"],
     queryFn: businessApprovals,
-    refetchInterval: 30_000,
+    // The list holds only WAITING approvals: the one being paid drops out of
+    // it, so it is not refreshed under an open PIN sheet.
+    refetchInterval: approving ? false : 30_000,
+    refetchOnWindowFocus: !approving,
   });
-  const [approving, setApproving] = useState<BizApproval | null>(null);
   // Declining cannot be undone (whoever asked starts again): one more tap.
   const [declining, setDeclining] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const qc = useQueryClient();
+  const declineOnce = useSingleFlight((reference: string) => declineBusinessPayment(reference));
   const decline = useMutation({
-    mutationFn: (reference: string) => declineBusinessPayment(reference),
-    onSuccess: () => setDeclining(null),
+    mutationFn: declineOnce,
+    onSuccess: (r) => {
+      setDeclining(null);
+      setNotice(
+        r.message || (r.ok ? "Turned down. Nothing left the account." : "It was not turned down."),
+      );
+    },
     onSettled: () => void qc.invalidateQueries({ queryKey: ["biz", businessId] }),
   });
+  const openPin = (a: BizApproval) => {
+    if (opening || approving) return;
+    setNotice(null);
+    setOpening(a.reference);
+    afterPaint(() => {
+      setApproving(a);
+      setOpening(null);
+    });
+  };
   const list = q.data || [];
-  if (!list.length) return null;
+  // The sheet is mounted whatever the list holds: a refresh that empties the
+  // list must never take the PIN sheet (or its "Done") away.
+  const sheet = (
+    <ApprovePinSheet
+      approval={approving}
+      onDone={(changed) => {
+        setApproving(null);
+        if (changed) void qc.invalidateQueries({ queryKey: ["biz", businessId] });
+      }}
+    />
+  );
+  const declineError = decline.error ? errorWords(decline.error) : null;
+  // ONE tree whatever the list holds: returning the sheet from a different
+  // place when the list is empty would remount it, and a remount in the
+  // middle of a payment throws away "Sending…" and the result.
+  const nothing = !list.length && !notice && !declineError;
   return (
-    <section className="space-y-2">
-      <h2 className="text-sm font-bold">Waiting for your PIN</h2>
-      {list.map((a) => (
-        <BizCard key={a.reference} className="space-y-2">
-          <div className="flex justify-between gap-2">
-            <div className="min-w-0">
-              <p className="truncate font-semibold">
-                {a.bulk ? a.toName || "Bulk payout" : a.toName || "Payment"}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {a.bulk ? "Bulk payout" : `${a.toBank} ··${a.toAccountLast4}`}
-                {a.startedBy ? ` · asked for by ${a.startedBy}` : ""}
-              </p>
+    <section className="space-y-2" hidden={nothing}>
+      {list.length ? <h2 className="text-sm font-bold">Waiting for your PIN</h2> : null}
+      {list.map((a) => {
+        const people = a.bulk && /^\d+\s+(people|person)$/i.test(a.toBank.trim());
+        return (
+          <BizCard key={a.reference} className="space-y-2">
+            <div className="flex justify-between gap-2">
+              <div className="min-w-0">
+                <p className="line-clamp-2 break-words font-semibold">
+                  {a.toName || (a.bulk ? "Bulk payout" : "Payment")}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {a.bulk
+                    ? people
+                      ? a.toBank.trim()
+                      : a.toName
+                        ? "Bulk payout"
+                        : "Several people"
+                    : `${a.toBank} ··${a.toAccountLast4}`}
+                  {a.startedBy ? ` · asked for by ${a.startedBy}` : ""}
+                </p>
+              </div>
+              <div className="shrink-0 text-right">
+                <p className="font-semibold">{naira(a.amountMinor)}</p>
+                {a.feeMinor ? (
+                  <p className="text-xs text-muted-foreground">+ {naira(a.feeMinor)} fee</p>
+                ) : null}
+              </div>
             </div>
-            <div className="shrink-0 text-right">
-              <p className="font-semibold">{naira(a.amountMinor)}</p>
-              {a.feeMinor ? (
-                <p className="text-xs text-muted-foreground">+ {naira(a.feeMinor)} fee</p>
-              ) : null}
-            </div>
-          </div>
-          {declining === a.reference ? (
-            <p className="text-sm text-muted-foreground">
-              Decline this payment? Nothing is sent
-              {a.startedBy ? `, and ${a.startedBy} has to ask again` : ""}.
-            </p>
-          ) : null}
-          <div className="grid grid-cols-2 gap-2">
             {declining === a.reference ? (
-              <>
-                <BizButton
-                  className="h-11"
-                  variant="destructive"
-                  busy={decline.isPending}
-                  onClick={() => decline.mutate(a.reference)}
-                >
-                  Yes, decline
-                </BizButton>
-                <BizButton
-                  className="h-11"
-                  variant="outline"
-                  disabled={decline.isPending}
-                  onClick={() => setDeclining(null)}
-                >
-                  Back
-                </BizButton>
-              </>
-            ) : (
-              <>
-                <BizButton className="h-11" onClick={() => setApproving(a)}>
-                  <ShieldCheck />
-                  Approve
-                </BizButton>
-                <BizButton
-                  className="h-11"
-                  variant="outline"
-                  disabled={decline.isPending}
-                  onClick={() => setDeclining(a.reference)}
-                >
-                  Decline
-                </BizButton>
-              </>
-            )}
-          </div>
-        </BizCard>
-      ))}
-      <BizError text={decline.error ? errorWords(decline.error) : null} />
-      <ApprovePinSheet
-        approval={approving}
-        onDone={() => {
-          setApproving(null);
-          void qc.invalidateQueries({ queryKey: ["biz", businessId] });
-        }}
-      />
+              <p className="text-sm text-muted-foreground">
+                Decline this payment? Nothing is sent
+                {a.startedBy ? `, and ${a.startedBy} has to ask again` : ""}.
+              </p>
+            ) : null}
+            <div className="grid grid-cols-2 gap-2">
+              {declining === a.reference ? (
+                <>
+                  <BizButton
+                    className="h-11"
+                    variant="destructive"
+                    busy={decline.isPending}
+                    onClick={() => decline.mutate(a.reference)}
+                  >
+                    Yes, decline
+                  </BizButton>
+                  <BizButton
+                    className="h-11"
+                    variant="outline"
+                    disabled={decline.isPending}
+                    onClick={() => setDeclining(null)}
+                  >
+                    Back
+                  </BizButton>
+                </>
+              ) : (
+                <>
+                  <BizButton
+                    className="h-11"
+                    busy={opening === a.reference}
+                    disabled={decline.isPending || opening !== null}
+                    onClick={() => openPin(a)}
+                  >
+                    {opening === a.reference ? null : <ShieldCheck />}
+                    Approve
+                  </BizButton>
+                  <BizButton
+                    className="h-11"
+                    variant="outline"
+                    disabled={decline.isPending || opening !== null}
+                    onClick={() => {
+                      setNotice(null);
+                      setDeclining(a.reference);
+                    }}
+                  >
+                    Decline
+                  </BizButton>
+                </>
+              )}
+            </div>
+          </BizCard>
+        );
+      })}
+      {notice ? (
+        <p role="status" className="rounded-xl bg-primary/10 px-3 py-2 text-sm text-primary">
+          {notice}
+        </p>
+      ) : null}
+      <BizError text={declineError} />
+      {sheet}
     </section>
   );
 }
 
+/** Runs `fn` after the browser has painted the current state once. */
+function afterPaint(fn: () => void): void {
+  if (typeof requestAnimationFrame !== "function") {
+    setTimeout(fn, 0);
+    return;
+  }
+  requestAnimationFrame(() => setTimeout(fn, 0));
+}
+
+/** What the owner is told when the approve call got no usable answer. */
+export function unknownApprovalWords(outcome: BizApprovalOutcome): string {
+  switch (outcome) {
+    case "waiting":
+      return "That did not reach us, so nothing was sent. Enter your PIN to approve it again.";
+    case "sent":
+      return "This payment was approved and sent. It was not sent twice.";
+    case "running":
+      return "This payment is still being sent. Do not approve it again or start it afresh.";
+    case "closed":
+      return "This payment was turned down or ran out of time. Nothing was sent.";
+    default:
+      return "We could not confirm this payment. Do not send it again. Check “Money in and out” to see whether it left the account.";
+  }
+}
+
+/** True when an approve error leaves the outcome open (the money may have moved). */
+export function approvalOutcomeUnknown(e: unknown): boolean {
+  if (!(e instanceof ApiError)) return true;
+  // No answer (offline, time-out) or a server fault: the transfer may have
+  // been sent before the answer was lost. A 4xx is a clear refusal.
+  return e.status === 0 || e.status >= 500;
+}
+
+type PinPhase =
+  | { kind: "pin" }
+  | { kind: "done"; message: string }
+  /** The outcome is open: no PIN boxes, a status check and plain words. */
+  | { kind: "unsure"; outcome: BizApprovalOutcome }
+  /** Refused for good: nothing more to type. */
+  | { kind: "refused"; message: string };
+
 /**
  * The owner's PIN for one approval. The PIN lives only in this dialog, is sent
  * once to the approve endpoint and cleared after every answer. The dialog does
- * not close while the payment is being sent; after a lost answer the owner
- * approves the same reference again (the server answers "already approved"
- * and never pays twice).
+ * not close while the payment is being sent or its outcome is being checked,
+ * and it holds its own copy of the approval, so the list refreshing (the
+ * approval being paid is no longer "waiting") cannot take it away. An answer
+ * that never came is never shown as a failure: the server is asked where the
+ * approval stands, and unless it says "still waiting" the owner is told not
+ * to send it again.
  */
 export function ApprovePinSheet({
   approval,
   onDone,
 }: {
   approval: BizApproval | null;
-  onDone: () => void;
+  /** `changed` is false when the owner only looked and closed. */
+  onDone: (changed: boolean) => void;
 }) {
+  // The last approval shown stays in the sheet while it closes.
+  const [shown, setShown] = useState<BizApproval | null>(approval);
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [phase, setPhase] = useState<PinPhase>({ kind: "pin" });
+  const [refocus, setRefocus] = useState(0);
+  const changed = useRef(false);
+  const sending = useRef(false);
   const pinRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
+    if (!approval) return;
+    setShown(approval);
     setPin("");
     setError(null);
-    setDone(null);
-  }, [approval?.reference]);
+    setPhase({ kind: "pin" });
+    changed.current = false;
+  }, [approval]);
+  // Focus returns to the PIN boxes only after they are enabled again
+  // (focusing a disabled input does nothing, and the keyboard dropped).
+  useEffect(() => {
+    if (refocus && !busy && !checking) pinRef.current?.focus();
+  }, [refocus, busy, checking]);
+
+  const settle = async (reference: string) => {
+    setChecking(true);
+    const outcome = await businessApprovalOutcome(reference);
+    setChecking(false);
+    if (outcome === "waiting") {
+      setPhase({ kind: "pin" });
+      setError(unknownApprovalWords("waiting"));
+      setRefocus((n) => n + 1);
+    } else if (outcome === "sent") {
+      setPhase({ kind: "done", message: unknownApprovalWords("sent") });
+    } else setPhase({ kind: "unsure", outcome });
+  };
 
   const send = async (value: string) => {
-    if (!approval || busy) return;
+    const a = approval;
+    // The ref closes the gap before `busy` has rendered (the fourth digit
+    // and a tap on Approve can land in the same frame).
+    if (!a || sending.current || phase.kind !== "pin") return;
+    sending.current = true;
     setBusy(true);
     setError(null);
+    changed.current = true;
     try {
-      const r = await approveBusinessPayment(approval.reference, value);
+      const r = await approveBusinessPayment(a.reference, value);
       setPin("");
-      if (r.ok) setDone(r.message || "Approved.");
-      else {
+      if (r.ok) setPhase({ kind: "done", message: r.message || "Approved." });
+      else if (r.retryable) {
         setError(r.message || "That did not go through.");
-        if (r.retryable) pinRef.current?.focus();
-      }
+        setRefocus((n) => n + 1);
+      } else setPhase({ kind: "refused", message: r.message || "That did not go through." });
     } catch (e) {
       setPin("");
-      // No answer: the same reference can be approved again safely (the
-      // server answers "already approved" and never pays twice).
-      setError(
-        errorWords(
-          e,
-          "We could not confirm it. Check your connection and approve again. It will not be sent twice.",
-        ),
-      );
+      if (approvalOutcomeUnknown(e)) await settle(a.reference);
+      else setPhase({ kind: "refused", message: errorWords(e) });
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
+
+  const locked = busy || checking;
+  const close = () => {
+    if (locked) return;
+    onDone(changed.current);
+  };
+  const a = approval ?? shown;
+  const title =
+    phase.kind === "done"
+      ? "Done"
+      : phase.kind === "unsure"
+        ? phase.outcome === "running"
+          ? "Still being sent"
+          : phase.outcome === "closed"
+            ? "Not sent"
+            : "Could not confirm"
+        : phase.kind === "refused"
+          ? "Not approved"
+          : "Approve with your PIN";
 
   return (
     <Dialog
       open={approval !== null}
       onOpenChange={(o) => {
-        if (!o && !busy) onDone();
+        if (!o) close();
       }}
     >
-      <DialogContent className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl">
-        <DialogTitle className="break-words pr-10 leading-snug">
-          {done ? "Done" : "Approve with your PIN"}
-        </DialogTitle>
-        {approval ? (
-          <DialogDescription>
-            {naira(approval.amountMinor)}
-            {approval.feeMinor ? ` + ${naira(approval.feeMinor)} fee` : ""} to{" "}
-            {approval.toName || "the payee"}
-            {approval.bulk ? "" : ` (${approval.toBank} ··${approval.toAccountLast4})`}.
+      <DialogContent
+        className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl duration-100"
+        // A stray tap beside the sheet never drops a PIN step or a result.
+        onInteractOutside={(e) => e.preventDefault()}
+      >
+        <DialogTitle className="break-words pr-10 leading-snug">{title}</DialogTitle>
+        {a ? (
+          <DialogDescription className="break-words">
+            {naira(a.amountMinor)}
+            {a.feeMinor ? ` + ${naira(a.feeMinor)} fee` : ""} to {approvalPayeeWords(a)}.
           </DialogDescription>
         ) : null}
-        {done ? (
+        {phase.kind === "done" ? (
           <div className="space-y-3">
-            <p className="text-sm">{done}</p>
-            <BizButton onClick={onDone}>Close</BizButton>
+            <p role="status" className="text-sm">
+              {phase.message}
+            </p>
+            <BizButton onClick={close}>Close</BizButton>
+          </div>
+        ) : phase.kind === "refused" ? (
+          <div className="space-y-3">
+            <BizError text={phase.message} />
+            <BizButton onClick={close}>Close</BizButton>
+          </div>
+        ) : phase.kind === "unsure" ? (
+          <div className="space-y-3">
+            <p
+              role="alert"
+              className="rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300"
+            >
+              {unknownApprovalWords(phase.outcome)}
+            </p>
+            {phase.outcome === "closed" ? null : (
+              <BizButton
+                variant="outline"
+                busy={checking}
+                onClick={() => (a ? void settle(a.reference) : undefined)}
+              >
+                Check again
+              </BizButton>
+            )}
+            <BizButton disabled={checking} onClick={close}>
+              Close
+            </BizButton>
           </div>
         ) : (
           <div className="space-y-3">
@@ -311,7 +510,7 @@ export function ApprovePinSheet({
               length={4}
               value={pin}
               secret
-              disabled={busy}
+              disabled={locked}
               invalid={!!error}
               inputRef={pinRef}
               onChange={(v) => {
@@ -319,11 +518,20 @@ export function ApprovePinSheet({
                 if (v.length === 4) void send(v);
               }}
             />
+            {checking ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                No answer yet. Checking whether it was sent…
+              </p>
+            ) : busy ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                Sending. Keep this open…
+              </p>
+            ) : null}
             <BizError text={error} />
-            <BizButton busy={busy} disabled={pin.length !== 4} onClick={() => void send(pin)}>
+            <BizButton busy={locked} disabled={pin.length !== 4} onClick={() => void send(pin)}>
               Approve
             </BizButton>
-            <BizButton variant="ghost" disabled={busy} onClick={onDone}>
+            <BizButton variant="ghost" disabled={locked} onClick={close}>
               Not now
             </BizButton>
           </div>
@@ -348,20 +556,18 @@ function WithdrawSheet({
   const [amount, setAmount] = useState("");
   const [account, setAccount] = useState("");
   const [bank, setBank] = useState("");
-  const [bankList, setBankList] = useState<Bank[]>([]);
+  const bankList = useBankList(open);
   const qc = useQueryClient();
-  useEffect(() => {
-    if (open && !bankList.length)
-      void banks()
-        .then(setBankList)
-        .catch(() => setBankList([]));
-  }, [open, bankList.length]);
+  // One withdrawal request per tap sequence: each one becomes its own
+  // "Waiting for your PIN" card, and approving two pays twice.
+  const withdrawOnce = useSingleFlight(() => biz.withdraw(koboFromTyped(amount), account, bank));
   const req = useMutation({
-    mutationFn: () => biz.withdraw(koboFromTyped(amount), account, bank),
+    mutationFn: withdrawOnce,
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["biz", businessId] }),
   });
   const kobo = koboFromTyped(amount);
   const ready = kobo >= 10_000 && /^\d{10}$/.test(account) && !!bank;
+  const typed = !req.data && Boolean(amount.trim() || account || bank);
   const close = () => {
     if (req.isPending) return;
     setAmount("");
@@ -372,7 +578,13 @@ function WithdrawSheet({
   };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl">
+      <DialogContent
+        className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl"
+        // A tap beside the sheet does not throw away what was typed.
+        onInteractOutside={(e) => {
+          if (typed) e.preventDefault();
+        }}
+      >
         <DialogTitle className="break-words pr-10 leading-snug">Withdraw</DialogTitle>
         {req.data ? (
           <div className="space-y-3">
@@ -403,6 +615,7 @@ function WithdrawSheet({
                 className={inputClass}
                 inputMode="decimal"
                 value={amount}
+                disabled={req.isPending}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="e.g. 50,000"
               />
@@ -414,18 +627,25 @@ function WithdrawSheet({
                 placeholder="0123456789"
                 maxLength={10}
                 value={account}
+                disabled={req.isPending}
                 onChange={(e) => setAccount(e.target.value.replace(/\D/g, ""))}
               />
             </BizField>
             <BizField label="Bank">
-              <select className={inputClass} value={bank} onChange={(e) => setBank(e.target.value)}>
-                <option value="">Choose a bank</option>
-                {bankList.map((b) => (
+              <select
+                className={inputClass}
+                value={bank}
+                disabled={req.isPending}
+                onChange={(e) => setBank(e.target.value)}
+              >
+                <option value="">{bankList.loading ? "Loading banks…" : "Choose a bank"}</option>
+                {bankList.list.map((b) => (
                   <option key={b.code} value={b.name}>
                     {b.name}
                   </option>
                 ))}
               </select>
+              <BankListError failed={bankList.failed} onRetry={bankList.retry} />
             </BizField>
             <p className="text-xs text-muted-foreground">
               Nella checks the account name first. Nothing leaves until the owner approves with
@@ -448,27 +668,60 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
   const [phone, setPhone] = useState("");
   const [item, setItem] = useState("");
   const [amount, setAmount] = useState("");
-  const req = useMutation({
-    mutationFn: () =>
-      biz.requestPayment(customer.trim(), phone.trim(), item.trim(), koboFromTyped(amount)),
+  // The invoice already made for exactly these details: a send that failed is
+  // tried again for it, never as a second invoice.
+  const made = useRef<{ key: string; invoice: BizInvoice } | null>(null);
+  const [unsent, setUnsent] = useState<string | null>(null);
+  const sendOnce = useSingleFlight(async () => {
+    const key = JSON.stringify([customer.trim(), phone.trim(), item.trim(), koboFromTyped(amount)]);
+    if (made.current?.key !== key) {
+      setUnsent(null);
+      made.current = {
+        key,
+        invoice: await biz.createPaymentInvoice(
+          customer.trim(),
+          phone.trim(),
+          item.trim(),
+          koboFromTyped(amount),
+        ),
+      };
+    }
+    const invoice = made.current.invoice;
+    try {
+      await biz.sendInvoice(invoice.id);
+    } catch (e) {
+      setUnsent(invoice.number);
+      throw e;
+    }
+    setUnsent(null);
+    return invoice;
   });
+  const req = useMutation({ mutationFn: sendOnce });
   const ready =
     customer.trim().length > 1 &&
     phone.replace(/\D/g, "").length >= 10 &&
     item.trim().length > 1 &&
     koboFromTyped(amount) >= 100;
+  const typed = !req.data && Boolean(customer.trim() || phone.trim() || item.trim() || amount);
   const close = () => {
     if (req.isPending) return;
     setCustomer("");
     setPhone("");
     setItem("");
     setAmount("");
+    made.current = null;
+    setUnsent(null);
     req.reset();
     onClose();
   };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl">
+      <DialogContent
+        className="max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl"
+        onInteractOutside={(e) => {
+          if (typed) e.preventDefault();
+        }}
+      >
         <DialogTitle className="break-words pr-10 leading-snug">Request payment</DialogTitle>
         {req.data ? (
           <div className="space-y-3">
@@ -484,6 +737,7 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
               <input
                 className={inputClass}
                 value={customer}
+                disabled={req.isPending}
                 onChange={(e) => setCustomer(e.target.value)}
               />
             </BizField>
@@ -492,6 +746,7 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
                 className={inputClass}
                 inputMode="tel"
                 value={phone}
+                disabled={req.isPending}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="0803 123 4567"
               />
@@ -500,6 +755,7 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
               <input
                 className={inputClass}
                 value={item}
+                disabled={req.isPending}
                 onChange={(e) => setItem(e.target.value)}
                 placeholder="e.g. 2 trays of jollof"
               />
@@ -509,13 +765,19 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
                 className={inputClass}
                 inputMode="decimal"
                 value={amount}
+                disabled={req.isPending}
                 onChange={(e) => setAmount(e.target.value)}
               />
             </BizField>
             <BizError text={req.error ? errorWords(req.error) : null} />
+            {unsent && req.error ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                Invoice {unsent} is saved but was not sent. “Send again” sends that same invoice.
+              </p>
+            ) : null}
             <BizButton busy={req.isPending} disabled={!ready} onClick={() => req.mutate()}>
               <Send />
-              Send on WhatsApp
+              {unsent && req.error ? "Send again" : "Send on WhatsApp"}
             </BizButton>
           </div>
         )}

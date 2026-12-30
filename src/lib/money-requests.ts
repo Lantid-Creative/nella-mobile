@@ -222,14 +222,34 @@ const naira = (kobo: number) =>
 const words = (e: unknown, fallback: string) =>
   e instanceof ApiError && e.status !== 0 && e.message ? e.message : fallback;
 
+/** Money left (or may have left) the wallet: the header balance is read again. */
+export const BALANCE_STALE_EVENT = "nella-balance-stale";
+
+/** Tell the chat the wallet balance on screen is out of date. */
+export function balanceChanged(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(BALANCE_STALE_EVENT));
+}
+
+/** No answer about a payment: never "failed", and never an invitation to resend blind. */
+export const REQUEST_UNCONFIRMED =
+  "I didn’t get an answer about this payment. Check Activity before you try again — a request is never paid twice.";
+
+type PayCtx = Pick<CardContext, "post" | "approve"> & Partial<Pick<CardContext, "moneyMoved">>;
+type PayResult = ExecuteResult & { reference?: string };
+
 /**
  * Open a request and pay it: who is asking, how much and why on the approval
  * sheet, then the payment, then the receipt in the chat. Cancelling the sheet
- * pays nothing. A wrong PIN asks again (up to three times).
+ * pays nothing. A wrong PIN asks again in the same sheet (up to three times).
+ *
+ * Nothing here is a dead wait: `progress` is told what is happening from the
+ * tap through the lookup ("Opening the request…"), and the approval sheet
+ * itself stays up saying "Paying …" until the server has answered.
  */
 export async function startPayRequest(
   raw: string,
-  ctx: Pick<CardContext, "post" | "approve">,
+  ctx: PayCtx,
+  progress?: (text: string | null) => void,
 ): Promise<void> {
   const code = parseRequestCode(raw);
   if (!code) {
@@ -237,17 +257,21 @@ export async function startPayRequest(
     return;
   }
   let preview: PreviewResult;
+  progress?.("Opening the request…");
   try {
     preview = await previewRequest(code);
   } catch (e) {
+    progress?.(null);
     ctx.post(words(e, "I couldn’t open that request. Check your connection and try again."));
     return;
   }
   if (!preview.ok) {
+    progress?.(null);
     ctx.post(preview.message);
     return;
   }
   if (!preview.payable) {
+    progress?.(null);
     const r = preview.request;
     ctx.post(
       r
@@ -257,9 +281,60 @@ export async function startPayRequest(
     return;
   }
   const r = preview.request;
-  let note = "";
+  const moved = () => {
+    ctx.moneyMoved?.();
+    balanceChanged();
+  };
+  const paid = (res: PayResult) => {
+    const reference = typeof res.reference === "string" ? res.reference : "";
+    const cards: Card[] = reference
+      ? [
+          {
+            kind: "receipt",
+            receipt: {
+              reference,
+              at: new Date().toISOString(),
+              direction: "out",
+              amountKobo: r.amountKobo,
+              feeKobo: 0,
+              counterparty: r.requesterName,
+              bankName: "Nella",
+              narration: r.note || `Request ${code}`,
+              status: "success",
+              kind: "nella",
+            },
+          },
+        ]
+      : [];
+    ctx.post(
+      res.code === "already_processed"
+        ? res.message || "You already paid this request — it was not paid twice."
+        : `Paid ${naira(r.amountKobo)} to ${r.requesterName}. ${res.message || ""}`.trim(),
+      cards,
+    );
+    moved();
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(REQUESTS_CHANGED_EVENT));
+  };
+  const lost = (e: unknown) => {
+    ctx.post(words(e, REQUEST_UNCONFIRMED));
+    // The money may have left: show the true balance rather than a stale one.
+    if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500) moved();
+  };
+
+  // What the sheet's own send came back with (`run`): the sheet stays open
+  // saying "Paying…" until then. A chat that only hands the approval back
+  // (an older sheet, the tests) is sent from the loop below instead.
+  const box: {
+    ran: boolean;
+    tries: number;
+    res: PayResult | null;
+    threw: boolean;
+    error: unknown;
+  } = { ran: false, tries: 0, res: null, threw: false, error: null };
+  let warning = "";
+  let first = true;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const approval = await ctx.approve({
+    const asking = ctx.approve({
       purpose: "request_pay",
       reference: code,
       amountKobo: r.amountKobo,
@@ -269,60 +344,64 @@ export async function startPayRequest(
         { label: "Amount", value: naira(r.amountKobo) },
         ...(r.note ? [{ label: "For", value: r.note }] : []),
         { label: "Fee", value: "Free (Nella to Nella)" },
-        ...(note ? [{ label: "Note", value: note }] : []),
+        // Only an older sheet reaches here with words to show: say what they are.
+        ...(warning ? [{ label: "Try again", value: warning }] : []),
       ],
+      working: `Paying ${naira(r.amountKobo)} to ${r.requesterName}…`,
+      // It takes over from the "Opening the request…" sheet, in place.
+      ...(progress && first ? { instant: true } : {}),
+      run: async (approval) => {
+        box.ran = true;
+        box.tries += 1;
+        let res: PayResult;
+        try {
+          res = await payRequest(code, approval);
+        } catch (e) {
+          box.threw = true;
+          box.error = e;
+          return undefined;
+        }
+        // A wrong PIN (or another "try again"): asked again in the same sheet.
+        if (!res.ok && res.retryable && box.tries < 3)
+          return { again: res.message || "That didn’t go through. Try again." };
+        box.res = res;
+        return undefined;
+      },
     });
-    if (!approval) return;
-    let res: ExecuteResult & { reference?: string };
-    try {
-      res = await payRequest(code, approval);
-    } catch (e) {
-      ctx.post(
-        words(
-          e,
-          "I didn’t get an answer about this payment. Check Activity before you try again — a request is never paid twice.",
-        ),
-      );
+    if (first) progress?.(null);
+    first = false;
+    const approval = await asking;
+    if (box.threw) {
+      lost(box.error);
       return;
+    }
+    let res = box.res;
+    if (!res) {
+      if (!approval) return;
+      // Sent by the sheet but no answer recorded: unconfirmed, never sent again.
+      if (box.ran) {
+        lost(null);
+        return;
+      }
+      try {
+        res = await payRequest(code, approval);
+      } catch (e) {
+        lost(e);
+        return;
+      }
     }
     if (res.ok) {
-      const reference = typeof res.reference === "string" ? res.reference : "";
-      const cards: Card[] = reference
-        ? [
-            {
-              kind: "receipt",
-              receipt: {
-                reference,
-                at: new Date().toISOString(),
-                direction: "out",
-                amountKobo: r.amountKobo,
-                feeKobo: 0,
-                counterparty: r.requesterName,
-                bankName: "Nella",
-                narration: r.note || `Request ${code}`,
-                status: "success",
-                kind: "nella",
-              },
-            },
-          ]
-        : [];
-      ctx.post(
-        res.code === "already_processed"
-          ? res.message || "You already paid this request — it was not paid twice."
-          : `Paid ${naira(r.amountKobo)} to ${r.requesterName}. ${res.message || ""}`.trim(),
-        cards,
-      );
-      if (typeof window !== "undefined") window.dispatchEvent(new Event(REQUESTS_CHANGED_EVENT));
+      paid(res);
       return;
     }
-    if (res.retryable) {
-      note = res.message || "Try again.";
+    if (res.retryable && !box.ran) {
+      warning = res.message || "Try again.";
       continue;
     }
     ctx.post(res.message || "That request couldn’t be paid.");
     return;
   }
-  ctx.post(note || "That request wasn’t paid.");
+  ctx.post(warning || "That request wasn’t paid.");
 }
 
 // ---------------------------------------------------------------------------
@@ -339,10 +418,16 @@ export function paymentsPanelFor(text: string): "requests" | "topups" | null {
     )
   )
     return "topups";
-  const recurring =
-    /\b(?:every|each)\s+(?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(?:weekly|monthly)\b/.test(
+  // "5GB weekly" and "1.5GB monthly" are plan names, not a schedule: a bare
+  // weekly/monthly next to a data plan is a one-off purchase. It only means
+  // "repeat it" with every/each/recurring/auto/renew, or on airtime.
+  const says =
+    /\b(?:every|each)\s+(?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(?:recurring|repeating|automatic(?:ally)?|auto[\s-]*(?:renew|top[\s-]*up|recharge|buy))\b/.test(
       t,
     );
+  const period = /\b(?:weekly|monthly)\b/.test(t);
+  const planWords = /\b(?:data|bundle|plan|\d+(?:\.\d+)?\s*(?:gb|mb))\b/.test(t);
+  const recurring = says || (period && (!planWords || /\brenew\b/.test(t)));
   const topup = /\b(?:airtime|data|recharge|top[\s-]*up|bundle|\d+(?:\.\d+)?\s*gb)\b/.test(t);
   const other = /\b(?:send|transfer|dstv|gotv|electricity|meter|cable|sav(?:e|ings)|wallet)\b/.test(
     t,

@@ -110,6 +110,19 @@ export function findAmount(text: string): number | undefined {
   return undefined;
 }
 
+const NETWORK_NAMES: Record<string, string> = {
+  mtn: "MTN",
+  airtel: "Airtel",
+  glo: "Glo",
+  "9mobile": "9mobile",
+  etisalat: "9mobile",
+};
+
+/** "mtn" → "MTN", "etisalat" / "9 mobile" → "9mobile"; null for anything that is not a network. */
+export function networkName(raw: string): string | null {
+  return NETWORK_NAMES[raw.toLowerCase().replace(/[^a-z0-9]/g, "")] ?? null;
+}
+
 /** Extract only explicit editable details; never guess a network, plan or approval. */
 export function parsePaymentRequest(
   service: MoneyService,
@@ -121,7 +134,8 @@ export function parsePaymentRequest(
     service === "transfer"
       ? /\b\d{10}\b/
       : service === "airtime" || service === "data"
-        ? /(?:\+?234[789][01]\d{8}|\b0[789][01]\d{8})\b/
+        ? // Written any common way: "08031111222", "0803 111 1222", "+234 803-111-1222".
+          /(?:\+?234[\s-]?|\b0)[789][01]\d(?:[\s-]?\d){7}\b/
         : /\b\d{6,20}\b/,
   )?.[0];
   const bank = service === "transfer" ? findBank(raw, number) : null;
@@ -130,12 +144,16 @@ export function parsePaymentRequest(
       ? bank?.name
       : raw.match(
           service === "airtime" || service === "data"
-            ? /\b(MTN|Airtel|Glo|9mobile)\b/i
+            ? /\b(MTN|Airtel|Glo|9\s?mobile|Etisalat)\b/i
             : service === "cable"
               ? /\b(DStv|GOtv|StarTimes)\b/i
               : /\b(Ikeja|Eko|Abuja|Ibadan) Electric\b/i,
         )?.[0];
-  if (provider) details.provider = provider;
+  // The network as the customer named it, spelled the one way the app shows it
+  // ("mtn" → MTN, "etisalat" → 9mobile, its name since 2017). Never guessed.
+  if (provider)
+    details.provider =
+      service === "airtime" || service === "data" ? (networkName(provider) ?? provider) : provider;
   if (number) {
     const phone = normalisePhone(number);
     if (service === "airtime" || service === "data") {
@@ -154,14 +172,30 @@ export function parsePaymentRequest(
       : service === "data"
         ? raw.match(/\b\d+(?:\.\d+)?\s*(?:GB|MB)\b/i)?.[0]
         : undefined;
-  if (plan) details.plan = plan;
+  // "prepaid" is shown as "Prepaid", however it was typed.
+  if (plan)
+    details.plan =
+      service === "electricity"
+        ? `${plan.charAt(0).toUpperCase()}${plan.slice(1).toLowerCase()}`
+        : plan;
   // Remove recipient, plan and provider before looking for money, so an
   // account number, a phone number or "2GB" is never read as an amount.
   const remainder = raw
     .replace(number ?? /$^/, " ")
     .replace(plan ?? /$^/, " ")
     .replace(bank?.text ?? provider ?? /$^/, " ");
-  const amount = findAmount(remainder);
+  let amount = findAmount(remainder);
+  // "airtime 200 for 0803 111 1222 airtel": with the phone and the network
+  // taken out, the one number left in an airtime message is the amount.
+  if (amount === undefined && service === "airtime") {
+    const numbers = [
+      ...remainder.matchAll(new RegExp(String.raw`(?<![\w.,])${NUM}(?![\w.,]*\w)`, "g")),
+    ];
+    const token = numbers.length === 1 ? (numbers[0]?.[1] ?? "") : "";
+    // A mistyped phone number ("0803111122") is never money.
+    const only = /^[1-9]/.test(token) ? toNumber(token) : NaN;
+    if (Number.isFinite(only) && only > 0 && only <= 100_000) amount = only;
+  }
   if (amount !== undefined) details.amount = String(amount);
   return details;
 }

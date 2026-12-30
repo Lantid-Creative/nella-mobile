@@ -35,6 +35,8 @@ export interface BizBatch {
   lines: number;
   createdAt: string;
   items?: BizBatchLine[];
+  /** Lines of a finished run that were not paid (newer servers, on the list too). */
+  notPaid?: number;
 }
 export interface BizBatchSubmit {
   approvalRef: string;
@@ -371,12 +373,92 @@ export function batchTotals(b: BizBatch): {
   return { ready, problems, totalMinor, feeMinor };
 }
 
-/** Can this batch go to the owner (again)? */
+/**
+ * Can this batch go to the owner (again)? Not while it is already waiting for
+ * the PIN: every "send" makes another approval for the same run, so a waiting
+ * run offers "Approve now" instead (batchAwaitingPin).
+ */
 export function batchCanSubmit(b: BizBatch): boolean {
   const items = b.items || [];
-  if (b.status === "DRAFT" || b.status === "AWAITING_APPROVAL")
-    return items.some((l) => l.status === "READY");
+  if (b.status === "DRAFT") return items.some((l) => l.status === "READY");
   return b.status === "DONE" && items.some((l) => l.status === "HELD" || l.status === "FAILED");
+}
+
+/** Sent to the owner and not yet approved. */
+export const batchAwaitingPin = (b: BizBatch) => b.status === "AWAITING_APPROVAL";
+
+export interface BatchOutcome {
+  paid: number;
+  paidMinor: number;
+  /** Fees on the paid lines. */
+  paidFeeMinor: number;
+  failed: number;
+  held: number;
+  /** The bank has not said yet. */
+  checking: number;
+  /** Being sent now. */
+  paying: number;
+  /** Held and failed lines together: what "approve again" would ask for at most. */
+  notPaid: number;
+  notPaidMinor: number;
+}
+
+/** A run that has started (or finished), counted by what happened to each line. */
+export function batchOutcome(b: BizBatch): BatchOutcome {
+  const o: BatchOutcome = {
+    paid: 0,
+    paidMinor: 0,
+    paidFeeMinor: 0,
+    failed: 0,
+    held: 0,
+    checking: 0,
+    paying: 0,
+    notPaid: 0,
+    notPaidMinor: 0,
+  };
+  for (const l of b.items || []) {
+    const amount = Number(l.amountMinor) || 0;
+    if (l.status === "SENT") {
+      o.paid += 1;
+      o.paidMinor += amount;
+      o.paidFeeMinor += Number(l.feeMinor) || 0;
+    } else if (l.status === "FAILED" || l.status === "HELD") {
+      if (l.status === "FAILED") o.failed += 1;
+      else o.held += 1;
+      o.notPaid += 1;
+      o.notPaidMinor += amount;
+    } else if (l.status === "UNKNOWN") o.checking += 1;
+    else if (l.status === "PENDING" || l.status === "SENDING") o.paying += 1;
+  }
+  return o;
+}
+
+/** True once money has started to move for a run (its lines are no longer just "ready"). */
+export const batchStarted = (b: BizBatch) => b.status === "RUNNING" || b.status === "DONE";
+
+/** "1 paid · 1 failed · 1 held for safety · 1 checking with the bank". */
+export function batchOutcomeWords(o: BatchOutcome): string {
+  const parts: string[] = [];
+  if (o.paid) parts.push(`${o.paid} paid`);
+  if (o.paying) parts.push(`${o.paying} being paid`);
+  if (o.failed) parts.push(`${o.failed} failed`);
+  if (o.held) parts.push(`${o.held} held for safety`);
+  if (o.checking) parts.push(`${o.checking} checking with the bank`);
+  return parts.join(" · ");
+}
+
+/**
+ * The status on a run's row in the list. The list carries no lines, so a
+ * finished run only says "Finished" there unless its lines are known.
+ */
+export function batchRowWords(b: BizBatch): string {
+  if (b.status !== "DONE") return batchStatusWords(b.status);
+  let open = 0;
+  if (b.items) {
+    const o = batchOutcome(b);
+    open = o.notPaid + o.checking;
+  } else if (typeof b.notPaid === "number" && b.notPaid > 0) open = Math.round(b.notPaid);
+  return open ? `Finished, ${open} not paid` : "Finished";
 }
 
 // ---------------------------------------------------------------- reports --
