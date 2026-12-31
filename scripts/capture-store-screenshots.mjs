@@ -25,6 +25,7 @@ import { extname, join, resolve, normalize } from "node:path";
 import { homedir } from "node:os";
 import { chromium } from "playwright-core";
 import sharp from "sharp";
+import { frameScrollTop } from "./screenshot-frame.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const DIST = join(root, "dist");
@@ -469,34 +470,57 @@ async function payByChat(page) {
     .getByText(/Not sent/i)
     .first()
     .waitFor();
+  // The bank's name check lands as its own line under the breakdown.
+  await page
+    .getByText(/That account belongs to/)
+    .last()
+    .waitFor();
+  // The shot is about approving: its buttons always show, even on a small phone.
   await frame(
     page,
     [page.getByText(/Check the details/).last(), page.getByText(/Payment breakdown/i).last()],
-    page.getByRole("button", { name: "Approve payment", exact: true }),
+    page.getByRole("button", { name: "Edit details", exact: true }),
+    { keepBottom: true },
   );
 }
 
 /**
  * Frames the conversation the way a person would scroll it: the first of `tops`
  * that still lets `bottom` show in full sits just under the date chip; when
- * none fits (a small phone), the last of `tops` leads the frame instead.
+ * none fits (a small phone), the last of `tops` leads the frame instead, or,
+ * with `keepBottom`, `bottom` still shows in full (scripts/screenshot-frame.mjs).
+ *
+ * With `keepBottom` the conversation's height settles first: right after a
+ * reply the composer area is still changing size, and a frame measured then
+ * left the review's Approve payment and Edit details buttons just under the
+ * fold on Android.
  */
-async function frame(page, tops, bottom) {
+async function frame(page, tops, bottom, { keepBottom = false } = {}) {
+  let height = -1;
+  for (let i = 0; keepBottom && i < 20; i++) {
+    const now = await page.evaluate(() => document.querySelector("main").clientHeight);
+    if (now === height) break;
+    height = now;
+    await page.waitForTimeout(150);
+  }
   const handles = [];
   for (const locator of [...tops, bottom]) handles.push(await locator.elementHandle());
-  await page.evaluate((elements) => {
+  const geometry = await page.evaluate((elements) => {
     const bottomElement = elements.pop();
     const main = document.querySelector("main");
     main.style.scrollBehavior = "auto";
     const box = main.getBoundingClientRect();
-    const below = main.scrollTop + bottomElement.getBoundingClientRect().bottom - box.bottom + 12;
-    let target;
-    for (const element of elements) {
-      target = main.scrollTop + element.getBoundingClientRect().top - box.top - 48;
-      if (below <= target) break;
-    }
-    main.scrollTop = target;
+    const at = (y) => main.scrollTop + y - box.top;
+    return {
+      tops: elements.map((element) => at(element.getBoundingClientRect().top)),
+      bottom: at(bottomElement.getBoundingClientRect().bottom),
+      viewport: box.height,
+    };
   }, handles);
+  const target = frameScrollTop({ ...geometry, keepBottom });
+  await page.evaluate((top) => {
+    document.querySelector("main").scrollTop = top;
+  }, target);
   await page.waitForTimeout(300);
 }
 
