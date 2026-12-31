@@ -35,6 +35,7 @@ import {
   looksLikeBep20,
   parseTokens,
   secondsLeft,
+  SEND_CHECK_MS,
   settleCryptoSend,
   shortAddress,
   tokenText,
@@ -58,8 +59,10 @@ import {
   approveAndExecute,
   dateTime,
   errorText,
+  holdLostMove,
   money,
   parseNaira,
+  useLostMoveActive,
   type FlowOutcome,
 } from "./parts";
 
@@ -81,6 +84,11 @@ const ACTIVITY_STATUS: Record<CryptoActivity["status"], { status: string; label:
 };
 
 const naira = (rate: number) => money(Math.round(rate * 100));
+
+/** The shared lock while a lost send is asked about (parts.tsx holdLostMove). */
+const SEND_LOCK = "crypto-send";
+const SEND_LOCKED_WORDS =
+  "Nella is still checking your last send, so this one wasn’t sent. Please wait for that answer first.";
 
 export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardContext }) {
   const [home, setHome] = useState<CryptoHome | null>(null);
@@ -104,6 +112,10 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
   const lastSend = useRef<{ reference: string; approval: Approval } | null>(null);
   /** A send whose answer was lost is being asked about: Send stays locked meanwhile. */
   const [sendChecking, setSendChecking] = useState(false);
+  // Every crypto card in the chat keeps Send locked while one asks about a
+  // lost send: "my crypto" asked again draws a new card (review3 app-2).
+  const sendElsewhere = useLostMoveActive(SEND_LOCK);
+  const sendLocked = sendChecking || sendElsewhere;
   const alive = useRef(true);
   useEffect(
     () => () => {
@@ -141,7 +153,7 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
       if (want === "receive") receive(h);
       else if (want === "buy" && h.buyOpen && !h.needsVerify) setMode("buy");
       else if (want === "sell" && h.buyOpen && !h.needsVerify) setMode("sell");
-      else if (want === "send" && h.sendOpen && !h.needsVerify) setMode("send");
+      else if (want === "send" && h.sendOpen && !h.needsVerify && !sendElsewhere) setMode("send");
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
@@ -259,6 +271,9 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
    */
   const checkSend = async (sent: { reference: string; approval: Approval }) => {
     setSendChecking(true);
+    // The asking runs 2 minutes plus its last request: the lock outlasts it,
+    // and lifts on its own if this card goes away mid-check.
+    const release = holdLostMove(SEND_LOCK, SEND_CHECK_MS + 60_000);
     try {
       const end = await settleCryptoSend(sent.reference, sent.approval, {
         stopped: () => !alive.current,
@@ -269,7 +284,10 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
       await load();
     } finally {
       lastSend.current = null;
-      if (alive.current) setSendChecking(false);
+      if (alive.current) {
+        setSendChecking(false);
+        release();
+      }
     }
   };
 
@@ -277,6 +295,11 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
     if (!review || busy) return;
     const { mode: m, quote: q, quotedAt } = review;
     if (secondsLeft(quotedAt, q.expiresIn) <= 0) return;
+    // A send sheet opened before another card lost its send's answer.
+    if (m === "send" && sendLocked) {
+      setReview({ ...review, error: SEND_LOCKED_WORDS });
+      return;
+    }
     const forSheet: Quote = {
       reference: q.reference,
       summary: q.summary,
@@ -454,10 +477,10 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
         {canTrade && home.sendOpen && (
           <ActionButton
             icon={SendHorizontal}
-            disabled={busy || sendChecking || !usdt}
+            disabled={busy || sendLocked || !usdt}
             onClick={() => setMode("send")}
           >
-            {sendChecking ? "Checking…" : "Send"}
+            {sendLocked ? "Checking…" : "Send"}
           </ActionButton>
         )}
         {home.depositOpen && (
@@ -472,7 +495,7 @@ export function CryptoHomeCard({ card, ctx }: { card: CryptoCard; ctx: CardConte
           <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> Working on it…
         </p>
       )}
-      {sendChecking && !busy && (
+      {sendLocked && !busy && (
         <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
           <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> Checking your last send.
           Please don’t send it again meanwhile.

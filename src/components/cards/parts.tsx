@@ -378,16 +378,28 @@ export function useLostAnswerCheck<T>(opts: {
   const key = opts.lockKey ? `${currentUser()?.phone ?? ""}:${opts.lockKey}` : undefined;
   const [elsewhere, setElsewhere] = useState(() => (key ? lostMoveActive(key) : false));
   const latest = useRef(opts);
+  /** This card started the lock now held (its own check reads the figures). */
+  const ranHere = useRef(false);
   useEffect(() => {
     latest.current = opts;
   });
   useEffect(() => {
     if (!key || typeof window === "undefined") return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let was = false;
     const sync = () => {
       clearTimeout(timer);
       const active = lostMoveActive(key);
       setElsewhere(active);
+      // Another card's lock lifted: this card's figures are from before the
+      // move, so they are read again. A stale balance under an enabled Fund
+      // reads as "nothing moved" and invites the same move twice (review3
+      // money). The card that ran the check has just read them itself.
+      if (was && !active) {
+        if (!ranHere.current) void Promise.resolve(latest.current.read()).catch(() => null);
+        ranHere.current = false;
+      }
+      was = active;
       // Its 2 minutes run out even if the card that started it is gone.
       if (active) timer = setTimeout(sync, Math.max(0, (lostMoves.get(key) ?? 0) - Date.now()));
     };
@@ -438,6 +450,7 @@ export function useLostAnswerCheck<T>(opts: {
   }, [checking, key]);
   const start = useCallback(() => {
     if (key && typeof window !== "undefined") {
+      ranHere.current = true;
       lostMoves.set(key, Date.now() + MOVE_CHECK_MS);
       window.dispatchEvent(new Event(LOST_MOVES_EVENT));
     }
@@ -453,6 +466,51 @@ const lostMoveActive = (key: string) => (lostMoves.get(key) ?? 0) > Date.now();
 /** Tests only. */
 export function __resetLostMovesForTests(): void {
   lostMoves.clear();
+}
+
+/** This account's key for one kind of money ("crypto-send"). */
+const accountLockKey = (lockKey: string) => `${currentUser()?.phone ?? ""}:${lockKey}`;
+
+/**
+ * Lock every card of this kind while one move is asked about (a crypto send
+ * whose answer was lost: coins cannot come back, review3 app-2). Released by
+ * the returned function, or on its own after `ms`.
+ */
+export function holdLostMove(lockKey: string, ms: number): () => void {
+  if (typeof window === "undefined") return () => {};
+  const key = accountLockKey(lockKey);
+  const until = Date.now() + ms;
+  lostMoves.set(key, until);
+  window.dispatchEvent(new Event(LOST_MOVES_EVENT));
+  return () => {
+    // Only its own hold: a later one is left alone.
+    if (lostMoves.get(key) !== until) return;
+    lostMoves.delete(key);
+    window.dispatchEvent(new Event(LOST_MOVES_EVENT));
+  };
+}
+
+/** Is a move of this kind being asked about anywhere in the chat (holdLostMove)? */
+export function useLostMoveActive(lockKey: string): boolean {
+  const key = accountLockKey(lockKey);
+  const [active, setActive] = useState(() => lostMoveActive(key));
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sync = () => {
+      clearTimeout(timer);
+      const on = lostMoveActive(key);
+      setActive(on);
+      if (on) timer = setTimeout(sync, Math.max(0, (lostMoves.get(key) ?? 0) - Date.now()));
+    };
+    sync();
+    window.addEventListener(LOST_MOVES_EVENT, sync);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(LOST_MOVES_EVENT, sync);
+    };
+  }, [key]);
+  return active;
 }
 
 export async function copyText(value: string): Promise<boolean> {
