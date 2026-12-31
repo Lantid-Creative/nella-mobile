@@ -125,6 +125,8 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
   const moveBefore = useRef<number | null>(null);
   const [moveNote, setMoveNote] = useState("");
   const moveCheck = useLostAnswerCheck<SavingsData>({
+    // Every savings card in the chat stays locked, not just this one.
+    lockKey: "savings",
     read: refresh,
     settled: (next) => next.totalKobo !== moveBefore.current,
     onEnd: (settled) => {
@@ -332,7 +334,7 @@ export function SavingsCard({ card: initial, ctx }: { card: SavingsData; ctx: Ca
       <Toast message={toast} />
       {moveCheck.checking ? (
         <Notice className="mt-2">
-          Checking your savings. Please don’t send it again meanwhile.
+          Checking your savings. Please don’t try that move again meanwhile.
         </Notice>
       ) : moveNote ? (
         <Notice className="mt-2">{moveNote}</Notice>

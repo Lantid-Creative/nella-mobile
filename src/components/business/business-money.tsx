@@ -785,7 +785,17 @@ function WithdrawSheet({
 }
 
 /** Ask a customer to pay: a one-line invoice sent to their WhatsApp with the account to pay into. */
-export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function RequestPaymentSheet({
+  open,
+  onClose,
+  role,
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** A cashier may not cancel an invoice (merchant-roles invoicesCancel), so no "Change details". */
+  role?: BizRole;
+}) {
+  const mayCancel = role !== "Cashier";
   const [customer, setCustomer] = useState("");
   const [phone, setPhone] = useState("");
   const [item, setItem] = useState("");
@@ -911,8 +921,10 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
             <BizError text={change.error ? errorWords(change.error) : null} />
             {unsent && req.error ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Invoice {unsent} is saved but was not sent. “Send again” sends that same invoice. To
-                change a detail, tap “Change details”: invoice {unsent} is cancelled first.
+                Invoice {unsent} is saved but was not sent. “Send again” sends that same invoice.{" "}
+                {mayCancel
+                  ? `To change a detail, tap “Change details”: invoice ${unsent} is cancelled first.`
+                  : `To change a detail, ask the owner or a manager to cancel invoice ${unsent} first.`}
               </p>
             ) : null}
             <BizButton
@@ -923,7 +935,7 @@ export function RequestPaymentSheet({ open, onClose }: { open: boolean; onClose:
               <Send />
               {unsent && req.error ? "Send again" : "Send on WhatsApp"}
             </BizButton>
-            {locked && req.error ? (
+            {locked && req.error && mayCancel ? (
               <BizButton
                 variant="outline"
                 busy={change.isPending}

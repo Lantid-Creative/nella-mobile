@@ -546,7 +546,7 @@ function TodayTab({
           Request payment
         </BizButton>
       ) : null}
-      <RequestPaymentSheet open={requesting} onClose={() => setRequesting(false)} />
+      <RequestPaymentSheet open={requesting} onClose={() => setRequesting(false)} role={role} />
       {!o ? (
         q.isLoading ? (
           <BizLoading />

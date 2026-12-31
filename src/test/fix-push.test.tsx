@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   apiRequest: vi.fn(async (_path: string, _init?: unknown) => ({ ok: true })),
   recordDiag: vi.fn((_e: unknown) => undefined),
   navigate: vi.fn(),
+  user: { phone: "2348011112222" } as { phone: string } | null,
 }));
 
 vi.mock("@capacitor/core", () => ({
@@ -43,7 +44,7 @@ vi.mock("@capacitor/haptics", () => ({
 }));
 vi.mock("@/lib/api", () => ({
   apiRequest: (path: string, init?: unknown) => h.apiRequest(path, init),
-  currentUser: () => ({ phone: "2348011112222" }),
+  currentUser: () => h.user,
   initSession: async () => undefined,
   me: async () => ({ phone: "2348011112222" }),
 }));
@@ -100,6 +101,7 @@ beforeEach(async () => {
     f.mockClear();
   h.checkPermissions.mockImplementation(async () => ({ receive: "granted" }));
   h.apiRequest.mockImplementation(async () => ({ ok: true }));
+  h.user = { phone: "2348011112222" };
   localStorage.clear();
   const push = await import("@/lib/push");
   push.__resetPushForTests();
@@ -283,6 +285,22 @@ describe("the token reaches the server", () => {
     for (const fn of h.appState) fn({ isActive: true });
     await settle();
     expect(h.register).toHaveBeenCalledTimes(1);
+  });
+
+  it("a session that expired (no sign-out) is not retried on return to the app", async () => {
+    h.apiRequest.mockImplementationOnce(async () => {
+      throw new Error("offline");
+    });
+    const { initPush } = await import("@/lib/push");
+    await initPush();
+    h.listeners["registration"]!({ value: "fcm-token-abcdefghijklmnopqrstuvwxyz" });
+    await flush();
+    // The session ran out: the app is on /auth, currentUser() is null.
+    h.user = null;
+    for (const fn of h.appState) fn({ isActive: true });
+    await settle();
+    expect(h.register).toHaveBeenCalledTimes(1);
+    expect(h.apiRequest).toHaveBeenCalledTimes(1);
   });
 });
 

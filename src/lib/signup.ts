@@ -209,7 +209,7 @@ const CODES: Record<string, { message: string; step: SignupStep | null }> = {
   // the screen offers "Log in instead" with an empty phone field.
   account_on_other_number: {
     message:
-      "These details already have a Nella account on another phone number. Log in with that number and its PIN. If you asked to move the account to this number, log in with this number and the same PIN once the other number says yes.",
+      "These details already have a Nella account on another phone number. If that is you, log in with that number and its PIN. To move the account to this number, we have asked the other number to confirm: once it says yes (within 15 minutes), log in here with this number and the same PIN.",
     step: null,
   },
   otp_send_failed: {

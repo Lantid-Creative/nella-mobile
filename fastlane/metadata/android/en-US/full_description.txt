@@ -25,7 +25,7 @@ WHAT IT COSTS
 Every quote shows the fee before you approve. Many transfers are free, and the amount you approve is the amount that executes.
 
 SAFETY
-Approve payments with your 4-digit PIN, or for small amounts with your phone's biometrics — fingerprint, face or whatever your phone offers. Nella never asks for your PIN, OTP or bank password in a chat, an email or a phone call. Voice notes and photos are only read to understand your request and are not stored. Balances are hidden from screenshots and the recent-apps screen, and app lock opens Nella with your phone's biometrics or screen lock.
+Approve payments with your 4-digit PIN, or for small amounts with your phone's biometrics — fingerprint, face or whatever your phone offers. Nella never asks for your PIN, OTP or bank password in a chat, an email or a phone call. Voice notes and photos are only read to understand your request and are not stored. Screenshots and screen recordings are blocked in the app, the recent-apps screen shows nothing, and app lock opens Nella with your phone's biometrics or screen lock.
 
 Nella is a product of Lantid Creative LTD and Harrena Africa Synergy LTD. Banking services are provided by our CBN-licensed partner bank.
 

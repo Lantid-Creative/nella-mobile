@@ -482,7 +482,11 @@ describe("app-chat-core #7: after a restart", () => {
     expect(takeUnfinishedPayment("8011110007")).toBe(false);
     expect(UNFINISHED_NOTE).toContain("nothing was sent");
     const src = chat();
-    expect(src).toContain("if (takeUnfinishedPayment(u.phone))");
+    // A payment whose PIN went and whose answer was lost is "still being
+    // confirmed", never "nothing was sent" (review2 app-money-flows-1).
+    expect(src).toContain(
+      "if (takeUnfinishedPayment(u.phone) && readPending()?.phone !== u.phone)",
+    );
     expect(src).toContain("if (phone) markUnfinishedPayment(phone, paymentOpen);");
   });
 });

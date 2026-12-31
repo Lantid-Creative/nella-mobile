@@ -26,7 +26,7 @@ import {
   SheetGrabber,
   useSheetDrag,
 } from "@/components/ui/dialog";
-import { ApiError, type ExecuteResult } from "@/lib/api";
+import { ApiError, currentUser, type ExecuteResult } from "@/lib/api";
 import { isRefusal, type Quote, type QuoteResult } from "@/lib/api-v2";
 import type { ApprovalPurpose, Approval, CardContext, FailureCard } from "@/lib/cards";
 import { normalizeCard } from "@/lib/card-normalize";
@@ -364,14 +364,47 @@ export function useLostAnswerCheck<T>(opts: {
   read: () => Promise<T | null>;
   settled: (next: T) => boolean;
   onEnd: (settled: boolean) => void;
+  /**
+   * The money the move is about ("card", "savings"). Every card of that kind
+   * in the chat stays locked while one of them checks: "fund my card" asked
+   * again draws a new card, and its Fund must not move the money a second
+   * time (review2 app-money-flows-3).
+   */
+  lockKey?: string;
 }): { checking: boolean; start: () => void } {
   const [checking, setChecking] = useState(false);
+  // Scoped to the signed-in account: another customer signing in on this
+  // phone within the 2 minutes is not told their card is being checked.
+  const key = opts.lockKey ? `${currentUser()?.phone ?? ""}:${opts.lockKey}` : undefined;
+  const [elsewhere, setElsewhere] = useState(() => (key ? lostMoveActive(key) : false));
   const latest = useRef(opts);
   useEffect(() => {
     latest.current = opts;
   });
   useEffect(() => {
+    if (!key || typeof window === "undefined") return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sync = () => {
+      clearTimeout(timer);
+      const active = lostMoveActive(key);
+      setElsewhere(active);
+      // Its 2 minutes run out even if the card that started it is gone.
+      if (active) timer = setTimeout(sync, Math.max(0, (lostMoves.get(key) ?? 0) - Date.now()));
+    };
+    sync();
+    window.addEventListener(LOST_MOVES_EVENT, sync);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(LOST_MOVES_EVENT, sync);
+    };
+  }, [key]);
+  useEffect(() => {
     if (!checking) return;
+    const end = () => {
+      if (!key) return;
+      lostMoves.delete(key);
+      window.dispatchEvent(new Event(LOST_MOVES_EVENT));
+    };
     const startedAt = Date.now();
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -385,11 +418,13 @@ export function useLostAnswerCheck<T>(opts: {
       if (!active) return;
       if (next !== null && latest.current.settled(next)) {
         setChecking(false);
+        end();
         latest.current.onEnd(true);
         return;
       }
       if (Date.now() - startedAt >= MOVE_CHECK_MS) {
         setChecking(false);
+        end();
         latest.current.onEnd(false);
         return;
       }
@@ -400,9 +435,24 @@ export function useLostAnswerCheck<T>(opts: {
       active = false;
       clearTimeout(timer);
     };
-  }, [checking]);
-  const start = useCallback(() => setChecking(true), []);
-  return { checking, start };
+  }, [checking, key]);
+  const start = useCallback(() => {
+    if (key && typeof window !== "undefined") {
+      lostMoves.set(key, Date.now() + MOVE_CHECK_MS);
+      window.dispatchEvent(new Event(LOST_MOVES_EVENT));
+    }
+    setChecking(true);
+  }, [key]);
+  return { checking: checking || elsewhere, start };
+}
+
+/** Moves still being checked after a lost answer, by lock key: until when. */
+const lostMoves = new Map<string, number>();
+const LOST_MOVES_EVENT = "nella-lost-move";
+const lostMoveActive = (key: string) => (lostMoves.get(key) ?? 0) > Date.now();
+/** Tests only. */
+export function __resetLostMovesForTests(): void {
+  lostMoves.clear();
 }
 
 export async function copyText(value: string): Promise<boolean> {

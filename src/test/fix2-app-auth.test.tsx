@@ -183,7 +183,9 @@ describe("app-auth-2: the account is on another number", () => {
       })
       .catch((e: unknown) => e);
     expect(err).toMatchObject({ code: "account_on_other_number", step: null });
-    expect((err as Error).message).toMatch(/another phone number. Log in with that number/);
+    expect((err as Error).message).toMatch(
+      /another phone number. If that is you, log in with that number/,
+    );
     expect((err as Error).message).not.toMatch(/couldn't open/);
   });
 

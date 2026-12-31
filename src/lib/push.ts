@@ -35,7 +35,7 @@
 // asked first. On iOS the token is Apple's own (APNs) device token: the
 // server sends iPhone pushes straight to Apple (nella src/lib/apns.ts), so the
 // app needs no Firebase SDK there.
-import { apiRequest } from "./api";
+import { apiRequest, currentUser } from "./api";
 import { isNativeShell, onAppStateChange } from "./native";
 import { askPushPrePrompt } from "./push-prompt";
 import { showNotificationBanner } from "./notification-banner";
@@ -279,7 +279,10 @@ async function ensureListeners(p: Platform): Promise<void> {
     onAppStateChange((active) => {
       if (!active) return;
       void clearDelivered();
-      if (signedIn && tokenSent === null) void initPush();
+      // Only with a live session: one that expired (sent to /auth without a
+      // sign-out) must not get the pre-prompt over the sign-in screen or post
+      // the token unauthenticated.
+      if (signedIn && tokenSent === null && currentUser()) void initPush();
     });
   })().catch((err) => {
     listenersReady = null;

@@ -592,7 +592,9 @@ function ChatPage() {
       load(u.phone);
       // A payment was being prepared when the app last stopped: its details
       // are gone (never saved), so say so instead of leaving its question open.
-      if (takeUnfinishedPayment(u.phone))
+      // Not when its PIN was already sent and the answer was lost: that one is
+      // "still being confirmed" (said below), never "nothing was sent".
+      if (takeUnfinishedPayment(u.phone) && readPending()?.phone !== u.phone)
         window.setTimeout(() => postRef.current({ text: UNFINISHED_NOTE }), 0);
       // A brand-new customer from the in-app sign-up gets a welcome.
       const welcome = takeSignupWelcome();
@@ -1690,7 +1692,8 @@ function ChatPage() {
           pick.items,
           draft,
           draft.plan
-            ? `More than one ${biller.name} option fits “${draft.plan}”. Which one do you want? Nothing has been paid.`
+            ? // Not "more than one fits": an Eko list names no option "Prepaid" at all.
+              `Which ${biller.name} option is “${draft.plan}”? Nothing has been paid.`
             : `Which ${biller.name} option do you want? Nothing has been paid.`,
         );
         return;

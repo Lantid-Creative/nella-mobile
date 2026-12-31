@@ -156,11 +156,16 @@ export function appLocked(): boolean {
  * chat keeps its empty composer focused, and treating that as busy meant the
  * pre-prompt never found a calm moment, so most phones never asked for
  * permission and never registered for push.
+ *
+ * Our sheets are Radix dialogs: role="dialog" with no aria-modal. They count
+ * too, or the pre-prompt could open over the approval sheet while its PIN
+ * field is focused but still empty.
  */
 export function busyScreen(): boolean {
   if (typeof document === "undefined") return true;
   if (document.hidden) return true;
-  if (document.querySelector('[aria-modal="true"], [role="alertdialog"]')) return true;
+  if (document.querySelector('[aria-modal="true"], [role="dialog"], [role="alertdialog"]'))
+    return true;
   const active = document.activeElement as (HTMLElement & { value?: unknown }) | null;
   if (!active || !/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return false;
   if (active.tagName === "SELECT") return true;

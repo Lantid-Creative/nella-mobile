@@ -326,6 +326,33 @@ describe("request payment (app-business-13)", () => {
     expect(screen.getByRole("button", { name: "Send on WhatsApp" })).toBeInTheDocument();
     expect(bizMock.create).toHaveBeenCalledTimes(1);
   });
+  it("a cashier (who may not cancel an invoice) gets no 'Change details', only 'Send again'", async () => {
+    bizMock.create.mockReset();
+    bizMock.send.mockReset();
+    bizMock.cancel.mockReset();
+    bizMock.create.mockResolvedValue({ id: "inv2", number: "INV-002", totalMinor: 500_000 });
+    bizMock.send.mockRejectedValue(new ApiError(500, "server_error", "Something went wrong."));
+    render(withClient(<RequestPaymentSheet open onClose={() => {}} role="Cashier" />));
+    fireEvent.change(screen.getByLabelText("Customer’s name"), { target: { value: "Ada Obi" } });
+    fireEvent.change(screen.getByLabelText("Their WhatsApp number"), {
+      target: { value: "0801 111 0000" },
+    });
+    fireEvent.change(screen.getByLabelText("What it is for"), { target: { value: "Jollof" } });
+    fireEvent.change(screen.getByLabelText("Amount (₦)"), { target: { value: "5000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send on WhatsApp" }));
+    expect(await screen.findByRole("button", { name: "Send again" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Change details" })).toBeNull();
+    expect(
+      screen.getByText(/ask the owner or a manager to cancel invoice INV-002/),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Amount (₦)")).toBeDisabled();
+    expect(bizMock.cancel).not.toHaveBeenCalled();
+  });
+  it("the workspace passes the role to the sheet", () => {
+    expect(src("src/components/business/business-workspace.tsx")).toMatch(
+      /<RequestPaymentSheet[^\n]*role=\{role\}/,
+    );
+  });
 });
 
 describe("Approve now on a result (app-business-16)", () => {

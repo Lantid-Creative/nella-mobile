@@ -106,7 +106,8 @@ export const DEFAULT_PREFS: NotificationPrefs = {
   card: true,
   reminders: true,
   insights: true,
-  showAmounts: false,
+  // The server's default for a customer who never saved settings (31 Dec 2026).
+  showAmounts: true,
   emailStatements: true,
 };
 

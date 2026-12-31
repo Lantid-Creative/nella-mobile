@@ -233,7 +233,11 @@ export interface AuthPhrases {
   };
 }
 
-const clockOf = (seconds: number) => `0:${String(seconds).padStart(2, "0")}`;
+// m:ss, so the first second of the 60 s wait reads "1:00", never "0:60".
+const clockOf = (seconds: number) => {
+  const s = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 /** "0:42" for the resend countdown. */
 export const resendClock = clockOf;
 

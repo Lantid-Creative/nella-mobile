@@ -716,6 +716,8 @@ export function VirtualCardCard({
   const moveBefore = useRef<number | null>(null);
   const [moveNote, setMoveNote] = useState("");
   const moveCheck = useLostAnswerCheck<VirtualCardData>({
+    // Every card in the chat stays locked, not just this one.
+    lockKey: "card",
     read: refresh,
     settled: (next) =>
       moveBefore.current !== null &&
@@ -723,13 +725,17 @@ export function VirtualCardCard({
       next.card.balanceKnown !== false &&
       next.card.balanceKobo !== moveBefore.current,
     onEnd: (settled) => {
+      // No "before" figure: the balance could not be read, so "hasn't changed" is not known.
+      const hadBefore = moveBefore.current !== null;
       moveBefore.current = null;
       if (settled) {
         balanceChanged();
         setMoveNote("Your card balance has been updated.");
       } else
         setMoveNote(
-          "Nella checked for 2 minutes and your card balance hasn’t changed yet. Before trying again, look at your wallet: if the money hasn’t left it, nothing moved.",
+          hadBefore
+            ? "Nella checked for 2 minutes and your card balance hasn’t changed yet. Before trying again, look at your wallet: if the money hasn’t left it, nothing moved."
+            : "Nella couldn’t read your card balance to confirm that move. Before trying again, look at your wallet: if the money hasn’t left it, nothing moved.",
         );
     },
   });
@@ -1107,7 +1113,7 @@ export function VirtualCardCard({
       {moveCheck.checking ? (
         <Notice className="mt-2">
           <RotateCw aria-hidden className="mr-1.5 inline h-3.5 w-3.5 animate-spin" />
-          Checking your card balance. Please don’t send it again meanwhile.
+          Checking your card balance. Please don’t try that move again meanwhile.
         </Notice>
       ) : moveNote ? (
         <Notice className="mt-2">{moveNote}</Notice>

@@ -18,9 +18,11 @@ const CHANNELS: { key: MarketingChannel; label: string; description: string }[] 
   { key: "push", label: "Notifications", description: "Offers and new features on this phone." },
   { key: "inapp", label: "In the app", description: "Offers shown in your chat with Nella." },
   { key: "email", label: "Email", description: "Our newsletter and offers." },
-  { key: "sms", label: "SMS", description: "Offers by text message." },
-  { key: "whatsapp", label: "WhatsApp", description: "Offers on WhatsApp." },
 ];
+// Owner decision (30 Dec 2026): marketing goes by email, push and in-app only,
+// so there are no SMS or WhatsApp switches promising offers there. Turning
+// News and offers off still says no to those two as well.
+const HIDDEN_OFF: MarketingChannel[] = ["sms", "whatsapp"];
 
 export function NewsAndOffers({ emailVerified }: { emailVerified: boolean }) {
   const [prefs, setPrefs] = useState<MarketingPrefs | null>(null);
@@ -85,7 +87,12 @@ export function NewsAndOffers({ emailVerified }: { emailVerified: boolean }) {
           checked={anyOn}
           disabled={saving}
           onChange={(on) =>
-            save(Object.fromEntries(CHANNELS.map((c) => [c.key, on])) as MarketingPrefs)
+            save(
+              Object.fromEntries([
+                ...CHANNELS.map((c) => [c.key, on]),
+                ...(on ? [] : HIDDEN_OFF.map((k) => [k, false])),
+              ]) as Partial<MarketingPrefs>,
+            )
           }
         />
         {anyOn && (

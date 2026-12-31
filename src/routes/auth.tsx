@@ -478,12 +478,14 @@ function AuthPage() {
               className="min-w-0 shrink"
             />
             {/* The in-app Help page: someone using the app is never sent to WhatsApp for help. */}
+            {/* Under 380 px the word gives way to the icon (still read aloud), so
+                neither pill is cut to "Engli…" / "He…" on a 360 px phone. */}
             <Link
               to="/support"
-              className="flex h-11 min-w-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-white/90 backdrop-blur"
+              className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-white/90 backdrop-blur"
             >
               <LifeBuoy className="h-4 w-4 shrink-0" />{" "}
-              <span className="truncate">{t.login.help}</span>
+              <span className="max-[379px]:sr-only">{t.login.help}</span>
             </Link>
           </div>
         </header>
