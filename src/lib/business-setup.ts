@@ -139,9 +139,11 @@ const BANK_FALLBACK: Record<string, string> = {
   bank_bank:
     "The bank could not open the account with those details. Check that the BVN and NIN belong to the same director, then try again.",
   unavailable: "We cannot open business accounts in the app right now. Please try again later.",
-  // A linked business whose owner number has no Nella PIN (audit 2, app-business-R1).
+  // A linked business whose owner number had no Nella PIN (audit 2, app-business-R1). Since
+  // 31 Dec 2026 its payments are approved here with this login's own PIN, so a server that
+  // still refuses is an older one: our team finishes it.
   owner_pin_needed:
-    "This business’s number has no Nella PIN yet, so no payment could leave its account. Open it from the business’s own number, or add a personal account on that number first.",
+    "Payments from this business are approved here with your own Nella PIN. If the account still won’t open, message our team from Help & support and we will finish it with you.",
 };
 
 const BANK_ACTION: Record<string, BankErrorAction> = {
@@ -156,13 +158,18 @@ const BANK_ACTION: Record<string, BankErrorAction> = {
   not_found: "reload",
   bank_missing: "support",
   bank_in_use: "support",
+  owner_pin_needed: "support",
   code_needed: "code",
 };
 
 /** A refusal from the bank-account calls, in words, with what to do next. */
 export function bankErrorView(e: unknown): { message: string; action: BankErrorAction } {
   if (e instanceof ApiError) {
-    const message = e.message || BANK_FALLBACK[e.code] || "Something went wrong. Please try again.";
+    // An older server's owner_pin_needed words send the owner to the other number: not any more.
+    const message =
+      (e.code === "owner_pin_needed" ? "" : e.message) ||
+      BANK_FALLBACK[e.code] ||
+      "Something went wrong. Please try again.";
     return { message, action: BANK_ACTION[e.code] ?? "retry" };
   }
   return {

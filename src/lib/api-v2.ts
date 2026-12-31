@@ -344,12 +344,15 @@ export function cardWithdrawExecute(reference: string, approval: Approval): Prom
 export async function freezeCard(
   frozen: boolean,
   reason?: string,
+  /** Unfreezing needs the 4-digit PIN (owner decision, 31 Dec 2026). Freezing never does. */
+  pin?: string,
 ): Promise<SimpleResult & { status?: "active" | "frozen" }> {
   // The server answers {ok, changed, message, card: VirtualCardCard}; the status lives on card.card.
-  const res = await post<SimpleResult & { card?: unknown; status?: unknown }>(
-    "/card/freeze",
-    reason ? { frozen, reason } : { frozen },
-  );
+  const res = await post<SimpleResult & { card?: unknown; status?: unknown }>("/card/freeze", {
+    frozen,
+    ...(reason ? { reason } : {}),
+    ...(!frozen && pin ? { pin } : {}),
+  });
   const inner =
     isObj(res.card) && isObj(res.card["card"]) ? res.card["card"]["status"] : res.status;
   const { card: _card, status: _status, ...rest } = res;

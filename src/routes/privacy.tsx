@@ -21,7 +21,7 @@ function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy in the app"
-      updated="30 December 2026"
+      updated="31 December 2026"
       intro={
         <>
           This page explains what the Nella app collects and why. Nella’s full privacy policy lives
@@ -39,8 +39,9 @@ function PrivacyPage() {
         <p>
           Nella is a product of Lantid Creative LTD and Harrena Africa Synergy LTD. Banking services
           — the account your money sits in and the transfers and bill payments you make — are
-          provided by VFD Microfinance Bank. We are the data controller for the information
-          described here.
+          provided by VFD Microfinance Bank. Lantid Creative LTD and Harrena Africa Synergy LTD are
+          joint data controllers for the information described here: together they decide why and
+          how it is used, and either of them will act on a request you make.
         </p>
       </section>
 
@@ -133,6 +134,12 @@ function PrivacyPage() {
           network you are paying; identity-verification and fraud-prevention providers; and our
           hosting, messaging and support providers. We may also disclose information where the law
           or a regulator requires it.
+        </p>
+        <p>
+          Some of your information is processed outside Nigeria, for example by our email delivery
+          and cloud services. When it is, we use safeguards that the Nigeria Data Protection Act
+          2023 allows, such as contracts that require the provider to protect it to the standard the
+          Act sets.
         </p>
       </section>
 

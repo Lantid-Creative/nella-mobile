@@ -72,16 +72,6 @@ const usable = (home: BizHome, id: string): boolean => {
 };
 
 /**
- * The owner number of an open business that is linked into this login (an
- * Owner seat on another number), or null (audit 2, app-business-2): its
- * payments wait for that number's PIN, so the app does not say "approve it here".
- */
-export function linkedOwnerPhone(home: BizHome | null, open: OpenBusiness): string | null {
-  const seat = home?.seats.find((s) => s.businessId === open.business.id);
-  return seat?.linked && seat.role === "Owner" && seat.phone ? seat.phone : null;
-}
-
-/**
  * Which door the login gets: its business (after a WhatsApp code once on this
  * phone), a choice of businesses (its own number's and linked numbers'), or
  * the application. The business used last opens at once; going to the
@@ -400,7 +390,6 @@ export function BusinessGate({
         <BusinessWorkspace
           key={open.business.id}
           open={open}
-          linkedOwner={linkedOwnerPhone(home, open)}
           onSwitcher={(view) => setSwitcher(view ?? { view: "list" })}
           onPersonal={personal ? onPersonal : undefined}
           initialPage={resumePage}

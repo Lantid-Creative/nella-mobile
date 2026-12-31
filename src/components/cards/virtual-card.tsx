@@ -618,6 +618,102 @@ export function CardTransactionsCard({ card }: { card: CardTransactionsData; ctx
 }
 
 // ---------------------------------------------------------------------------
+// Unfreeze with the PIN (owner decision, 31 Dec 2026)
+
+/** Refusals about the PIN itself: the sheet asks again for it, as with a payment approval. */
+const PIN_AGAIN = new Set(["wrong_pin", "invalid_pin", "invalid_approval", "pin_required"]);
+
+export const UNFREEZE_UNCONFIRMED =
+  "We couldn’t confirm that your card was unfrozen. Check your card again in a moment before trying again.";
+
+export type UnfreezeOutcome =
+  | { state: "done"; status: "active" | "frozen" }
+  | { state: "cancelled" }
+  | { state: "failed"; message: string; code?: string };
+
+/** "2 tries left." when the server counts tries but its words don't say so. */
+function withTries(message: string, res: unknown): string {
+  const raw = res && typeof res === "object" ? (res as Record<string, unknown>) : {};
+  const left = [raw["triesLeft"], raw["attemptsLeft"], raw["remaining"]].find(
+    (v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0,
+  );
+  if (left === undefined || /\b(?:tr(?:y|ies)|attempts?)\b/i.test(message)) return message;
+  return `${message} ${left} ${left === 1 ? "try" : "tries"} left.`;
+}
+
+/**
+ * Unfreezing asks for the 4-digit PIN in the same approval sheet payments use
+ * (PIN only: the server checks `pin` on /card/freeze). A wrong PIN is asked
+ * again in the sheet with the server's words; a locked PIN closes it and says
+ * why, exactly as a card payment approval does. Freezing never asks.
+ */
+export async function unfreezeWithPin(
+  ctx: CardContext,
+  card: Pick<VirtualCardInfo, "brand" | "last4" | "id">,
+): Promise<UnfreezeOutcome> {
+  const box: { outcome: UnfreezeOutcome | null } = { outcome: null };
+  const approval = await ctx.approve({
+    purpose: "card_unfreeze",
+    reference: card.id,
+    title: "Unfreeze your card",
+    lines: [{ label: "Card", value: `${card.brand} •••• ${card.last4}` }],
+    pinOnly: true,
+    working: "Unfreezing your card…",
+    run: async (given) => {
+      if (!("pin" in given) || !/^\d{4}$/.test(given.pin))
+        return { again: "Enter your 4-digit PIN to unfreeze this card.", pinOnly: true };
+      try {
+        const res = await freezeCard(false, undefined, given.pin);
+        if (res.ok) {
+          box.outcome = { state: "done", status: res.status ?? "active" };
+          return undefined;
+        }
+        const message = withTries(res.message || "That PIN is not correct.", res);
+        if (res.code && PIN_AGAIN.has(res.code)) return { again: message };
+        box.outcome = {
+          state: "failed",
+          message: res.message || "Your card couldn’t be unfrozen.",
+          ...(res.code ? { code: res.code } : {}),
+        };
+      } catch (e: unknown) {
+        if (e instanceof ApiError && PIN_AGAIN.has(e.code))
+          return { again: e.message || "That PIN is not correct. Please try again." };
+        box.outcome = {
+          state: "failed",
+          message:
+            e instanceof ApiError && (e.status === 0 || e.status >= 500)
+              ? UNFREEZE_UNCONFIRMED
+              : errorText(e, "Your card couldn’t be unfrozen. Please try again."),
+          ...(e instanceof ApiError && e.code ? { code: e.code } : {}),
+        };
+      }
+      return undefined;
+    },
+  });
+  if (box.outcome) return box.outcome;
+  if (!approval) return { state: "cancelled" };
+  // A chat whose sheet only hands the approval back (no `run`): send it from here once.
+  if (!("pin" in approval)) return { state: "failed", message: "Enter your PIN to unfreeze." };
+  try {
+    const res = await freezeCard(false, undefined, approval.pin);
+    if (res.ok) return { state: "done", status: res.status ?? "active" };
+    return {
+      state: "failed",
+      message: withTries(res.message || "Your card couldn’t be unfrozen.", res),
+      ...(res.code ? { code: res.code } : {}),
+    };
+  } catch (e: unknown) {
+    return {
+      state: "failed",
+      message:
+        e instanceof ApiError && (e.status === 0 || e.status >= 500)
+          ? UNFREEZE_UNCONFIRMED
+          : errorText(e, "Your card couldn’t be unfrozen. Please try again."),
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The card
 
 type Mode = "fund" | "withdraw" | "design" | "close" | null;
@@ -881,18 +977,37 @@ export function VirtualCardCard({
     }
   };
 
+  // A double tap must never send two freeze or unfreeze requests: `busy` is
+  // read from the last render, this ref is not.
+  const freezing = useRef(false);
+
+  /** Freezing is instant; unfreezing needs the PIN (owner decision, 31 Dec 2026). */
   const toggleFreeze = async () => {
-    if (!card || busy) return;
+    if (!card || busy || freezing.current) return;
+    freezing.current = true;
     const next = card.status !== "frozen";
     setBusy("freeze");
     setError("");
     try {
-      const res = await freezeCard(next);
-      if (!res.ok) throw new Error(res.message || "That didn’t work.");
-      const status = res.status ?? (next ? "frozen" : "active");
-      setData((d) => (d.card ? { ...d, card: { ...d.card, status } } : d));
-      showToast(next ? "Card frozen" : "Card unfrozen");
-      if (next) hide();
+      if (next) {
+        const res = await freezeCard(true);
+        if (!res.ok) throw new Error(res.message || "That didn’t work.");
+        const status = res.status ?? "frozen";
+        setData((d) => (d.card ? { ...d, card: { ...d.card, status } } : d));
+        showToast("Card frozen");
+        hide();
+        return;
+      }
+      const outcome = await unfreezeWithPin(ctx, card);
+      if (outcome.state === "cancelled") return;
+      if (outcome.state === "failed") {
+        setError(appCardWords(outcome.message));
+        // A lost answer may still have unfrozen it: read the card, never assume.
+        if (outcome.message === UNFREEZE_UNCONFIRMED) void refresh();
+        return;
+      }
+      setData((d) => (d.card ? { ...d, card: { ...d.card, status: outcome.status } } : d));
+      showToast("Card unfrozen");
     } catch (e: unknown) {
       setError(
         appCardWords(
@@ -900,6 +1015,7 @@ export function VirtualCardCard({
         ),
       );
     } finally {
+      freezing.current = false;
       setBusy("");
     }
   };

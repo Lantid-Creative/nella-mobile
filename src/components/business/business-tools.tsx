@@ -2,7 +2,7 @@
 // refunds, reports and the invoice book — the website dashboard's own
 // functions (lib/business-tools.ts). Money only leaves on the owner's PIN
 // under "Waiting for your PIN"; the server checks every line and every role.
-import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
@@ -83,14 +83,7 @@ import {
   useSingleFlight,
   whenLagos,
 } from "./business-ui";
-import {
-  ApproveNow,
-  ApprovePinSheet,
-  Approvals,
-  LinkedOwnerContext,
-  koboFromTyped,
-  linkedApprovalWords,
-} from "./business-money";
+import { ApproveNow, ApprovePinSheet, Approvals, koboFromTyped } from "./business-money";
 import { photoDataUrl, pickPhoto } from "./business-products";
 
 const TOOL: Record<BizTool, { label: string; icon: typeof Users; hint: string }> = {
@@ -1035,11 +1028,11 @@ function BatchSheet({
   // another approval for the same run). The owner approves it from here.
   const waiting = !!b && (batchAwaitingPin(b) || (!!submit.data && b.status !== "RUNNING"));
   const isOwner = role === "Owner";
-  const linked = useContext(LinkedOwnerContext);
+  // A linked business's Owner seat approves here too, with this login's own PIN (31 Dec 2026).
   const approvals = useQuery({
     queryKey: ["biz", businessId, "approvals"],
     queryFn: businessApprovals,
-    enabled: isOwner && !linked && waiting && !pinFor,
+    enabled: isOwner && waiting && !pinFor,
   });
   const approval =
     b && waiting ? runApproval(approvals.data || [], b, submit.data?.approvalRef) : null;
@@ -1102,17 +1095,13 @@ function BatchSheet({
             {waiting ? (
               <div className="space-y-2 rounded-xl bg-primary/10 px-3 py-3">
                 <p role="status" className="text-sm text-primary">
-                  {isOwner && linked
-                    ? "Waiting for the owner’s PIN. Nothing is paid until it is approved."
-                    : isOwner && approvals.isSuccess && !approval
-                      ? "Not approved yet. Nothing has been paid."
-                      : isOwner
-                        ? "Waiting for your PIN. Nothing is paid until you approve."
-                        : submit.data?.message || "Sent. It is waiting for the owner’s PIN."}
+                  {isOwner && approvals.isSuccess && !approval
+                    ? "Not approved yet. Nothing has been paid."
+                    : isOwner
+                      ? "Waiting for your PIN. Nothing is paid until you approve."
+                      : submit.data?.message || "Sent. It is waiting for the owner’s PIN."}
                 </p>
-                {isOwner && linked ? (
-                  <p className="text-sm text-muted-foreground">{linkedApprovalWords(linked)}</p>
-                ) : isOwner ? (
+                {isOwner ? (
                   approval ? (
                     <BizButton onClick={() => setPinFor(approval)}>
                       <ShieldCheck />

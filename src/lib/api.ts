@@ -727,6 +727,20 @@ export async function balance(): Promise<{
   return authed("/api/mobile/v1/balance");
 }
 
+const ABSORBED_CHARGE = /bank charge absorbed by nella/i;
+
+/**
+ * A "bank charge absorbed by Nella" line (owner decision, 31 Dec 2026): Nella
+ * paid that charge, so it is not the customer's money out. The server stops
+ * sending them; this keeps an older server's or a cached answer's lines out too.
+ */
+export function isAbsorbedBankCharge(raw: unknown): boolean {
+  const t = record(raw);
+  return ["description", "memo", "narration", "remarks"].some((key) =>
+    ABSORBED_CHARGE.test(text(t[key])),
+  );
+}
+
 export async function history(
   page = 1,
   pageSize = 50,
@@ -750,6 +764,8 @@ export async function history(
       const id = text(t["id"]) || String(finite(t["id"], 0) || "");
       const reference = text(t["reference"]) || id;
       if (!reference) return [];
+      // Nella's own bank charge (it paid it, not the customer): never a line in Activity.
+      if (isAbsorbedBankCharge(t)) return [];
       return [
         {
           id: id || reference,

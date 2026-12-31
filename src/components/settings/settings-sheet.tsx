@@ -905,7 +905,7 @@ function EmailSettings() {
  * Security for a business-only sign-in (27 Dec 2026): change the app PIN and
  * see the signed-in devices. No biometric approval, NIN/BVN reset or account
  * freeze — those belong to a personal account. A forgotten PIN is reset with
- * the WhatsApp code from the sign-in screen.
+ * a code from the sign-in screen (the words never name WhatsApp).
  */
 export function BusinessSecuritySettings({ phone }: { phone?: string } = {}) {
   return (
@@ -916,7 +916,7 @@ export function BusinessSecuritySettings({ phone }: { phone?: string } = {}) {
           {(close) => <ChangePin onChanged={close} />}
         </Expandable>
         <p className="px-2 pb-2 text-xs leading-relaxed text-muted-foreground">
-          Forgot it? Log out, then tap “Forgot PIN?” — we send a code to your WhatsApp.
+          Forgot it? Log out, then tap “Forgot PIN?” — we send you a code to confirm it’s you.
         </p>
       </Group>
       <DevicesGroup />

@@ -44,20 +44,11 @@ vi.mock("@/lib/business-api", async (orig) => {
 
 const { ApiError } = await import("@/lib/api");
 const { BusinessSignedOut } = await import("@/lib/business-api");
-const {
-  ApproveNow,
-  ApprovePinSheet,
-  Approvals,
-  LinkedOwnerContext,
-  RequestPaymentSheet,
-  approvalPayeeWords,
-  approveAnswer,
-  linkedApprovalWords,
-} = await import("@/components/business/business-money");
+const { ApproveNow, ApprovePinSheet, RequestPaymentSheet, approvalPayeeWords, approveAnswer } =
+  await import("@/components/business/business-money");
 const { canRepeat } = await import("@/components/business/business-tools");
 const { batchPaidMinor, payoutsIn } = await import("@/lib/business-tools");
 const { meRetry } = await import("@/components/business/business-workspace");
-const { linkedOwnerPhone } = await import("@/components/business/business-gate");
 const { countdownWords, bankErrorView } = await import("@/lib/business-setup");
 
 type BizApproval = import("@/lib/business-api").BizApproval;
@@ -181,39 +172,8 @@ describe("an approve answer (app-business-1)", () => {
   });
 });
 
-describe("a linked business's owner seat (app-business-2)", () => {
-  it("names the number its approvals wait for, never WhatsApp, and lists nothing here", async () => {
-    render(
-      withClient(
-        <LinkedOwnerContext.Provider value="2348011110000">
-          <Approvals businessId="biz1" />
-        </LinkedOwnerContext.Provider>,
-      ),
-    );
-    const note = screen.getByRole("status");
-    expect(note).toHaveTextContent("the number ending 0000");
-    expect(note.textContent).not.toMatch(/whatsapp/i);
-    expect(apiRequest).not.toHaveBeenCalled();
-  });
-  it("the gate marks only a linked Owner seat", () => {
-    const open = {
-      token: "t",
-      expiresAt: 0,
-      business: { id: "b1", name: "B" },
-      role: "Owner" as const,
-    };
-    const home = (seat: Record<string, unknown>) =>
-      ({ seats: [{ businessId: "b1", name: "B", role: "Owner", ...seat }] }) as never;
-    expect(linkedOwnerPhone(home({ linked: true, phone: "2348011110000" }), open)).toBe(
-      "2348011110000",
-    );
-    expect(linkedOwnerPhone(home({ linked: false, phone: "2348011110000" }), open)).toBeNull();
-    expect(
-      linkedOwnerPhone(home({ linked: true, phone: "2348011110000", role: "Manager" }), open),
-    ).toBeNull();
-    expect(linkedApprovalWords("08011110000")).toMatch(/ending 0000\. Sign in to Nella/);
-  });
-});
+// app-business-2 (a linked business's owner seat): superseded by the owner decision of
+// 31 Dec 2026 (the signed-in login's own PIN approves). See src/test/fix3-linked-owner.test.tsx.
 
 describe("payroll runs (app-business-3, 4, 14)", () => {
   it("a waiting run with no live approval offers 'Send for approval again'", () => {
@@ -298,10 +258,10 @@ describe("small fixes (app-business-11, 12, 15, R1)", () => {
       expect(src(f)).not.toMatch(/Send again in 0:\{/);
     }
   });
-  it("a linked business without the owner PIN is explained when the bank account is refused", () => {
+  it("a linked business refused by an older server goes to our team, not the other number", () => {
     const v = bankErrorView(new ApiError(409, "owner_pin_needed", ""));
-    expect(v.message).toMatch(/Open it from the business’s own number/);
-    expect(v.action).toBe("retry");
+    expect(v.message).toMatch(/approved here with your own Nella PIN/);
+    expect(v.action).toBe("support");
   });
 });
 

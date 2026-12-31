@@ -78,7 +78,8 @@ export async function biometricSupport(): Promise<BiometricSupport> {
 
 /** Purpose and total decide whether biometrics may be offered at all. */
 export function biometricAllowed(purpose: ApprovalPurpose, totalKobo?: number | null): boolean {
-  if (purpose === "card_terminate") return false;
+  // Closing and unfreezing a card are PIN-only: the server checks the PIN itself.
+  if (purpose === "card_terminate" || purpose === "card_unfreeze") return false;
   if (purpose === "card_reveal") return true;
   if (typeof totalKobo !== "number" || !Number.isFinite(totalKobo) || totalKobo <= 0) return false;
   return totalKobo <= BIOMETRIC_TX_LIMIT_KOBO;

@@ -36,7 +36,7 @@ import {
 } from "./business-ui";
 import { orderStatusWords, OrdersTab, SellTab } from "./business-sales";
 import { BookingsTab, ChatsTab } from "./business-agent";
-import { Approvals, LinkedOwnerContext, MoneyTab, RequestPaymentSheet } from "./business-money";
+import { Approvals, MoneyTab, RequestPaymentSheet } from "./business-money";
 import { ProductsPanel } from "./business-products";
 import { BankAccountPrompt, BusinessBankScreen } from "./business-bank";
 import { AgentSetupNudge, AgentSetupScreen } from "./business-agent-setup";
@@ -104,11 +104,7 @@ type WorkspaceProps = Parameters<typeof Workspace>[0];
 
 /** The business side: tabs, setup pages and tools, for one open business. */
 export function BusinessWorkspace(props: WorkspaceProps) {
-  return (
-    <LinkedOwnerContext.Provider value={props.linkedOwner ?? null}>
-      <Workspace {...props} />
-    </LinkedOwnerContext.Provider>
-  );
+  return <Workspace {...props} />;
 }
 
 function Workspace({
@@ -119,11 +115,8 @@ function Workspace({
   menuExtra,
   initialPage,
   onOpenPersonal,
-  linkedOwner = null,
 }: {
   open: OpenBusiness;
-  /** The owner number when this is a linked business's Owner seat (business-gate.tsx linkedOwnerPhone). */
-  linkedOwner?: string | null;
   /** The account switcher (Personal, other businesses, add a number). */
   onSwitcher: (view?: SwitcherView) => void;
   /** Back to the personal side; absent for a business-only sign-in. */

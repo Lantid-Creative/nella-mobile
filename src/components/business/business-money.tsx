@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownLeft, ArrowUpRight, Banknote, Send, ShieldCheck } from "lucide-react";
 import {
@@ -168,28 +168,13 @@ function nellaPaymentWords(a: BizApproval): string {
 }
 
 /**
- * The owner number of a business linked into this login (its Owner seat on
- * another number), or null. Its payments wait for the PIN of the Nella
- * account on THAT number, which this login cannot list or approve yet (audit
- * 2, app-business-2): the app says so plainly instead of "approve it here".
+ * Payments waiting for this owner's PIN: withdrawals, bulk payouts, refunds,
+ * plan payments. A business linked into this login (its Owner seat on another
+ * number, trusted on this phone) is no different: the server lists its
+ * approvals for this login and the signed-in login's own PIN approves them
+ * (owner decision, 31 Dec 2026, audit 2 app-business-2).
  */
-export const LinkedOwnerContext = createContext<string | null>(null);
-
-/** Where a linked business's approvals wait. Never sends anyone to WhatsApp. */
-export function linkedApprovalWords(phone: string): string {
-  const last4 = phone.replace(/\D/g, "").slice(-4);
-  return `Payments from this business wait for the PIN of the Nella account on the number ending ${last4}. Sign in to Nella with that number to approve them. Nothing leaves until then.`;
-}
-
-/** Payments waiting for this owner's PIN: withdrawals, bulk payouts, refunds, plan payments. */
 export function Approvals({ businessId }: { businessId: string }) {
-  const linked = useContext(LinkedOwnerContext);
-  if (linked)
-    return (
-      <p role="status" className="rounded-xl bg-primary/10 px-3 py-2 text-sm text-primary">
-        {linkedApprovalWords(linked)}
-      </p>
-    );
   return <ApprovalsList businessId={businessId} />;
 }
 
@@ -208,17 +193,15 @@ export function ApproveNow({
   reference: string;
   fallback: string;
 }) {
-  const linked = useContext(LinkedOwnerContext);
   const [pinFor, setPinFor] = useState<BizApproval | null>(null);
   const [tried, setTried] = useState(false);
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: ["biz", businessId, "approvals"],
     queryFn: businessApprovals,
-    enabled: !linked && !!reference && !pinFor,
+    enabled: !!reference && !pinFor,
   });
   const approval = (q.data || []).find((a) => a.reference === reference) ?? null;
-  if (linked) return <p className="text-sm text-muted-foreground">{linkedApprovalWords(linked)}</p>;
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">

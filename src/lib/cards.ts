@@ -23,6 +23,8 @@ export type ApprovalPurpose =
   | "card_withdraw"
   | "card_reveal"
   | "card_terminate"
+  /** Unfreezing a card: PIN only, sent as `pin` to /card/freeze (31 Dec 2026). */
+  | "card_unfreeze"
   | "savings"
   | "request_pay";
 
