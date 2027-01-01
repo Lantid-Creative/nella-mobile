@@ -14,7 +14,9 @@ import type {
   ReceiptLine,
   ReceiptsCard as ReceiptsData,
 } from "@/lib/cards";
+import { apiBlob } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { receiptImagePath } from "@/components/chat/receipt-image";
 import {
   ActionButton,
   ActionRow,
@@ -62,13 +64,30 @@ function receiptText(r: FullReceipt): string {
   ].join("\n");
 }
 
-/** Draw the receipt as a PNG for sharing. Null where canvas isn't available. */
+/**
+ * The receipt picture to share: Nella's own receipt from the server (the same
+ * one WhatsApp sends, seasonal editions included) when it has one for this
+ * reference; otherwise drawn here in the same colours.
+ */
 async function receiptImage(r: FullReceipt): Promise<Blob | null> {
+  if (r.direction === "out" && r.reference) {
+    try {
+      const blob = await apiBlob(receiptImagePath(r.reference));
+      if (blob.type.startsWith("image/") && blob.size >= 100) return blob;
+    } catch {
+      // No picture for this one (or offline): drawn below.
+    }
+  }
+  return drawnReceipt(r);
+}
+
+/** The receipt drawn on the phone as a PNG. Null where canvas isn't available. */
+async function drawnReceipt(r: FullReceipt): Promise<Blob | null> {
   try {
     const rows = receiptRows(r);
     const scale = 2;
     const w = 360;
-    const h = 200 + rows.length * 34;
+    const h = 236 + rows.length * 34;
     const canvas = document.createElement("canvas");
     canvas.width = w * scale;
     canvas.height = h * scale;
@@ -77,24 +96,26 @@ async function receiptImage(r: FullReceipt): Promise<Blob | null> {
     g.scale(scale, scale);
     g.fillStyle = "#ffffff";
     g.fillRect(0, 0, w, h);
+    // Nella's colours: navy to royal to brand blue.
     const grad = g.createLinearGradient(0, 0, w, 0);
-    grad.addColorStop(0, "#3b5bff");
-    grad.addColorStop(1, "#5b3df5");
+    grad.addColorStop(0, "#031A5F");
+    grad.addColorStop(0.62, "#0D45B2");
+    grad.addColorStop(1, "#1461F7");
     g.fillStyle = grad;
-    g.fillRect(0, 0, w, 64);
+    g.fillRect(0, 0, w, 132);
     g.fillStyle = "#ffffff";
     g.font = "800 20px 'Plus Jakarta Sans', system-ui, sans-serif";
-    g.fillText("nella", 20, 40);
+    g.fillText("Nella.", 20, 38);
     g.font = "600 12px system-ui, sans-serif";
     g.textAlign = "right";
-    g.fillText("Transaction receipt", w - 20, 39);
+    g.fillText("Transaction receipt", w - 20, 37);
     g.textAlign = "left";
-    g.fillStyle = "#1f2433";
+    g.fillStyle = "#F6C453";
+    g.font = "700 11px system-ui, sans-serif";
+    g.fillText(r.direction === "in" ? "MONEY RECEIVED" : "MONEY SENT", 20, 72);
+    g.fillStyle = "#ffffff";
     g.font = "800 28px system-ui, sans-serif";
-    g.fillText(money(r.amountKobo), 20, 112);
-    g.font = "500 12px system-ui, sans-serif";
-    g.fillStyle = "#6b7280";
-    g.fillText(r.direction === "in" ? "Money received" : "Money sent", 20, 134);
+    g.fillText(money(r.amountKobo), 20, 108);
     let y = 172;
     rows.forEach(([k, v]) => {
       g.fillStyle = "#6b7280";
@@ -114,9 +135,10 @@ async function receiptImage(r: FullReceipt): Promise<Blob | null> {
       y += 34;
     });
     g.textAlign = "center";
-    g.fillStyle = "#9ca3af";
-    g.font = "500 10px system-ui, sans-serif";
-    g.fillText("Nella · usenella.com", w / 2, h - 16);
+    g.fillStyle = "#727989";
+    g.font = "500 9px system-ui, sans-serif";
+    g.fillText("Nella is jointly owned by Lantid Creative LTD and", w / 2, h - 40);
+    g.fillText("Harrena Africa Synergy LTD · usenella.com", w / 2, h - 27);
     return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   } catch {
     return null;
